@@ -31,6 +31,8 @@ async function setup(prepare: (e: FakeExe) => void | Promise<void> = () => {}) {
   const settings = () => JSON.parse(text(exe.files.get('settings.json')!)) as Record<string, unknown>;
   return { exe, sent, client, done, looks, settings, state: () => client.state! };
 }
+/* a fresh install's look, which the hub writes beside the rest (Mural, following Windows) */
+const FRESH = { look: { palette: 'warm', mode: 'system' } };
 const stored = (body: object) => (e: FakeExe) => e.shell.dataWrite('settings.json', JSON.stringify(body));
 const her = (s: Awaited<ReturnType<typeof setup>>) => s.state().buddies.find(b => b.id === SAMPLE_ID)!;
 
@@ -43,7 +45,7 @@ test('names show and buddies talk by default, and nothing about it is written', 
   const order = s.sent.map(m => m.k);
   assert.ok(order.indexOf('start') < order.indexOf('look'), 'the world has started when it hears');
   await s.client.dismiss(SAMPLE_ID);
-  assert.deepStrictEqual(s.settings(), { out: [] });
+  assert.deepStrictEqual(s.settings(), { out: [], ...FRESH });
 });
 
 test('Show names and Buddies talk go to the world at once, and are kept only when off', async () => {
@@ -52,11 +54,11 @@ test('Show names and Buddies talk go to the world at once, and are kept only whe
   assert.deepStrictEqual(s.looks().at(-1), { k: 'look', names: false, talk: true, quiet: [] });
   await s.client.setTalk(false);
   assert.deepStrictEqual(s.looks().at(-1), { k: 'look', names: false, talk: false, quiet: [] });
-  assert.deepStrictEqual(s.settings(), { out: [SAMPLE_ID], names: false, talk: false });
+  assert.deepStrictEqual(s.settings(), { out: [SAMPLE_ID], names: false, talk: false, ...FRESH });
   assert.strictEqual(s.state().names, false); assert.strictEqual(s.state().talk, false);
   assert.strictEqual(her(s).talks, true, 'her own switch is hers');
   await s.client.setNames(true); await s.client.setTalk(true);
-  assert.deepStrictEqual(s.settings(), { out: [SAMPLE_ID] });
+  assert.deepStrictEqual(s.settings(), { out: [SAMPLE_ID], ...FRESH });
 });
 
 test('one buddy muted: kept by her id beside who is out, and her file is untouched', async () => {
@@ -65,7 +67,7 @@ test('one buddy muted: kept by her id beside who is out, and her file is untouch
   await s.client.setTalks(SAMPLE_ID, false);
   assert.strictEqual(her(s).talks, false);
   assert.deepStrictEqual(s.looks().at(-1), { k: 'look', names: true, talk: true, quiet: [SAMPLE_ID] });
-  assert.deepStrictEqual(s.settings(), { out: [SAMPLE_ID], quiet: [SAMPLE_ID] });
+  assert.deepStrictEqual(s.settings(), { out: [SAMPLE_ID], quiet: [SAMPLE_ID], ...FRESH });
   await s.client.setTalks(SAMPLE_ID, false);
   assert.deepStrictEqual(s.settings().quiet, [SAMPLE_ID], 'once');
   assert.strictEqual(text(s.exe.files.get(`library/${SAMPLE_ID}/buddy.json`)!), file);

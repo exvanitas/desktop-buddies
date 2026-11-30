@@ -123,7 +123,7 @@ test('the probe turns Show names and Buddies talk off and on by their switches, 
     const r = await run(t);
     assert.ok(r.ok, ascii(r.detail));
   }
-  assert.deepStrictEqual(JSON.parse(text(s.exe.files.get('settings.json')!)), { out: [SAMPLE_ID] }, 'back to the defaults, with nothing written for them');
+  assert.deepStrictEqual(JSON.parse(text(s.exe.files.get('settings.json')!)), { out: [SAMPLE_ID], look: { palette: 'classic', mode: 'dark' } }, 'back to the defaults, with nothing written for them but the look its first run kept');
   const nobody = await run({ do: 'talks', buddy: 'nobody', on: false });
   assert.ok(!nobody.ok);
 });

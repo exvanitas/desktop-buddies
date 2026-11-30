@@ -10,6 +10,7 @@ import { sortHanded, type Handed, type Job } from './handed';
 import type { Answer, Command, Exported, HubState, Imported, ReplaceHow, Said } from './manager-api';
 import { MANAGER } from './manager-window';
 import type { Wire } from './wire';
+import type { Look } from '@buddies/peel/theme';
 
 export interface ClientIO {
   wire: Wire<Said>;
@@ -135,6 +136,7 @@ export function createManagerClient(io: ClientIO) {
     setTalk: (on: boolean) => send({ k: 'talk', on }),
     /* One buddy's own lines: off mutes her. */
     setTalks: (id: string, on: boolean) => send({ k: 'talks', id, on }),
+    setLook: (look: Partial<Look>) => send({ k: 'look', look }),
     /* `on` keeps buddies off this app's windows. */
     setExcluded: (app: string, on: boolean) => send({ k: 'exclude', app, on }),
     /* Other apps asking buddies to do things: the switch, an answer to one that's waiting, and

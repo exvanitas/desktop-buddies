@@ -4,6 +4,7 @@ import type { PoseKey, Situation } from '@buddies/buddy-file';
 import type { Maker, MakerBuddy } from '@buddies/maker-core';
 import type { Popover } from '@buddies/peel/popover';
 import type { MakerViewHost, MakerViewIO } from './host';
+import type { Look } from '@buddies/peel/theme';
 import { MOMENTS, type Moment } from './moments';
 import type { Pickers } from './pickers';
 
@@ -50,6 +51,11 @@ export interface View {
   open(page: Page): void;
   tryIt(action: string): void;
   setBacking(b: Backing): void;
+  /* the palette and dark or light, for this window, and every window of the app's */
+  look(): Look;
+  /* false while the host keeps a look and hasn't said it yet: nothing is picked from a guess */
+  lookKnown(): boolean;
+  setLook(change: Partial<Look>): void;
   /* redraw this much */
   drawTray(): void;
   drawBoard(): void;

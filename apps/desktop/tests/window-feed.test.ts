@@ -145,7 +145,7 @@ test('Walk on windows is on by default, and the file stays as it was', async () 
   const s = await setup();
   assert.strictEqual(s.state().walk, true);
   await s.client.dismiss(SAMPLE_ID);
-  assert.deepStrictEqual(s.settings(), { out: [] });
+  assert.deepStrictEqual(s.settings(), { out: [], look: { palette: 'warm', mode: 'system' } });
 });
 
 test('Walk off: the tracker stops, the world loses its windows, and the buddies stay out', async () => {
@@ -196,7 +196,7 @@ test('the exclude list is kept with the settings, sorted, and once each', async 
   await s.client.setExcluded('alpha.exe', true);
   await s.client.setExcluded('Zed.exe', true);
   await s.client.setExcluded('beta.exe', true);
-  assert.deepStrictEqual(s.settings(), { out: [SAMPLE_ID], exclude: ['alpha.exe', 'beta.exe', 'zed.exe'] });
+  assert.deepStrictEqual(s.settings(), { out: [SAMPLE_ID], exclude: ['alpha.exe', 'beta.exe', 'zed.exe'], look: { palette: 'warm', mode: 'system' } });
   for (const app of ['zed.exe', 'alpha.exe', 'beta.exe']) await s.client.setExcluded(app, false);
   assert.ok(!('exclude' in s.settings()));
 });

@@ -94,7 +94,7 @@ Own, borrowed and missing stay as in `maker.html`: full strength, printed faint,
 - **1 buddy:** one large sticker and a drop area, at the minimum window size.
 - **200 buddies:** Find, from 10 buddies up. An Out filter would help, and isn't built.
 - All art is one height on the sheet. A buddy's size isn't in the hub's row, so Tower isn't taller than Bit here, as it is in the prototype.
-- Theme is in Settings, and in the page's own storage. Dark if that fails.
+- Theme (Classic or Mural) and Mode (System, Dark or Light) are in Settings. System follows Windows' app setting as it changes. They're the hub's, in settings.json, so every window agrees: the Manager, the Maker, the right-click menu and the desktop. A pick sends only what it changed, so a Theme pick in one window and a Mode pick in another both stand, and nothing can be picked until the hub has said its look. A page keeps the last look it heard in its own storage only to draw its first frame; one that never saved one, a fresh install's first window, waits up to 0.8 s for the hub's instead of showing Classic first. Classic and dark if storage fails.
 - Walk on windows is in Settings too, a switch that's on by default. Under it, Stay off: a switch for each app with a window open, by exe name, and for any app already on the list. It's the hub's, so it's stored with the other settings, not in the page.
 
 ## The spot a sticker leaves
@@ -131,49 +131,86 @@ Art on an opaque rectangle has no silhouette, so its line is a rounded rectangle
 Lexend for all working text and pose labels, 400 to 600. DynaPuff only for identity: buddy names on the sheet, the title and sheet headings. Smallest size 10.5 px, on frame numbers. Licenses: SIL OFL 1.1, `fonts/dynapuff-OFL.txt` and `fonts/lexend-OFL.txt`. Latin only here, so names in other scripts need a system fallback in the stack.
 
 ## Colour
-Dark is the default. Light turns the sheet into mid lilac, not white, because the white edge needs something to stand against. The Maker's backing switches on its own, in both themes.
+Two palettes, each dark and light: **Classic**, the purple sheet with the sun-yellow accent, and **Mural**, whose slot is `warm` in the code. A first candidate, Ember (near-black with an orange accent), was dropped on 2026-11-14: that pairing reads as another well-known brand's look.
 
-| Token | Dark | Light |
+Mural (picked 2026-11-30) is drawn from the logo, banner and tray icons (see NOTICE), every colour sampled from the files (k-means and pixel medians), not picked by eye. It is the banner's own pairing, its night ground round its lit wall. The banner's dotted ground is `#211c3d`, Classic's own window back to the digit.
+- Dark: the dotted indigo, its sheets lifted toward the plum glow round the wall (`#342a3d`), words in the cream paint (`#f8efe0`), dim words in the dot grid's colour (`#c8c2b7`), the orange spray paint (`#f8750a`) as the accent with indigo on it.
+- Light: the lit brick (`#ecb89a`) round cream panels, indigo words, the hoodie's red-orange (`#f05704`) as the accent and its fold shadow (`#5f2b0c`) as the ring. Its `--edge` is a mid tone, like Classic light's, so menu borders and the drop target's dashes show on cream.
+- The desktop: a peach From badge, the name tag in the banner's indigo.
+
+Three other palettes from the art were mocked up beside it and not picked: Brick (a red-brown dark), Screen (the logo's CRT teal and grey) and a softer light of cream on pale indigo.
+
+Mural's warning red, a pink in dark and a deep wine in light, isn't from the art: no colour in it says "careful" without fighting the orange. Shapes, type and spacing are the same in every look; only colours change. Each look is one block of tokens in `packages/peel/peel.css`, on `:root`, `[data-theme="light"]`, `[data-palette="warm"]` and both, and every block names every colour, so none leaks from another. The desktop's From badge and name tag can follow a palette from `packages/view/src/view.css`; the bubble stays white on every palette, to read over any wallpaper.
+
+**Which look a run starts with.** The hub keeps it in settings.json and decides it once, on the first run of a version with palettes, once who's out is restored, from what start-up already reads: no new reads, listings or writes on any path 1.0.0 had.
+- No settings.json, no one library.recover() found there before this run added anyone (a .buddy file opened at start counts as this run's), and no theme a page saved (any value): a fresh install, Mural, following Windows.
+- Anything else was here before palettes, and keeps what it had: Classic, in the mode its windows saved if it's one (the hub reads their storage once, as it starts, before any window of the run is open), else dark, as 1.0.0 showed it. Only a fresh install starts on System. 1.0.0 wrote settings.json only when someone brought a buddy out, sent one home, deleted one or changed Walk on windows or other apps, so an install that only ever ran has no file, but has its first buddy.
+- Until then the look is unknown, and everything else behaves as 1.0.0's did. The choice is saved by the next ordinary save, which is 1.0.0's: one write of what the hub holds, now with the look. If a buddy couldn't be read this run (a read that failed this once), that save could leave her out of the roster for good, as with 1.0.0's first buddy when there's no settings.json yet, so the choice isn't saved this run; the next run makes the same choice.
+- settings.json is read by its exact name, as 1.0.0 did. Each field that reads is kept; one that doesn't is dropped. A file that isn't an object, or whose list of who's out makes no sense, is damaged: it seeds nothing, as in 1.0.0, and is copied once to settings.damaged.json before anything writes over it; a copy that fails is only noted.
+- After that it's the file's, and it changes only when someone picks in Settings or in the Maker's Look.
+- Left over: a 1.0.0 install that never had a buddy (a build with no first buddy, and none made) and never saved a theme looks fresh, and gets Mural. It loses nothing.
+
+The tray menu is Windows' own menu, so no palette can recolour it. Only the tray icon, a picture in the app folder, could follow one; the window and taskbar icon is the exe's own.
+
+Light turns the sheet into mid lilac, not white, because the white edge needs something to stand against. The Maker's paper backing and its dark backing belong to the palette, the same in both modes.
+
+| Token | Classic dark | Classic light |
 |---|---|---|
 | `--back` | `#211c3d` | `#c9bde6` |
 | `--sheet` | `#2e2856` | `#d9cff0` |
-| `--sheet-2` | `#3a3369` | `#e7dff7` |
-| `--edge` | `#4b4380` | `#a99ad0` |
+| `--sheet-2` (popovers) | `#3a3369` | `#e7dff7` |
+| `--edge` (rules, hovers) | `#4b4380` | `#a99ad0` |
 | `--chip` (buttons in the tray) | `#4b4380` | `#cfc3ea` |
 | `--track` (switch, off) | `#4b4380` | `#6c5f9a` |
 | `--cream` (text) | `#fbf3e4` | `#2a2040` |
 | `--dim` | `#b9b0d6` | `#53476f` |
-| `--faint` | `#8f86b4` | `#53476f` |
+| `--faint` | `#9c93c1` | `#53476f` |
 | `--sun` (Call, Save) | `#ffc24b`, dark text | `#ffc24b`, dark text |
+| `--ring` (focus) | `#ffc24b` | `#7a4300` |
 | `--out-ink` (status when out) | `#ffc24b` | `#7a4300` |
-| `--warn` | `#ffb08a` | `#94360f` |
+| `--warn` | `#ffb08a` | `#652306` |
 | `--die` | `#ffffff` | `#ffffff` |
-| `--kiss` (hairline round the edge) | none | `#8a7bbd` |
+| `--kiss` (hairline round the edge) | none | `#7262a8` |
 | `--pad` | `#6a5fa8` | `#f3eefb` |
 | `--dot` | `#ffd27a` | `#5f4f96` |
 | `--ghost` (art opacity) | `.78` | `.64` |
 | `--paper` (Maker backing, light) | `#efe9f6` | `#efe9f6` |
-| Maker backing, dark | `#2e2856` | `#2e2856` |
+| `--bk-dark` (Maker backing, dark) | `#2e2856` | `#2e2856` |
+| `--scroll`, `--frame` (Maker scrollbars, live view) | `#b9acd0` | `#b9acd0` |
+| Desktop From badge | `#ece6f5`, `#5b4f6e` text | same |
+| Desktop name tag | `rgba(59, 51, 64, .68)` | same |
+
+`--ring` is `--sun` wherever that can be seen; Classic light's yellow ring on lilac was 1.1, so there it's the brown of the status word. It also draws the Maker's chosen frame, and a menu item's keyboard focus, inside the item over its hover tint.
 
 ## Contrast
-Worked out from the tokens, WCAG ratios. Text needs 4.5, shapes need 3.
+WCAG 2.2 AA: text needs 4.5, a control and the focus ring 3 against what's next to them. `packages/peel/tests/contrast.test.ts` checks every pair the tokens make, in every look, so a colour that drops below AA fails the build. Some of them, for Classic:
 
 | Pair | Dark | Light |
 |---|---|---|
-| Text on sheet | 12.3 | 10.3 |
+| Text on sheet | 12.3 | 10.2 |
 | `--dim` on sheet | 6.6 | 5.7 |
 | `--dim` on window back | 7.9 | 4.8 |
-| `--faint` on window back | 4.8 | 4.8 |
+| `--faint` on window back | 5.7 | 4.8 |
+| `--faint` on sheet | 4.7 | 5.7 |
 | Status when out, on sheet | 8.4 | 5.4 |
-| `--warn` on sheet | 7.6 | 5.1 |
+| `--warn` on sheet | 7.6 | 7.9 |
+| Delete on a hovered menu item | 4.9 | 4.6 |
+| Text on the accent | 9.5 | 9.5 |
+| Focus ring on window back | 10.1 | 4.5 |
+| Focus ring on sheet | 8.4 | 5.4 |
+| Menu focus ring on its tint | 5.4 | 3.1 |
+| Chosen frame outline on the tray | 7.0 | 6.2 |
 | Dots on sheet | 9.5 | 4.6 |
 | Dots on pad | 3.9 | 6.1 |
 | White edge on sheet | 13.5 | 1.5 |
-| Hairline on white, as rendered | none needed | 3.7 |
+| Hairline on white | none needed | 5.2 |
+| Hairline on sheet | none needed | 3.5 |
+| Name tag over a white window | 4.7 | 4.7 |
 
 - White on lilac can't reach 3 at any tint that still looks light. So in light the edge gets a 1 px `--kiss` hairline, like the cut around a printed sticker.
-- Pad on sheet is only 1.3 in light and 2.5 in dark. It's a soft tint, and the dots carry the shape.
-- The switch track, off, is 1.9 in dark and 3.2 in light. The knob carries the state in dark, at 14 against the window.
+- Pad on sheet is a soft tint, and the dots carry the shape.
+- The switch track, off, is low against the window in dark. The knob carries the state, at 7 or more against the track.
+- Classic was fixed to AA on 2026-11-14 with the smallest changes that pass: the focus ring in light (was 1.1), Delete on a hovered menu item in light (2.9, now a deeper rust), the hairline in light (2.5), `--faint` in dark (4.0), and the desktop's name tag over a white window (4.0). Then two more: the Maker's chosen frame outline in light (yellow on lilac, 1.25, now the ring's brown) and a menu item's keyboard focus, which was only the hover tint (1.3 in dark) and now has the ring inside it.
 
 ## Motion
 A sticker lifts 3 px and tilts 1.5 degrees on hover, and frames flip at real speed in the tray. Call lifts the sticker and the dotted line draws in behind it, 260 ms. Dismiss runs it back. Sprites only run in the tray. All of it is off under reduced motion.

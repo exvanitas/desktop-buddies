@@ -3,7 +3,7 @@
 import { LIFTS, LIMIT, type Lift } from '@buddies/buddy-file';
 import { POSES } from '@buddies/buddy-file';
 import { button, h } from '@buddies/peel/dom';
-import { readTheme, saveTheme, showTheme, type Theme } from '@buddies/peel/theme';
+import { MODES, MODE_WORDS, PALETTES, PALETTE_WORDS } from '@buddies/peel/theme';
 import { boxOf, cellsOf, mainSlot, slotOf, type Showing } from './art';
 import { label } from './captions';
 import type { View } from './context';
@@ -81,8 +81,7 @@ export function lookPage(v: View, head: HTMLElement, board: HTMLElement) {
 
   const faces = (['left', 'right'] as const).map(f => button(f === 'left' ? '◀ Left' : 'Right ▶', () => maker.setFaces(f), { role: 'radio', 'aria-checked': String((p.faces || 'right') === f), 'data-faces': f, 'data-k': `faces-${f}` }));
 
-  const theme = readTheme(v.io.store);
-  const pickTheme = (t: Theme) => { showTheme(t); saveTheme(v.io.store, t); v.drawBoard(); };
+  const look = v.look();
   const world = h('section', { class: 'kit-part world' });
   v.io.worldSettings?.(world);
 
@@ -95,9 +94,11 @@ export function lookPage(v: View, head: HTMLElement, board: HTMLElement) {
     h('div', { class: 'fld' }, h('span', {}, 'Match art'),
       h('div', { class: 'row' }, button('Match sizes to main image', () => void v.busy(() => maker.matchSizes()), { class: 'btn sm', 'data-match': true, 'data-k': 'match' })),
       h('p', { class: 'cap' }, "Rescales every pose so the body is the size it is in the main image. Fine-tune any pose with its Scale slider.")),
-    h('div', { class: 'fld' }, h('span', {}, 'This window'),
+    h('div', { class: 'fld' }, h('span', {}, v.host.look ? 'Theme, for every window' : 'Theme'),
       h('div', { class: 'choice', role: 'radiogroup', 'aria-label': 'Theme' },
-        ...(['dark', 'light'] as const).map(t => button(t === 'dark' ? 'Dark' : 'Light', () => pickTheme(t), { role: 'radio', 'aria-checked': String(theme === t), 'data-theme-choice': t, 'data-k': `theme-${t}` })))),
+        ...PALETTES.map(p => button(PALETTE_WORDS[p], () => v.setLook({ palette: p }), { role: 'radio', 'aria-checked': String(look.palette === p), 'data-palette-choice': p, 'data-k': `palette-${p}`, disabled: !v.lookKnown() }))),
+      h('div', { class: 'choice', role: 'radiogroup', 'aria-label': 'Mode' },
+        ...MODES.map(t => button(MODE_WORDS[t], () => v.setLook({ mode: t }), { role: 'radio', 'aria-checked': String(look.mode === t), 'data-theme-choice': t, 'data-k': `theme-${t}`, disabled: !v.lookKnown() })))),
     v.io.worldSettings ? world : null);
 
   /* A buddy made of one image is complete, and this is why. */

@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startHarness, TAILS, WRAPS } from './harness.mjs';
-import { shootAll, SIZES, THEMES } from './render.mjs';
+import { shootAll, SIZES } from './render.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), REPO = path.resolve(HERE, '../../../..');
 const ART = path.join(REPO, 'packages/test-support/art');
@@ -594,7 +594,7 @@ await group('bubbles', async () => {
    sticker's bubble that wraps taller stays in its sticker: the first row's was cut off at the top, a
    lower row's covered the names above it. Every size the renders use, both themes. */
 await group('wraps', async () => {
-  for (const [w, hh, scale] of SIZES) for (const theme of THEMES) {
+  for (const [w, hh, scale] of SIZES) for (const theme of ['dark', 'light']) {
     const at = `${w}x${hh}@${scale} ${theme}`, r = await h.open({ fixture: 'artist' }, { w, h: hh, scale, theme });
     const look = async (what, want) => {
       await h.settled(r.page);

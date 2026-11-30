@@ -287,7 +287,7 @@ test('a right-click that arrives after Hide all is ignored', async () => {
   s.exe.emit('tray', { id: 'hide' }); await s.done();
   await s.ask(); await s.up();
   assert.deepStrictEqual(s.names(), []);
-  assert.deepStrictEqual(s.heard.filter(m => m.k !== 'menu-up'), [], 'not even begun');
+  assert.deepStrictEqual(s.heard.filter(m => m.k !== 'menu-up' && m.k !== 'look'), [], 'not even begun');
 });
 
 test('buddies hidden or paused by any way at all, between the drawing and the showing: it never shows', async () => {

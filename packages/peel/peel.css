@@ -3,37 +3,73 @@
    docs/design/round-1/peel/DESIGN.md. */
 @font-face { font-family: DynaPuff; src: url(fonts/dynapuff.woff2) format('woff2'); font-weight: 400 700; font-display: block; }
 @font-face { font-family: Lexend; src: url(fonts/lexend.woff2) format('woff2'); font-weight: 100 900; font-display: block; }
+/* Two palettes, each dark and light: Classic (purple and sun yellow), and Mural (indigo and orange,
+   from the banner), whose slot is `warm` in the code. The hub picks one for every window and sets data-palette and data-theme on each page's
+   root. Every block names every colour, so none leaks from another; packages/peel/tests checks that,
+   and each block's contrast. --ring is the focus ring, which is --sun but where that can't be seen. */
 :root {
   color-scheme: dark;
   /* Latin only in our two fonts, so names in other scripts land on what Windows has */
   --world: 'Segoe UI', 'Yu Gothic UI', 'Meiryo UI', 'Microsoft YaHei UI', 'Microsoft JhengHei UI', 'Malgun Gothic', 'Nirmala UI', 'Leelawadee UI', 'Segoe UI Symbol', 'Segoe UI Emoji', system-ui, sans-serif;
   --back: #211c3d; --sheet: #2e2856; --sheet-2: #3a3369; --edge: #4b4380;
-  --cream: #fbf3e4; --dim: #b9b0d6; --faint: #8f86b4;
-  --sun: #ffc24b; --sun-up: #ffd47c; --ink: #2a2040; --die: #ffffff; --warn: #ffb08a;
+  --cream: #fbf3e4; --dim: #b9b0d6; --faint: #9c93c1;
+  --sun: #ffc24b; --sun-up: #ffd47c; --ink: #2a2040; --die: #ffffff; --warn: #ffb08a; --ring: #ffc24b;
   --out-ink: #ffc24b; --chip: #4b4380; --edge-2: #5a5196; --track: #4b4380; --knob: #fbf3e4; --float: rgba(8, 5, 30, .7);
-  /* the Maker's backing in its light setting, the same in both themes */
+  /* the Maker's backings, light (paper) and dark, the same in both modes; its scrollbars and the frame round its live view */
   --paper: #efe9f6; --paper-ink: #2a2040; --paper-dim: #5c5078;
+  --bk-dark: #2e2856; --bk-dark-ink: #fbf3e4; --bk-dark-dim: #b9b0d6; --scroll: #b9acd0; --frame: #b9acd0;
   /* the spot a sticker left: the paler sheet under it, a dotted cut line, and the art faded onto that */
-  --pad: #6a5fa8; --dot: #ffd27a; --ghost: .78; --ghost-fx: saturate(.9) brightness(1.08);
+  --pad: #6a5fa8; --dot: #ffd27a; --ghost: .78; --ghost-fx: saturate(.9) brightness(1.08); --kiss: transparent;
   --cut: drop-shadow(2.5px 0 0 var(--die)) drop-shadow(-2.5px 0 0 var(--die)) drop-shadow(0 2.5px 0 var(--die)) drop-shadow(0 -2.5px 0 var(--die)) drop-shadow(0 4px 5px rgba(8, 5, 30, .55));
 }
 /* Light: the sheet is lilac, not white, and a hairline keeps the white edge visible on it */
 :root[data-theme="light"] {
   color-scheme: light;
   --back: #c9bde6; --sheet: #d9cff0; --sheet-2: #e7dff7; --edge: #a99ad0;
-  --cream: #2a2040; --dim: #53476f; --faint: #53476f; --warn: #94360f; --out-ink: #7a4300; --chip: #cfc3ea; --edge-2: #bcafdc; --track: #6c5f9a; --knob: #ffffff; --float: rgba(50, 35, 100, .38);
-  --pad: #f3eefb; --dot: #5f4f96; --ghost: .64; --ghost-fx: saturate(.9); --kiss: #8a7bbd;
+  --cream: #2a2040; --dim: #53476f; --faint: #53476f;
+  --sun: #ffc24b; --sun-up: #ffd47c; --ink: #2a2040; --die: #ffffff; --warn: #652306; --ring: #7a4300;
+  --out-ink: #7a4300; --chip: #cfc3ea; --edge-2: #bcafdc; --track: #6c5f9a; --knob: #ffffff; --float: rgba(50, 35, 100, .38);
+  --paper: #efe9f6; --paper-ink: #2a2040; --paper-dim: #5c5078;
+  --bk-dark: #2e2856; --bk-dark-ink: #fbf3e4; --bk-dark-dim: #b9b0d6; --scroll: #b9acd0; --frame: #b9acd0;
+  --pad: #f3eefb; --dot: #5f4f96; --ghost: .64; --ghost-fx: saturate(.9); --kiss: #7262a8;
   --cut: drop-shadow(2.5px 0 0 var(--die)) drop-shadow(-2.5px 0 0 var(--die)) drop-shadow(0 2.5px 0 var(--die)) drop-shadow(0 -2.5px 0 var(--die)) drop-shadow(1px 0 0 var(--kiss)) drop-shadow(-1px 0 0 var(--kiss)) drop-shadow(0 1px 0 var(--kiss)) drop-shadow(0 -1px 0 var(--kiss)) drop-shadow(0 3px 4px rgba(60, 40, 120, .25));
+}
+/* The second palette's slot, `warm` in the code: Mural, drawn from the banner (2026-11-30). The banner's
+   own pairing: dark is its dotted indigo ground with the cream paint for words and the orange spray paint
+   as the accent; light is the lit wall, peach brick round cream panels with the hoodie's red-orange.
+   Colours are sampled from the art; DESIGN.md says from where. */
+:root[data-palette="warm"] {
+  color-scheme: dark;
+  --back: #211c3d; --sheet: #2e2850; --sheet-2: #3a3361; --edge: #4d4479;
+  --cream: #f8efe0; --dim: #c8c2b7; --faint: #aaa3b5;
+  --sun: #f8750a; --sun-up: #ff8a2e; --ink: #211c3d; --die: #ffffff; --warn: #ffb3c2; --ring: #ff9a4a;
+  --out-ink: #ffa060; --chip: #4d4479; --edge-2: #5b5190; --track: #625898; --knob: #f8efe0; --float: rgba(10, 8, 30, .7);
+  --paper: #f8efe0; --paper-ink: #211c3d; --paper-dim: #5e5470;
+  --bk-dark: #2e2850; --bk-dark-ink: #f8efe0; --bk-dark-dim: #c8c2b7; --scroll: #b9b1c9; --frame: #b9b1c9;
+  --pad: #4a4072; --dot: #ffb37a; --ghost: .78; --ghost-fx: saturate(.9) brightness(1.08); --kiss: transparent;
+  --cut: drop-shadow(2.5px 0 0 var(--die)) drop-shadow(-2.5px 0 0 var(--die)) drop-shadow(0 2.5px 0 var(--die)) drop-shadow(0 -2.5px 0 var(--die)) drop-shadow(0 4px 5px rgba(10, 8, 30, .55));
+}
+:root[data-palette="warm"][data-theme="light"] {
+  color-scheme: light;
+  --back: #ecb89a; --sheet: #f8efe0; --sheet-2: #fffaf2; --edge: #cf9f80;
+  --cream: #211c3d; --dim: #5a4237; --faint: #5a4237;
+  --sun: #f05704; --sun-up: #ff6a1a; --ink: #1a1020; --die: #ffffff; --warn: #6e0f2c; --ring: #5f2b0c;
+  --out-ink: #97400b; --chip: #f1dcc8; --edge-2: #e8ceb6; --track: #7a5a4c; --knob: #ffffff; --float: rgba(95, 43, 12, .28);
+  --paper: #f8efe0; --paper-ink: #211c3d; --paper-dim: #5a4237;
+  --bk-dark: #46241f; --bk-dark-ink: #f8efe0; --bk-dark-dim: #ecc6ad; --scroll: #cfae98; --frame: #cfae98;
+  --pad: #fffaf2; --dot: #97400b; --ghost: .66; --ghost-fx: saturate(.9); --kiss: #8f7462;
+  --cut: drop-shadow(2.5px 0 0 var(--die)) drop-shadow(-2.5px 0 0 var(--die)) drop-shadow(0 2.5px 0 var(--die)) drop-shadow(0 -2.5px 0 var(--die)) drop-shadow(1px 0 0 var(--kiss)) drop-shadow(-1px 0 0 var(--kiss)) drop-shadow(0 1px 0 var(--kiss)) drop-shadow(0 -1px 0 var(--kiss)) drop-shadow(0 3px 4px rgba(95, 43, 12, .22));
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body, #root { margin: 0; height: 100%; overflow: hidden; }
 html { background: var(--back); }
+:root[data-waiting="look"] body { visibility: hidden; } /* a fresh install's first window, for a moment, until the hub says its look */
 body { font: 400 13px/1.25 Lexend, var(--world); color: var(--cream); background: var(--back); -webkit-font-smoothing: antialiased; user-select: none; }
 button, input { font: inherit; color: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: default; }
-:focus-visible { outline: 2px solid var(--sun); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 h1, h2, p { margin: 0; }
 h1, h2 { font-family: DynaPuff, Lexend, var(--world); font-weight: 600; }
 
@@ -68,7 +104,7 @@ h1, h2 { font-family: DynaPuff, Lexend, var(--world); font-weight: 600; }
 .menu { width: 168px; padding: 5px; display: grid; }
 .menu button { height: 29px; padding: 0 9px; border: 0; border-radius: 8px; background: none; text-align: left; font-size: 12.5px; }
 .menu button:hover, .menu button:focus-visible { background: var(--edge); }
-.menu button:focus-visible { outline: 0; }
+.menu button:focus-visible { outline: 0; box-shadow: inset 0 0 0 2px var(--ring); } /* the tint alone was too faint for the keyboard: the ring, inside the item */
 .menu .bad { color: var(--warn); }
 .menu [role="menuitemcheckbox"] { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .menu [role="menuitemcheckbox"][aria-checked="true"]::after { content: ""; width: 9px; height: 5px; margin: 0 2px 3px 0; border: solid currentColor; border-width: 0 0 2px 2px; transform: rotate(-45deg); }

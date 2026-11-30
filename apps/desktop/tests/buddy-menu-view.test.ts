@@ -16,7 +16,7 @@ const ME = 'buddy-menu-41';
 const eq: (a: unknown, b: unknown, why?: string) => void = (a, b, why) => assert.deepStrictEqual(a, b, why);
 
 function mount(theme?: string) {
-  document.documentElement.removeAttribute('data-theme');
+  document.documentElement.removeAttribute('data-theme'); document.documentElement.removeAttribute('data-palette');
   const root = document.createElement('div');
   document.body.replaceChildren(root);
   const bus = createBus<Said>(), hub = bus.wire(), heard: Said[] = [];
@@ -261,13 +261,23 @@ test('a list too long for the work area scrolls inside the room there is', async
   eq([m.style.maxHeight, m.style.maxWidth], [`${120 - 2 * MARGIN}px`, `${200 - 2 * MARGIN}px`]);
 });
 
-test('it follows the Manager\'s theme, read at each showing', async () => {
+test('it asks the hub for the look, and wears what the hub says, at once and at each showing', async () => {
+  const v = mount();
+  await tick();
+  eq(v.of('look-ask').length, 1);
+  eq([document.documentElement.dataset.palette, document.documentElement.dataset.theme], ['classic', 'dark'], 'Classic and dark till it hears');
+  v.hub.post({ k: 'look', look: { palette: 'warm', mode: 'light' } }); await tick();
+  eq([document.documentElement.dataset.palette, document.documentElement.dataset.theme], ['warm', 'light']);
+  await v.show(row('Ada'));
+  eq([document.documentElement.dataset.palette, document.documentElement.dataset.theme], ['warm', 'light']);
+  v.hub.post({ k: 'look', look: { palette: 'nope', mode: 'light' } as never }); await tick();
+  eq(document.documentElement.dataset.palette, 'warm', 'a look that makes no sense is ignored');
+});
+
+test('before the hub says, the last look this app saved', async () => {
   const v = mount('light');
   await v.show(row('Ada'));
   eq(document.documentElement.dataset.theme, 'light');
-  const d = mount();
-  await d.show(row('Ada'));
-  eq(document.documentElement.dataset.theme, 'dark');
 });
 
 test('the desktop list: Bring here only for other copies, and Dismiss, which the Manager has as a button', () => {

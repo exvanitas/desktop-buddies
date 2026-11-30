@@ -6,7 +6,7 @@
 .search input { border: 0; outline: 0; background: none; width: 100%; color: var(--cream); user-select: text; appearance: none; }
 .search input::placeholder { color: var(--dim); opacity: 1; }
 .search input::-webkit-search-cancel-button { display: none; }
-.search:focus-within { outline: 2px solid var(--sun); outline-offset: 2px; }
+.search:focus-within { outline: 2px solid var(--ring); outline-offset: 2px; }
 
 .sheet { flex: 1; min-height: 0; overflow-y: auto; margin: 0 10px; background: var(--sheet); border-radius: 18px; padding: 12px 12px 14px; scrollbar-width: thin; scrollbar-color: var(--edge) transparent; }
 .wrap { min-height: 100%; display: flex; flex-direction: column; gap: 14px; }
@@ -89,6 +89,8 @@
 .api-setting small { color: var(--dim); }
 .apps .setting span, .api-apps .setting > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* A short window: the app lists scroll in less, so Settings, with Theme and Mode, still fits. */
+@media (max-height: 500px) { .apps, .api-apps { max-height: 84px; } }
 @media (max-width: 620px) { .search { flex-basis: 130px; } .misprint:has(.go), .ask { flex-wrap: wrap; } .misprint:has(.go) p, .ask p { flex-basis: 100%; } .toolbar { gap: 8px; } }
 @media (prefers-reduced-motion: reduce) { .st .art:hover:not(:disabled) img.cut:not(.fly) { transform: none; } }
 

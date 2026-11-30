@@ -5,6 +5,7 @@ import type { Message } from './host';
 import { cspSeen, errorSeen, rejectionSeen } from './log-safe';
 import { createShell } from './shell';
 import { MENU_CHANNEL, broadcastWire } from './wire';
+import { savedTheme } from '@buddies/peel/theme';
 
 (async () => {
   const shell = createShell(window.__TAURI__);
@@ -19,7 +20,10 @@ import { MENU_CHANNEL, broadcastWire } from './wire';
     shell, send: (m: Message) => world.postMessage(m), wire: broadcastWire(), menuWire: broadcastWire(MENU_CHANNEL),
     /* No seed.json in the app folder: this build seeds no one. */
     seed: async () => { const r = await fetch('seed.json').catch(() => null); return r?.ok ? r.text() : null; },
-    after: (ms, f) => { setTimeout(f, ms); }
+    after: (ms, f) => { setTimeout(f, ms); },
+    /* Every page of the app shares this storage, so it holds what the Manager and the Maker saved
+       before the hub kept the look. */
+    pageTheme: () => savedTheme(() => localStorage)
   });
   await hub.start();
 })();

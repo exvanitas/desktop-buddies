@@ -11,7 +11,9 @@ import type { MenuToHub } from './manager-api';
 import { herOnScreen, pointOnScreen } from './menu-ask';
 import { createShell, type Cursor } from './shell';
 import { cspSeen, errorSeen, modeSeen, rejectionSeen } from './log-safe';
-import { MENU_CHANNEL, postOnce } from './wire';
+import { MENU_CHANNEL, broadcastWire, postOnce } from './wire';
+import { followLook } from './overlay-look';
+import type { Said } from './manager-api';
 
 /* how often the trace says where she's drawn */
 const TRACE_MS = 250;
@@ -26,6 +28,8 @@ const TRACE_MS = 250;
   addEventListener('securitypolicyviolation', e => log(`error csp ${cspSeen(e)}`));
   log(`page up dpr=${devicePixelRatio} css=${innerWidth}x${innerHeight} mode=${modeSeen(boot.mode)}`);
   if (boot.mode === 'empty') return;
+
+  followLook(broadcastWire<Said>(MENU_CHANNEL), () => localStorage);
 
   const every = (ms: number, f: () => void) => { const id = setInterval(f, ms); return () => clearInterval(id); };
   const capture = createCapture(on => { void shell.capture(on); }, () => performance.now(), every);

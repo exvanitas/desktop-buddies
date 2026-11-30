@@ -38,13 +38,13 @@ export function createLibrary(shell: Shell, note: (line: string) => void, now: (
     return { id, name: b.name || 'Buddy', buddy: located(b, name => `${ROOT}/${id}/${name}`) };
   }
 
-  /* One bad folder doesn't lose the rest. */
-  async function list(): Promise<Shelved[]> {
+  /* One bad folder doesn't lose the rest. `skipped` hears each one that couldn't be read. */
+  async function list(skipped: (id: string) => void = () => {}): Promise<Shelved[]> {
     const out: Shelved[] = [];
     for (const e of await entries()) {
       if (!e.dir || e.name.startsWith('.')) continue;
       try { out.push(await get(e.name)); }
-      catch (err) { note(`library: skipped ${e.name}: ${errorKind(err)}`); }
+      catch (err) { note(`library: skipped ${e.name}: ${errorKind(err)}`); skipped(e.name); }
     }
     return out;
   }
@@ -59,15 +59,19 @@ export function createLibrary(shell: Shell, note: (line: string) => void, now: (
   }
 
   /* For the start of a run: anything a crash interrupted. Throws if a copy is still waiting, and
-     it's safe to call again. */
+     it's safe to call again. Says who has a folder there. */
   async function recover() {
     let waiting = 0;
-    for (const e of await entries(`${ROOT}/${OUTGOING}`)) {
+    /* the same listings entries(OUTGOING) makes, kept, to say who was here */
+    const home = await entries(), away = home.some(e => e.dir && e.name === OUTGOING) ? await shell.dataList(`${ROOT}/${OUTGOING}`) : [];
+    for (const e of away) {
       await settle(e.name).catch(err => { waiting++; note(`library: couldn't recover ${e.name}: ${err}`); });
     }
     await shell.dataDelete(`${ROOT}/${STAGING}`).catch(err => note(`library: couldn't clear staging: ${err}`));
     await shell.dataDelete(`${ROOT}/${TRASH}`).catch(err => note(`library: couldn't clear ${TRASH}: ${err}`));
     if (waiting) throw new Error(`${waiting} still waiting in ${OUTGOING}`);
+    /* who has a folder, whole or waiting to go back, whether or not she can be read */
+    return [...new Set([...home.filter(e => e.dir && !e.name.startsWith('.')).map(e => e.name), ...away.map(e => e.name)])];
   }
 
   /* Is she on disk, whole or waiting to go back, whether or not she could be read? Throws if it can't tell. */

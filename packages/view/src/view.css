@@ -8,9 +8,14 @@
   --accent: #ff7aa2;
   --accent-soft: #ffe3ec;
   --radius: 14px;
+  /* what the palette changes on the desktop: the From badge, the name tag and words drawn as an
+     effect. The bubble stays white, to read over any wallpaper. */
+  --from: #ece6f5; --from-ink: #5b4f6e; --tag: rgba(59, 51, 64, .68); --fx-ink: #7b6bb0;
   font-family: 'Nunito', system-ui, sans-serif;
   color: var(--ink);
 }
+/* Mural on the desktop: a peach From badge with the paint's dark drip for its words, the name tag in the banner's indigo */
+:root[data-palette="warm"] { --from: #fde6d3; --from-ink: #8f3a06; --tag: rgba(33, 28, 61, .74); --fx-ink: #e05a06; }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: #cfd6ef; }
 button, input, textarea { font: inherit; color: inherit; }
@@ -28,13 +33,13 @@ button, input, textarea { font: inherit; color: inherit; }
 .db-bubble.away { visibility: hidden; }
 .db-bubble.below::after { bottom: auto; top: -6px; border: 6px solid transparent; border-top: 0; border-bottom-color: #fff; }
 /* a line another app asked for has a badge naming the app */
-.db-from { display: block; width: fit-content; margin: 0 auto 3px; padding: 1px 7px; border-radius: 99px; background: #ece6f5; color: #5b4f6e; font-size: 10px; font-weight: 700; line-height: 1.4; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.db-from { display: block; width: fit-content; margin: 0 auto 3px; padding: 1px 7px; border-radius: 99px; background: var(--from); color: var(--from-ink); font-size: 10px; font-weight: 700; line-height: 1.4; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .db-bubble.pop { animation: pop .25s cubic-bezier(.3, 1.6, .5, 1); }
 @keyframes pop { from { opacity: 0; scale: .6; } }
-.db-tag { position: absolute; left: 0; top: 0; padding: 1px 8px; border-radius: 99px; background: rgba(59, 51, 64, .62); color: #fff; font-size: 11px; font-weight: 700; pointer-events: none; white-space: nowrap; }
+.db-tag { position: absolute; left: 0; top: 0; padding: 1px 8px; border-radius: 99px; background: var(--tag); color: #fff; font-size: 11px; font-weight: 700; pointer-events: none; white-space: nowrap; }
 .db-fx { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 4; line-height: 1; }
 .db-fx svg { width: 100%; height: 100%; display: block; fill: currentColor; }
-.db-fx-text { font-weight: 800; color: #7b6bb0; text-shadow: 0 0 3px #fff, 0 0 3px #fff; }
+.db-fx-text { font-weight: 800; color: var(--fx-ink); text-shadow: 0 0 3px #fff, 0 0 3px #fff; }
 .db-fx-anger { color: #ff4f5e; }
 .db-fx-anger svg { fill: none; }
 .db-fx-tear svg { fill: none; }

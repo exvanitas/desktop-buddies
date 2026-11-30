@@ -12,6 +12,6 @@
     "./misprint": "./src/misprint.ts",
     "./peel.css": "./peel.css"
   },
-  "scripts": { "typecheck": "tsc --noEmit" },
+  "scripts": { "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.tests.json" },
   "devDependencies": { "vite": "7.3.7" }
 }

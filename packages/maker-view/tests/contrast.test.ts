@@ -3,24 +3,17 @@
 import assert from 'node:assert';
 import fs from 'node:fs';
 import { test } from 'vitest';
+import { LOOKS, ratio, tokensOf } from '../../peel/tests/looks';
 
-const css = fs.readFileSync(new URL('../../peel/peel.css', import.meta.url), 'utf8');
 const view = fs.readFileSync(new URL('../src/maker-view.css', import.meta.url), 'utf8');
-const block = (re: RegExp) => Object.fromEntries([...re.exec(css)![1]!.matchAll(/--([\w-]+):\s*(#[0-9a-f]{3,8})/g)].map(m => [m[1]!, m[2]!]));
-const dark = block(/:root \{([\s\S]*?)\n\}/), light = { ...dark, ...block(/:root\[data-theme="light"\] \{([\s\S]*?)\n\}/) };
-const backing = { dark: /\.mk\[data-back="dark"\] \{ --bk: (#\w+); --bk-ink: (#\w+); --bk-dim: (#\w+);/.exec(view)!.slice(1) as [string, string, string] };
-
-const lum = (hex: string) => {
-  const n = parseInt(hex.slice(1), 16), part = (v: number) => { const c = v / 255; return c <= .03928 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4; };
-  return .2126 * part(n >> 16 & 255) + .7152 * part(n >> 8 & 255) + .0722 * part(n & 255);
-};
-const ratio = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p) as [number, number]; return (x + .05) / (y + .05); };
+/* Classic's, which DESIGN.md's table is about */
+const dark = tokensOf(':root'), light = tokensOf(':root[data-theme="light"]');
 const near = (got: number, want: number, what: string) => assert.ok(Math.abs(got - want) <= .06, `${what}: ${got.toFixed(2)} isn't ${want}`);
 
 test('the ratios in DESIGN.md still hold', () => {
   const table: [string, string, string, number, number][] = [
     ['text on sheet', 'cream', 'sheet', 12.3, 10.3], ['dim on sheet', 'dim', 'sheet', 6.6, 5.7], ['dim on window back', 'dim', 'back', 7.9, 4.8],
-    ['faint on window back', 'faint', 'back', 4.8, 4.8], ['status when out', 'out-ink', 'sheet', 8.4, 5.4], ['warn on sheet', 'warn', 'sheet', 7.6, 5.1],
+    ['faint on window back', 'faint', 'back', 5.7, 4.8], ['status when out', 'out-ink', 'sheet', 8.4, 5.4], ['warn on sheet', 'warn', 'sheet', 7.6, 7.9],
     ['dots on sheet', 'dot', 'sheet', 9.5, 4.6], ['dots on pad', 'dot', 'pad', 3.9, 6.1]
   ];
   for (const [what, fg, bg, d, l] of table) {
@@ -29,8 +22,9 @@ test('the ratios in DESIGN.md still hold', () => {
   }
 });
 
-test('the Maker\'s own surfaces reach 4.5 in both themes', () => {
-  for (const [name, t] of [['dark', dark], ['light', light]] as const) {
+test('the Maker\'s own surfaces reach 4.5 in every look', () => {
+  for (const { selector: name } of LOOKS) {
+    const t = tokensOf(name);
     const pairs: [string, string, string][] = [
       ['title on window back', t.cream!, t.back!], ['dim on window back', t.dim!, t.back!],
       ['word in the tray', t.cream!, t['sheet-2']!], ['dim in the tray', t.dim!, t['sheet-2']!],
@@ -45,10 +39,14 @@ test('the Maker\'s own surfaces reach 4.5 in both themes', () => {
   }
 });
 
-test('the dark backing reads, whatever the theme', () => {
-  const [bk, ink, dim] = backing.dark;
-  assert.ok(ratio(ink, bk) >= 4.5);
-  assert.ok(ratio(dim, bk) >= 4.5);
+test('the dark backing is the look\'s, and reads in every look', () => {
+  assert.match(view, /\.mk\[data-back="dark"\] \{ --bk: var\(--bk-dark\); --bk-ink: var\(--bk-dark-ink\); --bk-dim: var\(--bk-dark-dim\); \}/);
+  assert.doesNotMatch(view, /#b9acd0|#2e2856/, 'no Classic colour written into the Maker\'s own sheet');
+  for (const { selector } of LOOKS) {
+    const t = tokensOf(selector);
+    assert.ok(ratio(t['bk-dark-ink']!, t['bk-dark']!) >= 4.5, selector);
+    assert.ok(ratio(t['bk-dark-dim']!, t['bk-dark']!) >= 4.5, selector);
+  }
 });
 
 test('a bubble and a white field read on any backing', () => {

@@ -19,7 +19,7 @@ import { FAILED_MS, KEEP, createOutlines } from '../src/manager/outlines';
 import { outlineOfImage } from '@buddies/art/outline-canvas';
 import { createPeel, type Peel } from '../src/manager/peel';
 import { placed } from '@buddies/peel/popover';
-import { THEME_KEY, readTheme, saveTheme } from '@buddies/peel/theme';
+import { PALETTE_KEY, THEME_KEY, readLook, saveLook, storedTheme } from '@buddies/peel/theme';
 import { ART, ONLY, createSticker, fit, statusOf, type StickerIO } from '../src/manager/sticker';
 import { mountView, type ViewIO } from '../src/manager-view';
 import { createSheet } from '../src/manager/sheet';
@@ -29,7 +29,7 @@ import { createBus } from '../src/wire';
 
 const tick = async () => { for (let i = 0; i < 6; i++) await new Promise(r => setTimeout(r)); };
 const row = (name: string, copies = 0, id = name.toLowerCase(), can: BuddyRow['can'] = []): BuddyRow => ({ id, name, image: `library/${id}/base.png`, status: copies ? 'out' : 'home', copies, can, rev: 1, talks: true });
-const BASE: HubState = { ready: true, buddies: [], hidden: false, paused: false, autostart: false, packaged: false, files: false, walk: true, exclude: [], apps: [], names: true, talk: true, maker: false, failures: [], api: { on: false, apps: [], asking: [] }, replacing: [] };
+const BASE: HubState = { ready: true, buddies: [], hidden: false, paused: false, autostart: false, packaged: false, files: false, walk: true, exclude: [], apps: [], names: true, talk: true, maker: false, failures: [], api: { on: false, apps: [], asking: [] }, replacing: [], look: null };
 const fail = (id: string, title: string, more: Partial<Failure> = {}): Failure => ({ id, kind: 'other', file: title, title, why: 'Why.', fix: 'Fix.', ...more });
 const LINE: Outline = rectangle(138, 138, 1.5);
 
@@ -82,7 +82,7 @@ const press = (key: string) => document.dispatchEvent(new KeyboardEvent('keydown
 const outside = () => document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
 const openMenu = async (v: Awaited<ReturnType<typeof scripted>>, name: string) => { await click(v.sticker(name).querySelector<HTMLElement>('.dots')!); };
 
-beforeEach(() => { document.documentElement.removeAttribute('data-theme'); });
+beforeEach(() => { for (const a of ['data-theme', 'data-palette', 'data-waiting']) document.documentElement.removeAttribute(a); });
 
 /* what each state offers */
 
@@ -869,11 +869,17 @@ test('a search doesn\'t outlive Find: with few buddies left, everyone shows agai
 
 /* Settings and theme */
 
-test('Settings is a small panel: Theme, dark first', async () => {
+test('Settings is a small panel: Theme, then Mode, Classic and dark until the hub says, and nothing to pick till then', async () => {
   const v = await scripted({ buddies: [row('Ada')] });
   await click(v.button('Settings'));
   assert.strictEqual(v.one('.panel h2')!.textContent, 'Settings');
-  assert.deepStrictEqual(v.all('.panel [role=radio]').map(b => [b.textContent, b.getAttribute('aria-checked')]), [['Dark', 'true'], ['Light', 'false']]);
+  assert.deepStrictEqual(v.words('.panel .setting > span').slice(0, 2), ['Theme', 'Mode']);
+  const radios = () => v.all<HTMLButtonElement>('.panel [role=radio]').map(b => [b.textContent, b.getAttribute('aria-checked'), b.disabled]);
+  assert.deepStrictEqual(radios(), [['Classic', 'true', true], ['Mural', 'false', true], ['System', 'false', true], ['Dark', 'true', true], ['Light', 'false', true]]);
+  await click(v.button('Light', '.panel'));
+  assert.deepStrictEqual(v.sent, [], 'nothing is sent from a guess');
+  await v.set({ look: { palette: 'warm', mode: 'system' } });
+  assert.deepStrictEqual(radios(), [['Classic', 'false', false], ['Mural', 'true', false], ['System', 'true', false], ['Dark', 'false', false], ['Light', 'false', false]]);
   press('Escape');
   gone(v.one('.panel'));
 });
@@ -919,34 +925,74 @@ test('Open .buddy files: a switch under Theme and above Walk on windows, showing
   assert.deepStrictEqual(v.words('.panel .files-note'), [FILES_NOTE]);
 });
 
-test('Theme: dark by default, Light is shown and remembered, and the panel stays', async () => {
+test('the look is the hub\'s: shown, and kept in the page only to draw the next first frame', async () => {
   const v = await scripted();
-  assert.strictEqual(document.documentElement.dataset.theme, 'dark');
+  assert.deepStrictEqual([document.documentElement.dataset.palette, document.documentElement.dataset.theme], ['classic', 'dark']);
+  await v.set({ look: { palette: 'warm', mode: 'light' } });
+  assert.deepStrictEqual([document.documentElement.dataset.palette, document.documentElement.dataset.theme], ['warm', 'light']);
+  assert.deepStrictEqual([v.memory.held.get(PALETTE_KEY), v.memory.held.get(THEME_KEY)], ['warm', 'light']);
+  assert.deepStrictEqual(v.sent, [], 'hearing it sends nothing back');
+});
+
+test('a pick shows at once, goes to the hub, and the panel stays with the keyboard on it', async () => {
+  const v = await scripted({ look: { palette: 'classic', mode: 'dark' } });
   await click(v.button('Settings'));
+  await click(v.button('Mural', '.panel'));
+  same(document.activeElement, v.one('[data-palette-choice=warm]'), 'the keyboard stays on the choice');
+  assert.strictEqual(document.documentElement.dataset.palette, 'warm');
+  assert.deepStrictEqual(v.sent, [{ k: 'look', look: { palette: 'warm' } }], 'only what changed');
   await click(v.button('Light', '.panel'));
-  same(document.activeElement, v.one('[data-theme-choice=light]'), 'the keyboard stays on the choice');
-  assert.strictEqual(document.documentElement.dataset.theme, 'light');
-  assert.strictEqual(v.memory.held.get(THEME_KEY), 'light');
-  assert.strictEqual(v.one('.panel [aria-checked=true]')!.textContent, 'Light');
+  same(document.activeElement, v.one('[data-theme-choice=light]'));
+  assert.deepStrictEqual(v.sent.at(-1), { k: 'look', look: { mode: 'light' } });
+  assert.deepStrictEqual(v.all('.panel [role=radio][aria-checked=true]').map(b => b.textContent), ['Mural', 'Light']);
+  assert.deepStrictEqual([v.memory.held.get(PALETTE_KEY), v.memory.held.get(THEME_KEY)], ['warm', 'light']);
 });
 
-test('a theme that was remembered comes back', async () => {
-  await scripted({}, { store: () => ({ getItem: () => 'light', setItem() {} }) });
-  assert.strictEqual(document.documentElement.dataset.theme, 'light');
+test('another window\'s pick shows in an open panel', async () => {
+  const v = await scripted({ look: { palette: 'classic', mode: 'dark' } });
+  await click(v.button('Settings'));
+  await v.set({ look: { palette: 'warm', mode: 'dark' } });
+  assert.deepStrictEqual(v.all('.panel [role=radio][aria-checked=true]').map(b => b.textContent), ['Mural', 'Dark']);
+  assert.strictEqual(document.documentElement.dataset.palette, 'warm');
 });
 
-test('storage that fails means dark, and never stops the window', async () => {
+test('the look this page last heard draws its first frame', async () => {
+  const held: Record<string, string> = { theme: 'light', palette: 'warm' };
+  await scripted({}, { store: () => ({ getItem: (k: string) => held[k] ?? null, setItem() {} }) });
+  assert.deepStrictEqual([document.documentElement.dataset.palette, document.documentElement.dataset.theme], ['warm', 'light']);
+});
+
+test('storage that fails means Classic and dark, and never stops the window', async () => {
   const gone = () => { throw new Error('denied'); };
-  assert.strictEqual(readTheme(gone), 'dark');
-  assert.strictEqual(readTheme(() => ({ getItem: gone, setItem: gone })), 'dark');
-  assert.strictEqual(readTheme(() => ({ getItem: () => 'purple', setItem() {} })), 'dark');
-  assert.doesNotThrow(() => saveTheme(gone, 'light'));
-  assert.doesNotThrow(() => saveTheme(() => ({ getItem: gone, setItem: gone }), 'light'));
-  const v = await scripted({}, { store: gone });
+  assert.strictEqual(storedTheme(gone), null);
+  assert.deepStrictEqual(readLook(gone), { palette: 'classic', mode: 'dark' });
+  assert.deepStrictEqual(readLook(() => ({ getItem: () => 'purple', setItem() {} })), { palette: 'classic', mode: 'dark' });
+  assert.doesNotThrow(() => saveLook(gone, { palette: 'warm', mode: 'light' }));
+  assert.doesNotThrow(() => saveLook(() => ({ getItem: gone, setItem: gone }), { palette: 'warm', mode: 'light' }));
+  const v = await scripted({ look: { palette: 'classic', mode: 'dark' } }, { store: gone });
   assert.strictEqual(document.documentElement.dataset.theme, 'dark');
   await click(v.button('Settings'));
   await click(v.button('Light', '.panel'));
-  assert.strictEqual(document.documentElement.dataset.theme, 'light', 'it still changes for now');
+  assert.strictEqual(document.documentElement.dataset.theme, 'light', 'it still changes');
+  assert.deepStrictEqual(v.sent, [{ k: 'look', look: { mode: 'light' } }]);
+});
+
+test('a page that never saved a look waits a moment for the hub\'s, rather than showing Classic first', async () => {
+  const timers: (() => void)[] = [];
+  const v = await scripted({}, { after: (_, f) => { timers.push(f); } });
+  assert.strictEqual(document.documentElement.dataset.waiting, 'look');
+  await v.set({ look: { palette: 'warm', mode: 'system' } });
+  assert.strictEqual(document.documentElement.dataset.waiting, undefined);
+  assert.strictEqual(document.documentElement.dataset.palette, 'warm');
+  document.documentElement.removeAttribute('data-waiting');
+  await scripted({}, { after: (_, f) => { timers.push(f); } });
+  assert.strictEqual(document.documentElement.dataset.waiting, 'look');
+  timers.at(-1)!();
+  assert.strictEqual(document.documentElement.dataset.waiting, undefined, 'never longer than its moment');
+  document.documentElement.removeAttribute('data-waiting');
+  const held: Record<string, string> = { theme: 'light' };
+  await scripted({}, { store: () => ({ getItem: (k: string) => held[k] ?? null, setItem() {} }) });
+  assert.strictEqual(document.documentElement.dataset.waiting, undefined, '1.0.0 saved a theme here: no wait');
 });
 
 /* Show names and Buddies talk */
@@ -1059,7 +1105,7 @@ test('changing the theme keeps the walk setting in the panel', async () => {
   await click(v.button('Light', '.panel'));
   assert.deepStrictEqual(v.words('.apps span'), ['code.exe']);
   await click(walkSwitch(v));
-  assert.deepStrictEqual(v.sent, [{ k: 'walk', on: false }]);
+  assert.deepStrictEqual(v.sent.at(-1), { k: 'walk', on: false });
 });
 
 /* one sticker */

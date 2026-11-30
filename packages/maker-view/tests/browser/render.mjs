@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { MEASURE, startHarness } from './harness.mjs';
 
-export const SIZES = [[1180, 680, 1], [960, 600, 1], [1180, 680, 1.5]], THEMES = ['dark', 'light'];
+export const SIZES = [[1180, 680, 1], [960, 600, 1], [1180, 680, 1.5]], THEMES = ['dark', 'light', 'warm-dark', 'warm-light'];
 
 const pick = (page, sel) => page.locator(sel).first().click();
 const sheet = n => async r => { await pick(r.page, `.spine [data-s="${n}"]`); };

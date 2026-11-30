@@ -4,7 +4,7 @@
    anywhere else, or Alt+F4), and the hub does each in its turn. */
 import { h } from '@buddies/peel/dom';
 import { menuOf } from '@buddies/peel/menu';
-import { readTheme, showTheme, type Store } from '@buddies/peel/theme';
+import { lookOf, readLook, saveLook, showLook, type Look, type Store } from '@buddies/peel/theme';
 import type { BuddyRow, Command, Said } from './manager-api';
 import { buddyItems, confirmOf } from './manager/menu';
 import type { Wire } from './wire';
@@ -31,6 +31,9 @@ export function mountMenu(root: HTMLElement, io: MenuViewIO) {
   let n = 0, open = false, first: () => HTMLElement | null = () => null, max = { w: 0, h: 0 };
   const win = h('div', { class: 'menu-win' });
   root.replaceChildren(win);
+  /* The hub's look, as it last said on this channel; what this app last saved until it does. */
+  let look: Look = readLook(io.store);
+  showLook(look);
 
   function close(why: string) {
     if (!open) return;
@@ -55,7 +58,7 @@ export function mountMenu(root: HTMLElement, io: MenuViewIO) {
     wire.post({ k: 'menu-ready', n, label, w: Math.ceil(r.width) + 2 * MARGIN, h: Math.ceil(r.height) + 2 * MARGIN });
   }
   function show(b: BuddyRow, maker: boolean) {
-    showTheme(readTheme(io.store));
+    showLook(look);
     const id = b.id;
     const menu = menuOf(buddyItems(b, maker, {
       bringHere: then({ k: 'bring', id }),
@@ -83,6 +86,7 @@ export function mountMenu(root: HTMLElement, io: MenuViewIO) {
     else if (m.k === 'menu-hide' && m.n === n) open = false;
     /* The hub counts it shown only once this page says it has the keyboard: now, or when it comes. */
     else if (m.k === 'menu-check' && m.label === label && m.n === n && open && io.focused()) focused();
+    else if (m.k === 'look') { const l = lookOf(m.look); if (l) { look = l; saveLook(io.store, l); showLook(l); } }
   });
   function focused() {
     first()?.focus();
@@ -92,5 +96,6 @@ export function mountMenu(root: HTMLElement, io: MenuViewIO) {
   addEventListener('blur', () => close('blur'));
   addEventListener('keydown', e => { if (e.key === 'Escape' && open) { e.preventDefault(); close('esc'); } });
   wire.post({ k: 'menu-up', label });
+  wire.post({ k: 'look-ask' });
   return { close };
 }

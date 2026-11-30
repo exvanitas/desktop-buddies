@@ -5,7 +5,7 @@ import type { PoseKey } from '@buddies/buddy-file';
 import { linesOf, type Maker, type MakerBuddy } from '@buddies/maker-core';
 import { button, h } from '@buddies/peel/dom';
 import { createPopover } from '@buddies/peel/popover';
-import { readTheme, showTheme } from '@buddies/peel/theme';
+import { readLook, sameLook, saveLook, showLook, type Look } from '@buddies/peel/theme';
 import { cellsOf } from './art';
 import { createBar } from './bar';
 import { createBoard } from './board';
@@ -32,7 +32,21 @@ const CLOSING = 'The Maker is closing, so that wasn\'t added. It\'s still on you
 export function createMakerView(root: HTMLElement, maker: Maker, host: MakerViewHost, over: Partial<MakerViewIO> = {}) {
   const io: MakerViewIO = { ...browserIO(), ...over };
   const gone = new AbortController(), { signal } = gone;
-  showTheme(readTheme(io.store));
+  /* The host's look if it keeps one, else this page's own. Either way the page's storage holds the
+     last one, to draw the first frame in. */
+  let look: Look = host.look?.get() ?? readLook(io.store);
+  showLook(look);
+  const wear = (l: Look) => { look = l; showLook(l); saveLook(io.store, l); };
+  let lookKnown = !host.look || host.look.get() !== null;
+  if (host.look) {
+    const off = host.look.on(l => {
+      lookKnown = true;
+      /* the choices can be used now, whether or not the look changed */
+      for (const b of root.querySelectorAll<HTMLButtonElement>('[data-palette-choice], [data-theme-choice]')) b.disabled = false;
+      if (!sameLook(l, look)) { wear(l); if (maker.state) board.draw(); }
+    });
+    signal.addEventListener('abort', off);
+  }
 
   let now = firstState(), shownId: string | null = null, working = 0, hideToast = () => {};
   now.back = readBacking(io.store);
@@ -93,6 +107,9 @@ export function createMakerView(root: HTMLElement, maker: Maker, host: MakerView
     pick, open,
     tryIt(action) { now.tried = action; maker.act(v.pet().id, action); tray.draw(); },
     setBacking(b: Backing) { now.back = b; saveBacking(io.store, b); drawAll(); },
+    look: () => look,
+    lookKnown: () => lookKnown,
+    setLook(change) { wear({ ...look, ...change }); host.look?.set(change); board.draw(); },
     drawTray: () => tray.draw(),
     drawBoard: () => { board.draw(); },
     mark: () => board.mark(),

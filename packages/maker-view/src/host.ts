@@ -1,10 +1,22 @@
 /* What the view asks of whoever hosts it. Everything the exe could add is optional, because the view
    also works as a plain web page. */
+import type { Look } from '@buddies/peel/theme';
 export type SaveState =
   | { kind: 'saved' } | { kind: 'saving' }
   | { kind: 'failed'; title: string; why: string; fix: string; actions?: { label: string; run(): void }[] };
 
+/* The look, from whoever keeps it. In the app that's the hub, for every window: `get` is null until it
+   has said, and `on` hears each change. With no host's look, the Maker keeps its own in the page's
+   storage, Classic and dark until chosen. */
+export interface LookPort {
+  get(): Look | null;
+  set(change: Partial<Look>): void;
+  on(f: (look: Look) => void): () => void;
+}
+
 export interface MakerViewHost {
+  /* Absent on the web. */
+  look?: LookPort;
   /* The drawn title bar. Absent on the web, where the browser has its own. */
   window?: { minimize(): void; close(): void };
   /* Live save status. Returns an unsubscribe. */

@@ -7,7 +7,7 @@ import type { Handed } from './handed';
 import { h } from '@buddies/peel/dom';
 import { menuOf } from '@buddies/peel/menu';
 import { createPopover } from '@buddies/peel/popover';
-import { readTheme, saveTheme, showTheme, type Store, type Theme } from '@buddies/peel/theme';
+import { readLook, sameLook, saveLook, showLook, storedLook, storedTheme, type Look, type Store } from '@buddies/peel/theme';
 import { FIND_FROM, createFind } from './manager/find';
 import { createFooter } from './manager/footer';
 import { SHIMEJI_TIP, createPickers, watchDrops } from './manager/importing';
@@ -31,13 +31,19 @@ export interface ViewIO {
   after(ms: number, f: () => void): void;
 }
 
-const WAITING: HubState = { ready: false, buddies: [], hidden: false, paused: false, autostart: false, packaged: false, files: false, walk: true, exclude: [], apps: [], names: true, talk: true, maker: false, failures: [], api: { on: false, apps: [], asking: [] }, replacing: [] };
+const WAITING: HubState = { ready: false, buddies: [], hidden: false, paused: false, autostart: false, packaged: false, files: false, walk: true, exclude: [], apps: [], names: true, talk: true, maker: false, failures: [], api: { on: false, apps: [], asking: [] }, replacing: [], look: null };
 /* How long a note says what just happened. */
 export const NOTE_MS = 5000;
 
 export function mountView(root: HTMLElement, client: ManagerClient, io: ViewIO) {
-  let state = WAITING, query = '', importing = 0, theme: Theme = readTheme(io.store);
-  showTheme(theme);
+  /* The look is the hub's. What this page last heard draws its first frame, till the hub says. */
+  let state = WAITING, query = '', importing = 0, look: Look = readLook(io.store);
+  showLook(look);
+  const wear = (l: Look) => { look = l; showLook(l); saveLook(io.store, l); };
+  /* A page that never saved a look, a fresh install's first window, waits a moment for the hub's
+     rather than showing Classic first. */
+  const showPage = () => { delete document.documentElement.dataset.waiting; };
+  if (!storedLook(io.store) && storedTheme(io.store) === null) { document.documentElement.dataset.waiting = 'look'; io.after(800, showPage); }
 
   /* A failed command can be tried again from the window that sent it. No one else knows how. */
   const retries = new Map<string, () => void>();
@@ -116,7 +122,7 @@ export function mountView(root: HTMLElement, client: ManagerClient, io: ViewIO) 
   }
   const walk = createWalkSetting({ walk: on => act(() => client.setWalk(on)), exclude: (app, on) => act(() => client.setExcluded(app, on)) });
   const files = createFilesSetting(on => act(() => client.setFiles(on)));
-  const look = createLookSetting({ names: on => act(() => client.setNames(on)), talk: on => act(() => client.setTalk(on)) });
+  const nameTalk = createLookSetting({ names: on => act(() => client.setNames(on)), talk: on => act(() => client.setTalk(on)) });
   const apiSetting = createApiSetting({ setOn: on => act(() => client.setApi(on)), forget: app => act(() => client.forgetApp(app)) });
   const asking = createAsking({ answer: (app, allow) => act(() => client.answerApp(app, allow)) });
   /* After Replace, a note says she was. After Keep both, the new one is brought into view. A
@@ -134,10 +140,31 @@ export function mountView(root: HTMLElement, client: ManagerClient, io: ViewIO) 
     if (query) find.clear();
     sheet.reveal(id);
   }
+  /* A pick shows at once and goes to the hub, which tells every other window. */
+  let panelShown: HTMLElement | null = null;
+  const panel = () => { panelShown = settingsPanel(look, state.look !== null, pick, walk.el, apiSetting.el, files.el, nameTalk.el); return panelShown; };
+  function pick(change: Partial<Look>) {
+    const which = change.palette ? `[data-palette-choice="${change.palette}"]` : `[data-theme-choice="${change.mode}"]`;
+    wear({ ...look, ...change });
+    act(() => client.setLook(change));
+    const next = panel();
+    popover.swap(next, next.querySelector<HTMLElement>(which) ?? undefined);
+  }
   function openSettings(anchor: HTMLElement) {
     if (popover.anchor === anchor) { popover.close(); return; }
-    const panel = () => settingsPanel(theme, t => { theme = t; showTheme(t); saveTheme(io.store, t); const next = panel(); popover.swap(next, next.querySelector<HTMLElement>(`[data-theme-choice="${t}"]`) ?? undefined); }, walk.el, apiSetting.el, files.el, look.el);
     popover.show(panel(), anchor);
+  }
+  /* The hub's look, first or changed in another window: an open panel shows it, and can be used once
+     it's known. */
+  let known = false;
+  function heardLook(l: Look | null) {
+    if (!l) return;
+    showPage();
+    const first = !known;
+    known = true;
+    if (sameLook(l, look) && !first) return;
+    if (!sameLook(l, look)) wear(l);
+    if (panelShown?.isConnected) popover.swap(panel());
   }
 
   const find = createFind(q => { query = q; draw(); });
@@ -173,7 +200,7 @@ export function mountView(root: HTMLElement, client: ManagerClient, io: ViewIO) 
     sheet.update({ buddies, query, ready, maker });
     footer.update(state);
     walk.update(state);
-    look.update({ names: state.names, talk: state.talk, ready });
+    nameTalk.update({ names: state.names, talk: state.talk, ready });
     files.update({ files: state.files === true, packaged: state.packaged === true, ready });
     asking.update({ ...state.api, ready });
     replacing.update(state.replacing ?? []);
@@ -185,6 +212,7 @@ export function mountView(root: HTMLElement, client: ManagerClient, io: ViewIO) 
 
   client.subscribe(s => {
     state = s;
+    heardLook(s.look);
     for (const id of retries.keys()) if (!s.failures.some(f => f.id === id)) retries.delete(id);
     draw();
     follow();

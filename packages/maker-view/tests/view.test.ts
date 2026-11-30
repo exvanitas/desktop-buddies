@@ -7,7 +7,8 @@ import { LINES } from '@buddies/engine';
 import { createMaker, memoryStore, type MakerBuddy, type MakerStore } from '@buddies/maker-core';
 import assert, { gone, same } from '@buddies/test-support/dom-assert';
 import { afterEach, test } from 'vitest';
-import { createMakerView, everyoneSettings, type MakerViewHost, type MakerViewIO, type SaveState } from '../src';
+import { createMakerView, everyoneSettings, type LookPort, type MakerViewHost, type MakerViewIO, type SaveState } from '../src';
+import type { Look } from '@buddies/peel/theme';
 import { createPopover } from '@buddies/peel/popover';
 import { drawArt } from '../src/draw-art';
 
@@ -1367,15 +1368,68 @@ test('matching sizes reaches the Maker from both places', async () => {
   assert.strictEqual(v.pet().poses.walk!.scale, 1.5);
 });
 
-test('Look switches the window\'s theme and remembers it', async () => {
+test('on the web, Look keeps the theme in the page: Classic and dark until chosen, then remembered', async () => {
+  document.documentElement.removeAttribute('data-palette');
   const v = await mount();
+  assert.deepStrictEqual([document.documentElement.dataset.palette, document.documentElement.dataset.theme], ['classic', 'dark']);
   v.sheet('look');
+  assert.deepStrictEqual(v.words('.look-form [role=radiogroup][aria-label=Theme] button'), ['Classic', 'Mural']);
   v.click('[data-theme-choice="light"]');
   assert.strictEqual(document.documentElement.dataset.theme, 'light');
   assert.strictEqual(v.mem.held.get('theme'), 'light');
   assert.strictEqual(v.q('[data-theme-choice="light"]')!.getAttribute('aria-checked'), 'true');
+  v.click('[data-palette-choice="warm"]');
+  assert.deepStrictEqual([document.documentElement.dataset.palette, v.mem.held.get('palette')], ['warm', 'warm']);
+  assert.strictEqual(v.q('[data-palette-choice="warm"]')!.getAttribute('aria-checked'), 'true');
   v.click('[data-theme-choice="dark"]');
   assert.strictEqual(document.documentElement.dataset.theme, 'dark');
+});
+
+test('in the app, the look is the host\'s: picks go to it, and what it says shows', async () => {
+  const set: Partial<Look>[] = [];
+  let tell: (l: Look) => void = () => {}, off = 0;
+  const look: LookPort = { get: () => ({ palette: 'warm', mode: 'light' }), set: l => { set.push(l); }, on: f => { tell = f; return () => { off++; }; } };
+  const v = await mount({ host: { look } });
+  assert.deepStrictEqual([document.documentElement.dataset.palette, document.documentElement.dataset.theme], ['warm', 'light']);
+  v.sheet('look');
+  assert.match(v.q('.look-form')!.textContent!, /Theme, for every window/);
+  v.click('[data-palette-choice="classic"]');
+  assert.deepStrictEqual(set, [{ palette: 'classic' }], 'only what changed');
+  assert.strictEqual(document.documentElement.dataset.palette, 'classic');
+  tell({ palette: 'warm', mode: 'dark' });
+  assert.deepStrictEqual([document.documentElement.dataset.palette, document.documentElement.dataset.theme], ['warm', 'dark']);
+  assert.strictEqual(v.q('[data-palette-choice="warm"]')!.getAttribute('aria-checked'), 'true');
+  assert.strictEqual(v.q('[data-theme-choice="dark"]')!.getAttribute('aria-checked'), 'true');
+  assert.deepStrictEqual([v.mem.held.get('palette'), v.mem.held.get('theme')], ['warm', 'dark'], 'kept for the next first frame');
+  assert.deepStrictEqual(set.length, 1, 'what the host said isn\'t sent back');
+});
+
+test('in the app, Theme and Mode wait for the host\'s look: nothing is picked from a guess', async () => {
+  let known: Look | null = null, tell: (l: Look) => void = () => {};
+  const set: Partial<Look>[] = [];
+  const look: LookPort = { get: () => known, set: l => { set.push(l); }, on: f => { tell = f; return () => {}; } };
+  const v = await mount({ host: { look } });
+  v.sheet('look');
+  const off = () => [...v.root.querySelectorAll<HTMLButtonElement>('.look-form [data-palette-choice], .look-form [data-theme-choice]')].map(b => b.disabled);
+  assert.deepStrictEqual(off(), [true, true, true, true, true]);
+  v.click('[data-theme-choice="light"]');
+  assert.deepStrictEqual(set, []);
+  known = { palette: 'classic', mode: 'dark' };
+  tell(known);
+  assert.deepStrictEqual(off(), [false, false, false, false, false], 'usable once it\'s said, even unchanged');
+  v.click('[data-theme-choice="light"]');
+  assert.deepStrictEqual(set, [{ mode: 'light' }]);
+});
+
+test('the host can say the look before the Maker has started', async () => {
+  let tell: (l: Look) => void = () => {};
+  const look: LookPort = { get: () => null, set() {}, on: f => { tell = f; return () => {}; } };
+  const v = await mount({ start: false, host: { look } });
+  assert.doesNotThrow(() => tell({ palette: 'warm', mode: 'light' }));
+  assert.deepStrictEqual([document.documentElement.dataset.palette, document.documentElement.dataset.theme], ['warm', 'light']);
+  await v.maker.start();
+  v.sheet('look');
+  assert.strictEqual(v.q('[data-palette-choice="warm"]')!.getAttribute('aria-checked'), 'true');
 });
 
 test('world settings only show when the host asks, and work when it does', async () => {

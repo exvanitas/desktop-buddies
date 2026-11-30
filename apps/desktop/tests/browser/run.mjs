@@ -489,8 +489,16 @@ if (!ONLY || ONLY === 'clicks') {
   }
   { /* theme */
     const r = await open(LIBRARY.few); await ready(r.page);
-    ok('dark by default', await r.page.evaluate(() => document.documentElement.dataset.theme) === 'dark');
+    /* buddies and no settings.json: an install from 1.0.0, so Classic and dark as it was, whatever the system says */
+    const drawn = () => r.page.evaluate(() => [document.documentElement.dataset.palette, document.documentElement.dataset.theme].join(' '));
+    await r.page.emulateMedia({ colorScheme: 'light' }); await r.page.waitForTimeout(40);
+    ok('an install from 1.0.0 stays Classic and dark', await drawn() === 'classic dark', await drawn());
     await r.page.getByRole('button', { name: 'Settings' }).click();
+    await r.page.getByRole('radio', { name: 'System' }).click();
+    await r.page.waitForTimeout(40);
+    const light = await drawn();
+    await r.page.emulateMedia({ colorScheme: 'dark' }); await r.page.waitForTimeout(40);
+    ok('System follows the system, live', light === 'classic light' && await drawn() === 'classic dark', light);
     await r.page.getByRole('radio', { name: 'Light' }).click();
     await r.page.waitForTimeout(40);
     const panel = await r.page.locator('.panel').count();

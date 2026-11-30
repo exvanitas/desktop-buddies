@@ -23,6 +23,7 @@ import { BUDDY, menu } from './tray';
 import { exeWindows, type Seen, type WindowSource } from './window-source';
 import { appsIn } from './window-terrain';
 import type { Wire } from './wire';
+import { MODES, lookChange, sameLook, lookOf, type Look, type Mode } from '@buddies/peel/theme';
 
 export interface HubIO {
   shell: Shell; send(m: Message): void; seed(): Promise<string | null>; after(ms: number, f: () => void): void; wire: Wire<Said>;
@@ -34,19 +35,40 @@ export interface HubIO {
   /* The clock the local API's limits go by, monotonic, and a plain wait, for a deadline that
      can't hang on the exe. */
   now?: () => number; wait?: (ms: number) => Promise<void>;
+  /* The theme a page of this app saved, whatever it says, or null if none ever did. Read once, as the
+     hub starts, before any window of this run can write there; only a first run of a version with
+     palettes uses it. */
+  pageTheme?: () => string | null;
+  /* the first-run rule; tests swap in a wrong one to show the walk over every case catches it */
+  firstLook?: typeof startLook;
 }
 /* `n` tells this overlay window from any other the hub opened, on its monitor or before it.
    `trace`: log what the hit test makes of the cursor, for the smoke run's hunt. */
 export interface OverlayBoot { me: Area; mode: string; n: number; trace?: boolean }
 
-const SETTINGS = 'settings.json';
+const SETTINGS = 'settings.json', DAMAGED = 'settings.damaged.json';
 const RETRY_MS = 2000, RETRY_MAX_MS = 60000; /* what failed: try again, slower each time */
 const MAX_FAILURES = 20;
 /* noSeed: someone has deleted a buddy, so an empty library is what they want. walk: only there when
    false. exclude: apps to stay off, by exe name in lower case. api: only there when other apps may
    ask, and apiApps the person's answer for each app that has. names and talk: Show names and
-   Buddies talk, only there when false. quiet: the buddies muted one by one, by id. */
-interface Settings { out?: string[]; noSeed?: boolean; walk?: boolean; exclude?: string[]; api?: boolean; apiApps?: ApiApp[]; names?: boolean; talk?: boolean; quiet?: string[] }
+   Buddies talk, only there when false. quiet: the buddies muted one by one, by id. look: the palette
+   and dark or light, which a run before palettes didn't write. */
+interface Settings { out?: string[]; noSeed?: boolean; walk?: boolean; exclude?: string[]; api?: boolean; apiApps?: ApiApp[]; names?: boolean; talk?: boolean; quiet?: string[]; look?: Look }
+/* What settings.json said about the look, as the hub read it: no file at all, which may be a fresh
+   install or a 1.0.0 one that never wrote it; a file, damaged or not, with no look in it, which is an
+   install from before palettes; or a look. */
+export type LookRead = 'none' | 'old' | Look;
+/* The look a run starts with, the first time a version with palettes runs. A fresh install, with no
+   file, no buddy and no theme a page saved, starts on Mural following Windows. Anything else was here
+   before palettes and keeps what it had: Classic, in the mode its windows saved, else dark, as 1.0.0
+   showed it. After that it's the file's. `existing`: a settings file, or someone in the library this run
+   didn't put there. `pageTheme`: what a page saved, any value; one that isn't a mode counts as dark. */
+export function startLook(read: LookRead, existing: boolean, pageTheme: string | null): Look {
+  if (read === 'none' && !existing && pageTheme === null) return { palette: 'warm', mode: 'system' };
+  if (read === 'none' || read === 'old') return { palette: 'classic', mode: MODES.includes(pageTheme as Mode) ? pageTheme as Mode : 'dark' };
+  return read;
+}
 const MAX_API_APPS = 100;
 /* A start for a request has this long to write its reply, then it quits. */
 const COLD_MS = 2000;
@@ -70,16 +92,24 @@ export function options(args: string[]) {
   return { mode: value('--mode') || 'demo', copies: Number.isInteger(n) && n > 0 ? Math.min(n, MAX_COPIES) : null, trace: args.includes('--trace-hits'), manager: !args.includes('--no-manager'), api: apiArg(args) };
 }
 const label = (a: Pick<Area, 'i'>) => 'overlay' + a.i;
-/* What a settings file says, or null if it makes no sense. */
-function parsed(body: string): Settings | null {
-  try {
-    const s = JSON.parse(body) as Settings | null;
-    const fine = s !== null && typeof s === 'object' && !Array.isArray(s) && (s.out === undefined || (Array.isArray(s.out) && s.out.every(id => typeof id === 'string')));
-    if (!fine) return null;
-    /* A bad exclude list costs that list, not who's out, and so does a bad list of apps. */
-    return { ...s, exclude: Array.isArray(s.exclude) ? s.exclude.filter(a => typeof a === 'string').map(a => a.toLowerCase()) : [], api: s.api === true, apiApps: apiAppsIn(s.apiApps),
-      quiet: Array.isArray(s.quiet) ? [...new Set(s.quiet.filter(id => typeof id === 'string'))] : [] };
-  } catch { return null; }
+/* What a settings file says, field by field: each one that reads is kept, one that doesn't is dropped.
+   A file that isn't an object, or whose list of who's out makes no sense, is damaged, and seeds
+   nothing, as 1.0.0's did, as it may have said the library is meant to be empty. A bad exclude list
+   costs that list, not who's out, and so does a bad list of apps. */
+export function readSettings(body: string): { s: Settings; damaged: boolean } {
+  let v: unknown;
+  try { v = JSON.parse(body); } catch { v = null; }
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return { s: {}, damaged: true };
+  const r = v as Record<string, unknown>, flag = (k: 'noSeed' | 'walk' | 'names' | 'talk') => typeof r[k] === 'boolean' ? { [k]: r[k] as boolean } : {};
+  const outOk = Array.isArray(r.out) && r.out.every(id => typeof id === 'string'), look = lookOf(r.look);
+  return {
+    s: {
+      ...(outOk ? { out: r.out as string[] } : {}), ...flag('noSeed'), ...flag('walk'), ...flag('names'), ...flag('talk'),
+      exclude: Array.isArray(r.exclude) ? r.exclude.filter(a => typeof a === 'string').map(a => a.toLowerCase()) : [], api: r.api === true, apiApps: apiAppsIn(r.apiApps),
+      quiet: Array.isArray(r.quiet) ? [...new Set(r.quiet.filter(id => typeof id === 'string'))] : [], ...(look ? { look } : {})
+    },
+    damaged: r.out !== undefined && !outOk
+  };
 }
 /* Each app once, by its name in any case, with a real answer. */
 function apiAppsIn(list: unknown): ApiApp[] {
@@ -108,7 +138,9 @@ const kindOf = (e: unknown) => /^registry error \d+$/.exec(reason(e))?.[0] ?? 'o
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 const byName = (a: Shelved, b: Shelved) => a.name.localeCompare(b.name) || (a.id < b.id ? -1 : 1);
 
-export function createHub({ shell, send, seed, after, wire, menuWire, windows = exeWindows(shell), now = () => performance.now(), wait = sleep }: HubIO) {
+export function createHub({ shell, send, seed, after, wire, menuWire, windows = exeWindows(shell), now = () => performance.now(), wait = sleep, pageTheme = () => null, firstLook = startLook }: HubIO) {
+  /* Before any window of this run is open, so none can have written over what 1.0.0's pages saved. */
+  const savedPage = pageTheme();
   const note = (line: string) => { shell.log(line).catch(() => {}); }; /* a log that can't be written has nowhere to say so */
   /* The exe's contract, known once the hub starts. API 2 adds what docs/native-shell-design.md says. */
   let exeApi = MIN_API;
@@ -163,6 +195,17 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
   let watching: boolean | null = null; /* null: nobody knows, so the next reconcile says which */
   /* The local API: on, what the person said about each app, and the apps waiting on them. */
   let apiOn = false, apiApps: ApiApp[] = [], asking: string[] = [];
+  /* The look, once settings.json is read and, on a first run of a version with palettes, chosen. A
+     window that asks before then hears it when it's known. */
+  let look: Look | null = null;
+  const tellLook = () => { if (look) (menuWire ?? wire).post({ k: 'look', look }); };
+  /* The first run of a version with palettes chooses once who's out is restored, from what start-up
+     already reads: what settings.json said (`lookFrom`), who library.recover() found there before this
+     run added anyone (`found`; imports before then are `addedHere`), and the theme a page saved. */
+  /* `partial`: a buddy couldn't be read this run, or the roster lost someone to that, so a save now
+     could leave her out for good. */
+  let lookFrom: LookRead | null = null, found: string[] | null = null, partial = false;
+  const addedHere = new Set<string>();
   /* Files that would replace someone, until the person says, so a Manager that closes loses
      nothing. A restart drops them, and the file can be opened again. `rev` is the her that was
      asked about, so a save since isn't replaced, and `was` her name then, or null if she couldn't
@@ -202,7 +245,7 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     return { id: b.id, name: b.name, image: b.buddy.base.src, status: n ? 'out' : 'home', copies: n, can: PLAYS.filter(a => canDo(b.buddy, a)), rev: revisions.of(b.id), talks: !quiet.includes(b.id) };
   });
   const replacing = () => waiting.map(q => ({ ask: q.ask, id: q.id, name: shelf.find(b => b.id === q.id)?.name ?? q.was ?? q.called, called: q.called, file: q.file.name }));
-  const state = (): HubState => ({ ready: stocked, buddies: rows(), hidden, paused, autostart, packaged, files, walk, exclude, apps, names, talk, maker: true, failures, api: { on: apiOn, apps: apiApps, asking }, replacing: replacing() });
+  const state = (): HubState => ({ ready: stocked, buddies: rows(), hidden, paused, autostart, packaged, files, walk, exclude, apps, names, talk, maker: true, failures, api: { on: apiOn, apps: apiApps, asking }, replacing: replacing(), look });
   const publish = () => wire.post({ k: 'state', state: state() });
   /* Her row from a copy's world id. With --buddies every copy is the first buddy. */
   const rowOf = (copy: string) => rows().find(r => r.id === (copies !== null ? shelf[0]?.id : copy.split('~')[0])) ?? null;
@@ -216,19 +259,38 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     trayStale = false;
   }
   async function saveSettings() {
-    await shell.dataWrite(SETTINGS, JSON.stringify({ out: roster.list(), ...(noSeed ? { noSeed } : {}), ...(walk ? {} : { walk }), ...(exclude.length ? { exclude } : {}), ...(apiOn ? { api: true } : {}), ...(apiApps.length ? { apiApps } : {}), ...(names ? {} : { names }), ...(talk ? {} : { talk }), ...(quiet.length ? { quiet } : {}) } satisfies Settings));
+    await shell.dataWrite(SETTINGS, JSON.stringify({ out: roster.list(), ...(noSeed ? { noSeed } : {}), ...(walk ? {} : { walk }), ...(exclude.length ? { exclude } : {}), ...(apiOn ? { api: true } : {}), ...(apiApps.length ? { apiApps } : {}), ...(names ? {} : { names }), ...(talk ? {} : { talk }), ...(quiet.length ? { quiet } : {}), ...(look ? { look } : {}) } satisfies Settings));
     unsaved = false;
   }
   /* No file is a first run, and nothing else is. A read says nothing structured about why it failed,
      so the listing decides, and either one failing throws, to be tried again. A file that reads but
-     makes no sense won't improve on a retry: it counts as read, and the defaults apply. Those don't
-     seed, because it may have said the library is meant to be empty. */
-  async function loadSettings(): Promise<Settings> {
-    if (!(await shell.dataList('')).some(e => e.name === SETTINGS)) return {};
-    const s = parsed(text(await shell.dataRead(SETTINGS)));
-    if (s) return s;
-    note('settings file is damaged: using defaults, and seeding nothing');
-    return { noSeed: true };
+     makes no sense won't improve on a retry: it counts as read, and what still reads in it applies.
+     A damaged one is copied aside once first, before anything can write over it; if that fails it's
+     only noted. */
+  async function loadSettings(): Promise<{ s: Settings; damaged: boolean; look: LookRead }> {
+    const list = await shell.dataList('');
+    if (!list.some(e => e.name === SETTINGS)) return { s: {}, damaged: false, look: 'none' };
+    const body = text(await shell.dataRead(SETTINGS)), { s, damaged } = readSettings(body);
+    if (damaged) {
+      note('settings file is damaged: keeping what still reads, and seeding nothing');
+      if (!list.some(e => e.name === DAMAGED)) await shell.dataWrite(DAMAGED, body).then(() => note(`the damaged settings are kept as ${DAMAGED}`), e => note(`settings: couldn't keep the damaged file aside: ${reason(e)}`));
+    }
+    return { s, damaged, look: s.look ?? 'old' };
+  }
+  /* Once who's out is restored. A look the file had is the look. Otherwise it's chosen, and saved by
+     the next ordinary save, unless a buddy couldn't be read this run: that save could leave her out of
+     the roster for good, so the choice is only this run's, and made again the same next time. */
+  function chooseLook() {
+    if (look !== null || !restored || lookFrom === null) return;
+    if (lookFrom !== 'none' && lookFrom !== 'old') look = lookFrom;
+    else {
+      if (found === null) return;
+      look = firstLook(lookFrom, found.length > 0, savedPage);
+      if (!partial) unsaved = true;
+      note(`look chosen: ${look.palette} ${look.mode}, ${look.palette === 'warm' ? 'a fresh install' : 'kept from before palettes'}`);
+    }
+    lookFrom = null;
+    tellLook();
   }
   const pauseWorld = () => send({ k: 'pause', on: paused || away || hidden });
   /* The world hears it once it has started, and whenever it changes. */
@@ -315,9 +377,14 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     let ok = true;
     const attempt = (p: Promise<void>) => p.catch(e => { ok = false; note(`library not ready: ${e}`); });
     let settings: Settings | null = null, recovered = false;
-    if (!restored) await attempt(loadSettings().then(s => { settings = s; noSeed ||= !!s.noSeed; walk = s.walk !== false; exclude = s.exclude ?? []; apiOn = !!s.api; apiApps = s.apiApps ?? []; names = s.names !== false; talk = s.talk !== false; quiet = s.quiet ?? []; sendLook(); }));
+    if (!restored) await attempt(loadSettings().then(r => {
+      const s = r.s;
+      settings = s; if (look === null) lookFrom = r.look; noSeed ||= !!s.noSeed || r.damaged; walk = s.walk !== false; exclude = s.exclude ?? []; apiOn = !!s.api; apiApps = s.apiApps ?? [];
+      names = s.names !== false; talk = s.talk !== false; quiet = s.quiet ?? []; sendLook();
+    }));
     await attempt((async () => {
-      await library.recover();
+      const there = await library.recover();
+      found ??= there.filter(id => !addedHere.has(id));
       recovered = true;
       if ((restored || settings) && !noSeed && await library.empty()) {
         /* A build may ship no first buddy: then the Manager's empty state is the first run. */
@@ -333,7 +400,8 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
       roster.load(out ?? shelf.slice(0, 1).map(b => b.id));
       if (out || recovered) { restored = true; forget(waitFailure); }
     })());
-    if (ok) roster.keep(new Set([...shelf.map(b => b.id), ...unread.keys()]));
+    if (ok) { const was = roster.list().length; roster.keep(new Set([...shelf.map(b => b.id), ...unread.keys()])); partial ||= roster.list().length < was; }
+    chooseLook();
     return ok;
   }
 
@@ -363,7 +431,7 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     await catchUp();
   }
 
-  async function reload() { shelf = (await library.list()).sort(byName); }
+  async function reload() { shelf = (await library.list(() => { partial = true; })).sort(byName); }
   const forget = (failure?: string | null) => { failures = failures.filter(f => f.id !== failure); };
   /* One buddy changed. Reading all of them for that is slow with 200, and `list` skips what it
      can't read, so only this can say a buddy really was read. */
@@ -427,6 +495,7 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
   async function put(f: Opened, p: Prepared, call: boolean, lost = () => {}): Promise<Answer<Imported>> {
     let replaced: boolean;
     try { replaced = await library.store(p); } catch (e) { lost(); return { ...importFailed(f, notStored(f.name), reason(e)), rev: revNow(p.id) }; }
+    if (!replaced && found === null) addedHere.add(p.id);
     revisions.changed(p.id);
     await landed(p.id);
     if (call && restored && !roster.count(p.id)) { roster.add(p.id); unsaved = true; }
@@ -823,6 +892,16 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
       if (seen.length) feed(); /* with no list yet, it goes with the first snapshot */
       return outChanged();
     }),
+    look: ({ look: asked }) => whenRestored(async () => {
+      const change = lookChange(asked);
+      if (!change || !look) return OK;
+      const l: Look = { ...look, ...change };
+      if (sameLook(l, look)) return OK;
+      look = l;
+      note(`look: ${l.palette} ${l.mode}`);
+      tellLook();
+      return outChanged();
+    }),
     api: ({ on }) => whenRestored(async () => {
       if (on === apiOn) return OK;
       apiOn = on;
@@ -892,6 +971,7 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     /* Not through the queue: what it sent before this is still in there, and has to know. */
     else if (m.k === 'maker-leaving') closing.add(m.session);
     else if (m.k.startsWith('menu-')) buddyMenu.heard(m);
+    else if (m.k === 'look-ask') tellLook();
   }
 
   async function showManager() { wantManager = true; await readAutostart(); await readFiles(); await catchUp(); }
@@ -977,7 +1057,7 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
        it. It has to start before take_opened, or a file sent as an event would be missed. */
     await later(async () => {
       wire.listen(heard);
-      menuWire?.listen(m => { if (m.k.startsWith('menu-')) buddyMenu.heard(m); });
+      menuWire?.listen(m => { if (m.k.startsWith('menu-')) buddyMenu.heard(m); else if (m.k === 'look-ask') tellLook(); });
       await shell.on('cursor', c => send({ k: 'cursor', ...c }));
       await shell.on('monitors', list => { void later(() => monitors(list), 'monitors'); });
       await shell.on('tray', e => { void later(() => trayItem(e.id), 'a tray item'); });

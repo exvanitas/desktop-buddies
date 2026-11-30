@@ -2,6 +2,7 @@
    and the hub answers each one and publishes its state to anyone listening. */
 import type { Failure, Problem } from './failures';
 import type { Rect } from './shell';
+import type { Look } from '@buddies/peel/theme';
 
 /* What the Manager can ask a buddy who's out to do, by the engine's names. */
 export const PLAYS = ['eat', 'chase'] as const;
@@ -35,6 +36,8 @@ export interface HubState {
   api: { on: boolean; apps: ApiApp[]; asking: string[] };
   /* Files that would replace someone, waiting for the person to say, oldest first. */
   replacing: Replacing[];
+  /* The palette and dark or light, for every window: in settings.json, so null only until that's read. */
+  look: Look | null;
 }
 /* `ask` names the question. `name` is hers now, `called` what the file calls her, and `file` the
    file's own name. All of it comes from files, so it's only ever text. */
@@ -67,6 +70,7 @@ export type Command =
 | { k: 'talks'; id: string; on: boolean } /* one buddy's own lines */
 | { k: 'exclude'; app: string; on: boolean } /* not `name` or `id`: the hub logs those, and an app's name stays out of the log */
 | { k: 'api'; on: boolean } /* let other apps ask */
+| { k: 'look'; look: Partial<Look> } /* the palette or the mode, whichever was picked, for every window */
 /* `app`, not `name`: the hub logs a name, and an app's stays out of the log */
 | { k: 'api-answer'; app: string; allow: boolean }
 | { k: 'api-forget'; app: string } /* asks again next time */
@@ -110,7 +114,10 @@ export type MenuToHub = { k: 'menu-ask'; copy: string; her: Rect; at: { x: numbe
 | { k: 'menu-ready'; n: number; label: string; w: number; h: number }
 | { k: 'menu-focused'; n: number; label: string; t: number }
 | { k: 'menu-choose'; n: number; label: string; cmd: Command }
-| { k: 'menu-closed'; n: number; why: string };
+| { k: 'menu-closed'; n: number; why: string }
+/* An overlay or the menu page, listening now, asks for the look; the hub says it on this channel then
+   and whenever it changes. */
+| { k: 'look-ask' };
 export type FromHub = { k: 'state'; state: HubState } | { k: 'done'; id: string; answer: Answer }
 | { k: 'working'; id: string } /* still on it, and getting somewhere: whoever's waiting waits on */
 | { k: 'maker-edit'; n: number; id?: string; label: string } /* flush, then open this one, or none for a new buddy */
@@ -121,5 +128,6 @@ export type FromHub = { k: 'state'; state: HubState } | { k: 'done'; id: string;
 | { k: 'menu-show'; label: string; n: number; row: BuddyRow; maker: boolean; max: { w: number; h: number } }
 | { k: 'menu-hide'; n: number } /* the hub closed it */
 | { k: 'menu-ping'; label: string } /* answer with menu-up */
-| { k: 'menu-check'; label: string; n: number }; /* say if this window has the keyboard: shown counts only once it does */
+| { k: 'menu-check'; label: string; n: number } /* say if this window has the keyboard: shown counts only once it does */
+| { k: 'look'; look: Look }; /* on the menu's channel: the look now */
 export type Said = ToHub | FromHub;

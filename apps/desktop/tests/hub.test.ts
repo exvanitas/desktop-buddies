@@ -34,6 +34,8 @@ async function setup(o: FakeOptions = {}, prepare: (e: ReturnType<typeof createF
   const item = (id: string) => items().flatMap(i => [i, ...(i.items || [])]).find(i => i.id === id)!;
   return { exe, hub, sent, last, done, retry, timers, item, items };
 }
+/* A first run in these tests: the second palette, and dark, which is what the hub takes Windows to be with no one to ask. */
+const FRESH = { palette: 'warm', mode: 'system' };
 const overlays = (exe: ReturnType<typeof createFakeExe>) => [...exe.windows.keys()].sort();
 const clicked = async (s: Awaited<ReturnType<typeof setup>>, id: string) => { s.exe.emit('tray', { id }); await s.done(); };
 
@@ -508,11 +510,11 @@ test('the menu calls and dismisses a buddy, and it stays that way next run', asy
   await clicked(s, 'buddy:' + SAMPLE_ID);
   assert.deepStrictEqual(s.last('dismiss'), { k: 'dismiss', id: SAMPLE_ID });
   assert.strictEqual(s.item('buddy:' + SAMPLE_ID).checked, false);
-  assert.deepStrictEqual(JSON.parse(text(s.exe.files.get('settings.json')!)), { out: [] });
+  assert.deepStrictEqual(JSON.parse(text(s.exe.files.get('settings.json')!)), { out: [], look: FRESH });
   await clicked(s, 'buddy:' + SAMPLE_ID);
   assert.deepStrictEqual(s.last('pets')!.pets.map(p => p.id), [SAMPLE_ID]);
   assert.strictEqual(s.item('buddy:' + SAMPLE_ID).checked, true);
-  assert.deepStrictEqual(JSON.parse(text(s.exe.files.get('settings.json')!)), { out: [SAMPLE_ID] });
+  assert.deepStrictEqual(JSON.parse(text(s.exe.files.get('settings.json')!)), { out: [SAMPLE_ID], look: FRESH });
 });
 
 /* Bring everyone here: the stopgap for a buddy stuck behind windows, since the exe sets always on top

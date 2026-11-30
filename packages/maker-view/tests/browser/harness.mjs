@@ -54,7 +54,8 @@ export async function startHarness() {
     if (process.env.MAKER_TIMEOUT) page.setDefaultTimeout(+process.env.MAKER_TIMEOUT);
     page.on('pageerror', e => errors.push('pageerror ' + e.message));
     page.on('console', m => { if (m.type() === 'error') errors.push('console ' + m.text()); });
-    await page.addInitScript(t => { try { if (t === 'light') localStorage.setItem('theme', 'light'); } catch { /* */ } }, theme);
+    /* `theme`: dark or light, Classic's, or warm-dark or warm-light */
+    await page.addInitScript(t => { try { if (t.endsWith('light')) localStorage.setItem('theme', 'light'); if (t.startsWith('warm')) localStorage.setItem('palette', 'warm'); } catch { /* */ } }, theme);
     if (prepare) await prepare(page);
     await page.goto(`${ORIGIN}/maker.html`);
     const { act: _a, ...plain } = boot;

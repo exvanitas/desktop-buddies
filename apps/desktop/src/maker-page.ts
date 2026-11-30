@@ -2,7 +2,8 @@
    talks to. maker.ts hands in what only a page has, and the smoke run's probe hands in the same. */
 import { createMaker, type ArtTools, type MakerDeps, type MakerState, type Maker } from '@buddies/maker-core';
 import type { Answer, Exported, MakerBoot, Said } from './manager-api';
-import type { MakerViewHost } from '@buddies/maker-view';
+import type { LookPort, MakerViewHost } from '@buddies/maker-view';
+import { lookOf, sameLook, type Look } from '@buddies/peel/theme';
 import { createCloser, type Closing, type ClosingUI } from './maker-close';
 import { createHubStore } from './maker-store';
 import { notExported, type Problem } from './failures';
@@ -65,7 +66,20 @@ export function mountMaker(io: MakerPageIO) {
       if (p) maker.adopt(p);
     });
   }
+  /* The hub's look: asked for with a hello once the page listens, and heard in every state after. */
+  let look: Look | null = null;
+  const lookers = new Set<(l: Look) => void>();
+  const lookPort: LookPort = {
+    get: () => look,
+    set(change) { if (look) look = { ...look, ...change }; void store.ask({ k: 'look', look: change }); },
+    on(f) { lookers.add(f); return () => { lookers.delete(f); }; }
+  };
   function heard(m: Said) {
+    if (m.k === 'state') {
+      const l = lookOf(m.state.look);
+      if (l && (!look || !sameLook(l, look))) { look = l; for (const f of lookers) f(l); }
+      return;
+    }
     if ((m.k === 'maker-edit' || m.k === 'maker-leave' || m.k === 'maker-stay') && m.label !== label) return;
     if (m.k === 'maker-edit') {
       if (m.n <= heardUpTo) return;
@@ -132,6 +146,7 @@ export function mountMaker(io: MakerPageIO) {
   }
 
   const host: MakerViewHost = {
+    look: lookPort,
     window: { minimize: () => { void shell.windowMinimize(label); }, close },
     onSave: store.onSave,
     tryOnScreen: (id, action) => { void tryOnScreen(id, action); },
@@ -147,6 +162,7 @@ export function mountMaker(io: MakerPageIO) {
   void shell.onCloseAsked(label, close);
   void shell.on('quitting', q => { void quitting(q); });
   io.view(io.root, maker, host);
+  store.post({ k: 'hello' });
   io.onLeaving(store.lastGasp);
   work = maker.start().then(() => store.post({ k: 'maker-hello', label }));
   return { maker, store, host, close, edit, closer, label, settled: () => work };
