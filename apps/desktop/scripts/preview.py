@@ -28,7 +28,7 @@ DESKTOP = pathlib.Path(__file__).resolve().parent.parent
 ROOT = DESKTOP.parent.parent
 APP = DESKTOP / "dist" / "app"
 PREVIEW = DESKTOP / "preview"
-NEEDED = ("hub.html", "overlay.html", "manager.html", "maker.html", "maker.js", "maker.css", "world.js", "tray.png")
+NEEDED = ("hub.html", "overlay.html", "manager.html", "maker.html", "maker.js", "maker.css", "world.js", "tray-16.png", "tray-20.png", "tray-24.png", "tray-32.png", "tray-48.png", "tray-64.png")
 # Every font file in the app folder has <name>-OFL.txt beside it. These are always there, Nunito's
 # because maker.js embeds it.
 FONT_LICENCES = ("fonts/dynapuff-OFL.txt", "fonts/lexend-OFL.txt", "fonts/nunito-OFL.txt")

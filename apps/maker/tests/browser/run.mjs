@@ -56,7 +56,7 @@ const watch=(page,errs)=>{page.on('pageerror',e=>errs.push('pageerror '+e.messag
  const browser=await chromium.launch({headless:true,executablePath:chrome(),args:['--no-sandbox']});
  try{
  // ---- the built folders
- {const list=fs.readdirSync(APP).filter(f=>f!=='seed.json').sort().join();ok('the app folder holds what the exe needs, and a seed only if the build has one',list==='buddy-menu.css,buddy-menu.html,buddy-menu.js,fonts,hub.html,hub.js,maker.css,maker.html,maker.js,manager.css,manager.html,manager.js,overlay.html,overlay.js,style.css,tray.png,world.js',list);
+ {const list=fs.readdirSync(APP).filter(f=>f!=='seed.json').sort().join();ok('the app folder holds what the exe needs, and a seed only if the build has one',list==='buddy-menu.css,buddy-menu.html,buddy-menu.js,fonts,hub.html,hub.js,maker.css,maker.html,maker.js,manager.css,manager.html,manager.js,overlay.html,overlay.js,style.css,tray-16.png,tray-20.png,tray-24.png,tray-32.png,tray-48.png,tray-64.png,world.js',list);
   const html=fs.readFileSync(APP+'/overlay.html','utf8'),mk=fs.readFileSync(MAKER+'/index.html','utf8');
   ok('asset paths are relative',![html,mk].some(h=>/(src|href)="\/[^/]/.test(h)));
   ok('overlay scripts are classic',!/type="module"/.test(html)&&!/type="module"/.test(mk));

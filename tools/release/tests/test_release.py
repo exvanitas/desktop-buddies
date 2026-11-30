@@ -37,7 +37,7 @@ EXE = pe() + b"a stand-in exe"
 APP = {
     "hub.html": b"<p>hub</p>", "overlay.html": b"<p>overlay</p>", "manager.html": b"<p>manager</p>",
     "maker.html": b"<p>maker</p>", "maker.js": b"maker()", "maker.css": b"a{}", "world.js": b"world()",
-    "tray.png": b"\x89PNG stand-in", "fonts/dynapuff.woff2": b"wOF2 d", "fonts/dynapuff-OFL.txt": OFL,
+    "tray-16.png": b"\x89PNG stand-in", "tray-20.png": b"\x89PNG stand-in", "tray-24.png": b"\x89PNG stand-in", "tray-32.png": b"\x89PNG stand-in", "tray-48.png": b"\x89PNG stand-in", "tray-64.png": b"\x89PNG stand-in", "fonts/dynapuff.woff2": b"wOF2 d", "fonts/dynapuff-OFL.txt": OFL,
     "fonts/lexend.woff2": b"wOF2 l", "fonts/lexend-OFL.txt": OFL, "fonts/nunito-OFL.txt": OFL,
 }
 CHANGELOG = "# Changelog\n\n## 0.2.0 (2026-12-01)\n\nThe second one.\n\n### Fixes\n- A fix.\n\n## 0.1.0 (2026-11-09)\n\nThe first one.\n"

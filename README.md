@@ -66,13 +66,13 @@ The browser checks use a Chromium that's already installed: set `CHROME_PATH`, o
 Next: a sample buddy with a picture for every pose, a settled `.buddy` format, and a wider local API. Later: a site with a gallery of buddies to download.
 
 ## Licence
-The code is under the [MIT licence](LICENSE). The Desktop Buddies name, the mascot, and the logo and banner are not: see [TRADEMARKS.md](TRADEMARKS.md). Buddies you make are yours. The bundled fonts (DynaPuff, Lexend and Nunito) are under the SIL Open Font License 1.1.
+The code is under the [MIT licence](LICENSE). The Desktop Buddies name, the mascot, and the logo, banner and tray icon are not: see [TRADEMARKS.md](TRADEMARKS.md). Buddies you make are yours. The bundled fonts (DynaPuff, Lexend and Nunito) are under the SIL Open Font License 1.1.
 
 ## Credits
 <img src="docs/art/desktop-buddies-logo.png" width="300" align="right" alt="The Desktop Buddies logo: the mascot, a girl with white hair, a mouse pointer hair clip and an orange hoodie, leaning out through the broken screen of an old grey monitor.">
 
 - Desktop Buddies is Yarrow's project. She created it, and the original engine and web maker are hers.
-- The logo and banner are by [Eslezer](https://github.com/Eslezer).
+- The logo, banner and tray icons are by [Eslezer](https://github.com/Eslezer).
 - The original was inspired by batanghwamyeon2.netlify.app, and written from scratch.
 - Shimeji-style poses follow the idea of Shimeji desktop pets. No Shimeji code is used.
 - [NOTICE](NOTICE) has the credits in full.

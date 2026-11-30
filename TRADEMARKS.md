@@ -4,11 +4,11 @@ The code in this repository is under the MIT licence in `LICENSE`. That licence 
 
 - the name **Desktop Buddies**;
 - the mascot, the girl with white hair in an orange hoodie;
-- the logo, the wordmark and the banner;
+- the logo, the wordmark, the banner and the tray icon;
 - the official buddies, and their art.
 
 ## The art
-The logo and the banner are by [Eslezer](https://github.com/Eslezer). Copyright (c) 2026 Eslezer. All rights reserved. They're used here with permission, and nobody else may copy, change or use them without Eslezer's. [NOTICE](NOTICE) says which files they are.
+The logo, the banner and the tray icons are by [Eslezer](https://github.com/Eslezer). Copyright (c) 2026 Eslezer. All rights reserved. They're used here with permission, and nobody else may copy, change or use them without Eslezer's. [NOTICE](NOTICE) says which files they are.
 
 ## What that means for you
 - **Forks:** you're welcome to fork and change the code. A fork that you share or ship takes its own name, its own icon and its own art, and doesn't ship the official buddies or the art above.

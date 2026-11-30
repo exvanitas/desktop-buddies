@@ -19,7 +19,7 @@ import { randomStart } from './random-start';
 import { MAX_COPIES, copyId, createRoster } from './roster';
 import { changes, createScreens } from './screens';
 import { MIN_API, text, type Monitor, type Opened, type Shell, type System, type WindowEntry } from './shell';
-import { BUDDY, menu } from './tray';
+import { BUDDY, iconFor, mainScale, menu } from './tray';
 import { exeWindows, type Seen, type WindowSource } from './window-source';
 import { appsIn } from './window-terrain';
 import type { Wire } from './wire';
@@ -185,6 +185,11 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
   let raiseWant: boolean | null = null, raiseSent: boolean | null = null, raiseBusy = false;
   /* Wanted and not done yet, tried with everything else until it is. */
   let wantManager = false, unsaved = false, trayStale = false;
+  /* The tray icon goes by the newest monitor list, numbered as each one arrived, so one the exe sent
+     before its answer at start-up can't replay after it. Its last try is kept apart from the menu:
+     a menu retry never sends it again, and one that failed is tried again only at another scale. */
+  let listsSeen = 0, iconFrom: { n: number; list: Monitor[] } = { n: 0, list: [] };
+  let iconTried: { file: string; scale: number; failed: boolean } | null = null;
   const unread = new Map<string, string | null>(); /* imported and not read back yet, with the failure that says so */
   /* Who's out has been restored. Until then nothing changes it, so nothing can be saved over it. */
   let restored = false, waitFailure: string | null = null;
@@ -251,12 +256,28 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
   const rowOf = (copy: string) => rows().find(r => r.id === (copies !== null ? shelf[0]?.id : copy.split('~')[0])) ?? null;
   const buddyMenu = createBuddyMenu({ shell, post: m => (menuWire ?? wire).post(m), note, after, row: rowOf, maker: () => true, monitors: () => screensNow,
     quiet: () => hidden || paused, run: (cmd, n) => { void answer(`menu-${n}`, cmd); }, newer });
-  async function tray() {
+  /* The icon to send, if it's due. */
+  function iconDue(): { file: string; scale: number } | null {
+    const file = iconFor(iconFrom.list), scale = mainScale(iconFrom.list), t = iconTried;
+    return !t || t.file !== file || (t.failed && t.scale !== scale) ? { file, scale } : null;
+  }
+  /* The menu, and the icon with it if it's due. The exe keeps the icon it has when none is sent. */
+  async function traySend(icon: { file: string; scale: number } | null) {
+    if (icon) iconTried = { ...icon, failed: true };
     await shell.traySet({
-      tooltip: 'Desktop Buddies', icon: 'tray.png',
+      tooltip: 'Desktop Buddies', ...(icon ? { icon: icon.file } : {}),
       items: menu({ buddies: rows().map(b => ({ id: b.id, name: b.name, out: b.status === 'out' })), hidden, paused, autostart })
     });
+    if (icon) iconTried = { ...icon, failed: false };
+  }
+  async function tray() {
+    await traySend(iconDue());
     trayStale = false;
+  }
+  /* Only the icon is due: a failure is noted, and waits for the next scale, not a timer. */
+  async function trayIcon(icon: { file: string; scale: number }) {
+    try { await traySend(icon); }
+    catch (e) { note(`tray icon failed: ${icon.file}: ${reason(e)}`); }
   }
   async function saveSettings() {
     await shell.dataWrite(SETTINGS, JSON.stringify({ out: roster.list(), ...(noSeed ? { noSeed } : {}), ...(walk ? {} : { walk }), ...(exclude.length ? { exclude } : {}), ...(apiOn ? { api: true } : {}), ...(apiApps.length ? { apiApps } : {}), ...(names ? {} : { names }), ...(talk ? {} : { talk }), ...(quiet.length ? { quiet } : {}), ...(look ? { look } : {}) } satisfies Settings));
@@ -363,6 +384,7 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     if (want !== watching) await attempt(watchWindows(want));
     if (unsaved) await attempt(saveSettings());
     if (trayStale) await attempt(tray());
+    else { const icon = iconDue(); if (icon) await trayIcon(icon); }
     return ok;
   }
 
@@ -420,7 +442,8 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
      first real list, which may come long after the hub does: at autostart with the display asleep
      there are no monitors yet. A list with none is a display waking up or going off, not a real
      desk. */
-  async function monitors(list: Monitor[]) {
+  async function monitors(list: Monitor[], n: number) {
+    if (list.length && n > iconFrom.n) iconFrom = { n, list };
     if (list.length) {
       screensNow = list;
       const next = screens.areas(list), c = changes(wanted, next);
@@ -1059,7 +1082,7 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
       wire.listen(heard);
       menuWire?.listen(m => { if (m.k.startsWith('menu-')) buddyMenu.heard(m); else if (m.k === 'look-ask') tellLook(); });
       await shell.on('cursor', c => send({ k: 'cursor', ...c }));
-      await shell.on('monitors', list => { void later(() => monitors(list), 'monitors'); });
+      await shell.on('monitors', list => { const n = ++listsSeen; void later(() => monitors(list, n), 'monitors'); });
       await shell.on('tray', e => { void later(() => trayItem(e.id), 'a tray item'); });
       await shell.on('tray-click', () => { void later(showManager, 'showing the Manager'); });
       await shell.on('system', system);
@@ -1078,7 +1101,8 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
       await readFiles();
       system(await shell.system());
       trayStale = true;
-      await monitors(await shell.monitors());
+      const asked = ++listsSeen;
+      await monitors(await shell.monitors(), asked);
       const opened = await shell.takeOpened();
       for (const f of opened) await launched(f);
       /* The Manager opens with the app. Not at sign-in, which is the only way Start with Windows runs

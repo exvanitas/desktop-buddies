@@ -1,6 +1,7 @@
 /* The hub's logic against the fake exe and a recording world. */
 import assert from 'node:assert';
 import fs from 'node:fs';
+import zlib from 'node:zlib';
 import { read, write, type Buddy } from '@buddies/buddy-file';
 import { test, vi } from 'vitest';
 import { createCapture } from '../src/capture';
@@ -10,7 +11,7 @@ import type { Said } from '../src/manager-api';
 import { changes, createScreens } from '../src/screens';
 import { MIN_API, text, type MenuItem, type Monitor } from '../src/shell';
 import { createFakeExe, type FakeOptions } from '../src/shell-fake';
-import { menu } from '../src/tray';
+import { ICON_SIZES, iconFor, menu } from '../src/tray';
 import { createBus } from '../src/wire';
 
 const SAMPLE = fs.readFileSync(new URL('../../../packages/test-support/fixtures/sample.json', import.meta.url), 'utf8');
@@ -498,7 +499,7 @@ test('a swap a crash interrupted is finished before the hub looks at the library
 
 test('the tray lists the library, and it uses the icon from the app folder', async () => {
   const s = await setup();
-  assert.strictEqual(s.exe.tray!.icon, 'tray.png');
+  assert.strictEqual(s.exe.tray!.icon, 'tray-16.png');
   assert.strictEqual(s.item('buddy:' + SAMPLE_ID).label, 'Olive');
   assert.strictEqual(s.item('buddy:' + SAMPLE_ID).checked, true);
   for (const id of ['hide', 'pause', 'library', 'autostart']) assert.ok(s.item(id), id);
@@ -687,6 +688,95 @@ test('arguments the exe passes through reach the hub', async () => {
   assert.strictEqual((e.exe.windows.get('overlay0')!.boot as { mode: string }).mode, 'empty');
   assert.deepStrictEqual(options(['--buddies', 'x']), { mode: 'demo', copies: null, trace: false, manager: true, api: null });
   assert.strictEqual(options(['--buddies', '99']).copies, 24);
+});
+
+/* Windows stretches the one picture it's given to 16 px times the main monitor's scale. */
+test('the tray icon is drawn at the size Windows wants, or the smallest bigger one', () => {
+  const at = (scale: number) => iconFor([{ primary: true, scale }]);
+  /* Windows' own scalings: each has a drawing at exactly its size, or its double. */
+  const table = [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 3, 3.5, 4, 5].map(k => [k, at(k)]);
+  assert.deepStrictEqual(table, [[1, 'tray-16.png'], [1.25, 'tray-20.png'], [1.5, 'tray-24.png'], [1.75, 'tray-32.png'], [2, 'tray-32.png'], [2.25, 'tray-48.png'],
+    [2.5, 'tray-48.png'], [3, 'tray-48.png'], [3.5, 'tray-64.png'], [4, 'tray-64.png'], [5, 'tray-64.png']]);
+  /* A custom scaling (DPI over 96) asks for 16 times it, to the nearest pixel, as Windows rounds it. */
+  const custom = [[96, 16], [100, 20], [110, 20], [120, 20], [125, 24], [144, 24], [150, 32], [168, 32], [192, 32], [200, 48], [288, 48], [300, 64], [384, 64]];
+  for (const [dpi, px] of custom) assert.strictEqual(at(dpi! / 96), `tray-${px}.png`, `${dpi} dpi wants ${Math.round(16 * dpi! / 96)} px`);
+  assert.strictEqual(iconFor([{ primary: false, scale: 2 }, { primary: true, scale: 1.5 }]), 'tray-24.png', 'the main monitor, wherever it is in the list');
+  assert.strictEqual(iconFor([{ primary: false, scale: 2 }]), 'tray-32.png', 'none says main: the first');
+  for (const scale of [NaN, 0, -1, Infinity]) assert.strictEqual(at(scale), 'tray-16.png', `a scale of ${scale} counts as 100%`);
+  assert.strictEqual(iconFor([]), 'tray-16.png', 'no monitors yet');
+});
+
+test('each tray icon is in the app folder, a whole PNG at its own size', () => {
+  assert.deepStrictEqual([...ICON_SIZES], [16, 20, 24, 32, 48, 64]);
+  const files = fs.readdirSync(new URL('../public/', import.meta.url)).filter(f => /^tray/.test(f)).sort();
+  assert.deepStrictEqual(files, ICON_SIZES.map(n => `tray-${n}.png`).sort(), 'no tray file is left out, and none is extra');
+  const be = (b: Buffer, at: number) => b.readUInt32BE(at);
+  for (const n of ICON_SIZES) {
+    const b = fs.readFileSync(new URL(`../public/tray-${n}.png`, import.meta.url)), name = `tray-${n}.png`;
+    assert.deepStrictEqual([...b.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], `${name} is a PNG`);
+    /* Every chunk, each one's CRC, image data, and IEND as the very last bytes: a cut-off file fails. */
+    const kinds: string[] = [], data: Buffer[] = [];
+    let at = 8;
+    while (at < b.length) {
+      assert.ok(at + 12 <= b.length, `${name}: a chunk runs off the end`);
+      const len = be(b, at), kind = b.toString('latin1', at + 4, at + 8);
+      assert.ok(at + 12 + len <= b.length, `${name}: ${kind} runs off the end`);
+      assert.strictEqual(be(b, at + 8 + len), zlib.crc32(b.subarray(at + 4, at + 8 + len)), `${name}: ${kind}'s CRC`);
+      kinds.push(kind);
+      if (kind === 'IDAT') data.push(b.subarray(at + 8, at + 8 + len));
+      at += 12 + len;
+    }
+    assert.strictEqual(kinds[0], 'IHDR');
+    assert.deepStrictEqual([be(b, 16), be(b, 20), b[24], b[25]], [n, n, 8, 6], `${name} is ${n} px, 8-bit RGBA`);
+    assert.strictEqual(kinds.at(-1), 'IEND', `${name} ends with IEND`);
+    assert.strictEqual(at, b.length);
+    /* and its image data inflates to exactly its rows: a filter byte and n RGBA pixels each */
+    assert.strictEqual(zlib.inflateSync(Buffer.concat(data)).length, n * (1 + 4 * n), `${name}'s image data`);
+  }
+});
+
+test('the tray icon follows the main monitor when its scale changes', async () => {
+  const s = await setup({ monitors: [monitor('A', 0, 0)] });
+  assert.strictEqual(s.exe.tray!.icon, 'tray-16.png');
+  const sets = () => s.exe.calls.filter(c => c.cmd === 'tray_set').length, before = sets();
+  s.exe.emit('monitors', [monitor('A', 0, 0, 0, 1280, 680, 2)]); await s.done();
+  assert.strictEqual(s.exe.tray!.icon, 'tray-32.png');
+  assert.strictEqual(sets(), before + 1);
+  s.exe.emit('monitors', [monitor('A', 0, 0, 0, 1280, 680, 2), monitor('B', 1, 1280, 0, 1920, 1040, 1)]); await s.done();
+  assert.strictEqual(sets(), before + 1, 'another monitor, the same main one: the tray is left alone');
+});
+
+const traySets = (exe: ReturnType<typeof createFakeExe>) => exe.calls.filter(c => c.cmd === 'tray_set').map(c => (c.args as { spec: { icon?: string } }).spec);
+test('a tray icon that fails is noted once, and tried again only when the scale changes', async () => {
+  const s = await setup({ monitors: [monitor('A', 0, 0, 0, 1280, 680, 1.5)] });
+  const before = traySets(s.exe).length;
+  s.exe.failNext('tray_set', 'bad icon');
+  s.exe.emit('monitors', [monitor('A', 0, 0, 0, 1280, 680, 2)]); await s.done();
+  assert.deepStrictEqual(traySets(s.exe).slice(before).map(t => t.icon), ['tray-32.png'], 'tried once');
+  assert.strictEqual(s.timers.length, 0, 'no retry waiting');
+  assert.strictEqual(s.exe.logs.filter(l => /tray icon failed: tray-32\.png: bad icon/.test(l)).length, 1, s.exe.logs.join('; '));
+  s.exe.emit('monitors', [monitor('A', 0, 0, 0, 1280, 680, 2), monitor('B', 1, 1280, 0, 1920, 1040, 1)]); await s.done();
+  s.exe.emit('tray', { id: 'hide' }); await s.done();
+  assert.ok(traySets(s.exe).slice(before + 1).every(t => t.icon === undefined), 'the same scale, and a menu change: the icon is left alone');
+  s.exe.emit('monitors', [monitor('A', 0, 0, 0, 1280, 680, 1.75)]); await s.done();
+  assert.strictEqual(traySets(s.exe).at(-1)!.icon, 'tray-32.png', 'a new scale tries again, even for the same file');
+  assert.strictEqual(s.timers.length, 0);
+});
+
+test('a menu retry after a failed tray never sets the icon again', async () => {
+  const s = await setup({}, async e => { e.failNext('tray_set', 'tray busy'); });
+  assert.deepStrictEqual(traySets(s.exe).map(t => t.icon), ['tray-16.png']);
+  await s.retry();
+  assert.deepStrictEqual(traySets(s.exe).map(t => t.icon), ['tray-16.png', undefined]);
+  assert.ok(s.exe.tray!.items!.length > 0, 'the menu is there');
+});
+
+test('at start-up, a scale the exe reported before its answer is not applied after it', async () => {
+  const s = await setup({ monitors: [monitor('A', 0, 0, 0, 1280, 680, 3)], listening: (name, e) => { if (name === 'monitors') e.emit('monitors', [monitor('A', 0, 0, 0, 1280, 680, 2)]); } });
+  await s.done();
+  assert.deepStrictEqual(traySets(s.exe).map(t => t.icon).filter(Boolean), ['tray-48.png'], 'no 48, then 32, then 48');
+  s.exe.emit('monitors', [monitor('A', 0, 0, 0, 1280, 680, 2)]); await s.done();
+  assert.strictEqual(traySets(s.exe).at(-1)!.icon, 'tray-32.png', 'a change after start-up still applies');
 });
 
 /* "The app should open with the manager window." A sign-in launch carries no flag of its own, so
