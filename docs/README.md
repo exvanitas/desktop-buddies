@@ -17,3 +17,5 @@
 | [store/listing.md](store/listing.md) | The Microsoft Store listing, ready to paste, with its screenshots and age-rating answers | Parked 11-14: not submitting |
 | [gallery-plan.md](gallery-plan.md) | The buddy gallery's data, files and hosting | Plan, nothing built |
 | [desktop-app-plan.md](desktop-app-plan.md) | The original plan | History |
+
+`art/` holds the README's banner and logo. They aren't under the MIT licence: see [TRADEMARKS.md](../TRADEMARKS.md).

@@ -2,7 +2,7 @@
 
 Little characters that live on your Windows desktop. They walk along your windows, climb the sides, hang underneath, nap, chat and get thrown about. Make your own from one picture or a full set of poses, or bring in a Shimeji folder.
 
-![Three buddies on a desktop: one talking on top of a window, one on another window, one climbing a window's side](docs/store/screenshots/03-desktop.png)
+![Desktop Buddies in orange graffiti on a brick wall. The mascot, a girl with white hair in an orange hoodie, runs past it, with a mouse pointer flying after her.](docs/art/desktop-buddies-banner.png)
 
 Free and open source, for Windows 10 and 11. No buddies come with it: make one, open a `.buddy` file someone shared, or bring in a Shimeji folder. [CHANGELOG.md](CHANGELOG.md) says what's in each version.
 
@@ -66,10 +66,13 @@ The browser checks use a Chromium that's already installed: set `CHROME_PATH`, o
 Next: a sample buddy with a picture for every pose, a settled `.buddy` format, and a wider local API. Later: a site with a gallery of buddies to download.
 
 ## Licence
-The code is under the [MIT licence](LICENSE). The Desktop Buddies name, logo and mascot are not: see [TRADEMARKS.md](TRADEMARKS.md). Buddies you make are yours. The bundled fonts (DynaPuff, Lexend and Nunito) are under the SIL Open Font License 1.1.
+The code is under the [MIT licence](LICENSE). The Desktop Buddies name, the mascot, and the logo and banner are not: see [TRADEMARKS.md](TRADEMARKS.md). Buddies you make are yours. The bundled fonts (DynaPuff, Lexend and Nunito) are under the SIL Open Font License 1.1.
 
 ## Credits
+<img src="docs/art/desktop-buddies-logo.png" width="300" align="right" alt="The Desktop Buddies logo: the mascot, a girl with white hair, a mouse pointer hair clip and an orange hoodie, leaning out through the broken screen of an old grey monitor.">
+
 - Desktop Buddies is Yarrow's project. She created it, and the original engine and web maker are hers.
+- The logo and banner are by [Eslezer](https://github.com/Eslezer).
 - The original was inspired by batanghwamyeon2.netlify.app, and written from scratch.
 - Shimeji-style poses follow the idea of Shimeji desktop pets. No Shimeji code is used.
 - [NOTICE](NOTICE) has the credits in full.

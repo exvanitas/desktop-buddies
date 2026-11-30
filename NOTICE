@@ -8,9 +8,13 @@ Yarrow agreed to release Desktop Buddies, including her original engine and web 
 
 The original engine, vendored in apps/maker/tests/golden/original/ so the golden traces can be checked against it, is Yarrow's.
 
+The Desktop Buddies logo and banner are by Eslezer (https://github.com/Eslezer). Copyright (c) 2026 Eslezer. All rights reserved. Used with permission.
+
+In this repository, at half size, they are docs/art/desktop-buddies-logo.png and docs/art/desktop-buddies-banner.png.
+
 Licence
 
-The MIT licence in LICENSE covers the source code. The Desktop Buddies name, logo, wordmark, mascot and official buddies are not licensed under it: see TRADEMARKS.md. The bundled fonts keep their own licence, as below.
+The MIT licence in LICENSE covers the source code. The Desktop Buddies name, logo, wordmark, banner, mascot and official buddies are not licensed under it: see TRADEMARKS.md. The bundled fonts keep their own licence, as below.
 
 The bundled fonts (DynaPuff, Lexend and Nunito) are under the SIL Open Font License 1.1. Each licence text is beside its font, in packages/peel/fonts/ and apps/maker/src/fonts/, and in a release zip, in app/fonts/.
 
