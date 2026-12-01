@@ -57,7 +57,8 @@ export function createSession(deps: MakerDeps) {
     selected: null as string | null,
     openPose: null as PoseKey | null,
     uid: () => 'b' + random().toString(36).slice(2, 9),
-    current: (): MakerBuddy | undefined => session.state.pets.find(p => p.id === session.selected),
+    /* nobody before start() has loaded the state: a view may ask while the store is still reading */
+    current: (): MakerBuddy | undefined => (session.state as MakerState | null)?.pets.find(p => p.id === session.selected),
     /* now, or after a pause, for values that change as fast as a slider moves */
     save(now?: boolean) { cancel(saveT); if (now) put(); else saveT = after(SAVE_DELAY, put); },
     changed(c: Change) { listeners.forEach(f => f(c)); },

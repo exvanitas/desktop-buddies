@@ -291,3 +291,15 @@ test('good buddies load with no word said, and nothing set aside', async () => {
   assert.deepStrictEqual(h.toasts, []);
   assert.ok(!('setAside' in h.maker.state));
 });
+
+test('a view that asks who is selected while the store is still reading gets nobody, and the read goes on', async () => {
+  let release!: (s: Saved) => void;
+  const slow: MakerStore = { load: () => new Promise<Saved>(r => { release = r; }), save: async () => {} };
+  const h = harness({ store: slow });
+  const starting = h.maker.start();
+  assert.strictEqual(h.maker.current(), undefined);
+  release({ started: true, pets: [buddy()] });
+  await starting;
+  assert.strictEqual(h.maker.current()!.name, 'Ann');
+  assert.deepStrictEqual(h.toasts, [], 'not taken for a store that could not be read');
+});
