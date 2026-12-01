@@ -95,8 +95,8 @@ const LIBRARY = {
   }
 };
 
-async function open(library, { w = 760, h = 580, theme = 'dark', reduced = false, extra = {} } = {}) {
-  const ctx = await browser.newContext({ viewport: { width: w, height: h }, reducedMotion: reduced ? 'reduce' : 'no-preference' });
+async function open(library, { w = 760, h = 580, theme = 'dark', reduced = false, extra = {}, scale = 1 } = {}) {
+  const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: scale, reducedMotion: reduced ? 'reduce' : 'no-preference' });
   const hub = await ctx.newPage();
   const lines = [], calls = [];
   await ctx.route('**/library/**', async route => {
@@ -506,6 +506,60 @@ if (!ONLY || ONLY === 'clicks') {
     await r.page.reload(); await ready(r.page);
     ok('Theme stays open, and survives a new window', panel === 1 && await r.page.evaluate(() => document.documentElement.dataset.theme) === 'light');
     await r.ctx.close();
+  }
+  { /* the mark in the bar, at each scale: the drawing that lands on whole screen pixels, as drawn */
+    const want = { 1: ['tray-32.png', true], 1.25: ['tray-20.png', true], 1.5: ['tray-24.png', true], 1.75: ['tray-64.png', false], 2: ['tray-32.png', true] };
+    for (const [scale, [file, exact]] of Object.entries(want)) {
+      const r = await open(LIBRARY.few, { scale: Number(scale) }); await ready(r.page);
+      const m = await r.page.evaluate(() => {
+        const i = document.querySelector('.bar .title .mark'), b = i.getBoundingClientRect(), t = document.querySelector('.bar .title');
+        return { src: i.getAttribute('src'), natural: i.naturalWidth, w: b.width, h: b.height, render: getComputedStyle(i).imageRendering, alt: i.alt, first: t.firstElementChild === i, words: t.textContent };
+      });
+      ok(`the mark at ${scale * 100}%: ${file}, ${exact ? 'pixel for pixel' : 'smoothed'}, 32 px, before the name`,
+        m.src === file && m.natural === Number(file.match(/\d+/)[0]) && m.w === 32 && m.h === 32 && m.render === (exact ? 'pixelated' : 'auto') && m.alt === '' && m.first && m.words === 'Desktop Buddies', m);
+      await r.ctx.close();
+    }
+    /* A change of scale while open isn't checked here: headless Chromium changes devicePixelRatio
+       under emulation but fires neither the resolution query's change nor resize. manager-view.test.ts
+       checks the bar picks again when it's told. */
+  }
+  { /* the foot of Settings, in every look; the mark the same in each */
+    const version = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8')).version;
+    const lum = c => { const [r, g, b] = c.match(/[\d.]+/g).slice(0, 3).map(Number).map(v => { const x = v / 255; return x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
+    const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); };
+    let marks = new Set();
+    for (const [palette, mode] of [['Classic', 'Dark'], ['Classic', 'Light'], ['Mural', 'Dark'], ['Mural', 'Light']]) {
+      const r = await open(LIBRARY.few); await ready(r.page);
+      await r.page.getByRole('button', { name: 'Settings' }).click();
+      await r.page.getByRole('radio', { name: palette }).click(); await r.page.waitForTimeout(40);
+      await r.page.getByRole('radio', { name: mode }).click(); await r.page.waitForTimeout(40);
+      await settled(r.page);
+      const f = await r.page.evaluate(() => {
+        const foot = document.querySelector('.panel .credits'), a = foot.querySelector('a');
+        let n = foot, back = 'rgba(0, 0, 0, 0)';
+        for (; n && /rgba\(0, 0, 0, 0\)|transparent/.test(back); n = n.parentElement) back = getComputedStyle(n).backgroundColor;
+        const p = document.querySelector('.panel').getBoundingClientRect(), b = foot.getBoundingClientRect();
+        return { words: foot.textContent, text: getComputedStyle(foot).color, link: getComputedStyle(a).color, back, last: foot === document.querySelector('.panel').lastElementChild,
+          inside: b.bottom <= p.bottom && b.right <= p.right, look: document.documentElement.dataset.palette + ' ' + document.documentElement.dataset.theme };
+      });
+      const tx = ratio(f.text, f.back), lk = ratio(f.link, f.back);
+      ok(`${palette} ${mode}: the foot of Settings reads "Desktop Buddies ${version}. Art by ... Credits and licences." and is last`, f.last && f.inside && new RegExp(`^Desktop Buddies ${version.replace(/\./g, '\\.')}\\. Art by \\S+\\. Credits and licences\\.$`).test(f.words), f.words);
+      ok(`${palette} ${mode}: its words and link pass AA on the panel`, tx >= 4.5 && lk >= 4.5, { ...f, tx: tx.toFixed(2), lk: lk.toFixed(2) });
+      const tag = `${palette}-${mode}`.toLowerCase();
+      await r.page.locator('.bar').screenshot({ path: path.join(SHOTS, `mark-bar-${tag}.png`) });
+      await r.page.locator('.panel').screenshot({ path: path.join(SHOTS, `settings-foot-${tag}.png`) });
+      marks.add(await r.page.evaluate(() => { const i = document.querySelector('.mark'), c = document.createElement('canvas'); c.width = c.height = i.naturalWidth; const x = c.getContext('2d'); x.drawImage(i, 0, 0); return c.toDataURL() + ' ' + getComputedStyle(i).filter + ' ' + getComputedStyle(i).opacity + ' ' + getComputedStyle(i).mixBlendMode; }));
+      if (palette === 'Mural' && mode === 'Light') {
+        const before = r.page.url();
+        await r.page.getByRole('link', { name: 'Credits and licences' }).click();
+        await r.page.waitForTimeout(80);
+        const sent = r.calls.filter(c => c.cmd === 'open_external');
+        ok('Credits and licences goes to the exe\'s open_external with NOTICE on GitHub, and the page stays', sent.length === 1 && sent[0].args.url === 'https://github.com/exvanitas/desktop-buddies/blob/main/NOTICE' && r.page.url() === before && r.ctx.pages().length === 2, sent);
+      }
+      await sane(r, `settings foot ${palette} ${mode}`);
+      await r.ctx.close();
+    }
+    ok('the mark is the art as drawn in every look: no filter, no tint', marks.size === 1 && [...marks][0].endsWith(' none 1 normal'), [...marks].map(m => m.slice(-20)));
   }
   { /* Walk on windows */
     const r = await open(LIBRARY.few, { extra: { apps: APPS } }); await ready(r.page);

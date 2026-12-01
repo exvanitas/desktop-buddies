@@ -15,11 +15,12 @@ import { buddyItems, confirmOf } from './manager/menu';
 import { createMisprints } from './manager/misprints';
 import type { Outlines } from './manager/outlines';
 import { createPeel } from './manager/peel';
-import { createFilesSetting, createLookSetting, createWalkSetting, settingsPanel } from './manager/settings';
+import { createFilesSetting, createLookSetting, createWalkSetting, creditsLine, settingsPanel } from './manager/settings';
 import { createApiSetting, createAsking } from './manager/asking';
 import { createReplacing } from './manager/replacing';
 import { createSheet } from './manager/sheet';
 import { createTitlebar } from './manager/titlebar';
+import { APP_VERSION } from './version';
 
 export interface ViewIO {
   minimize(): Promise<void>;
@@ -29,6 +30,11 @@ export interface ViewIO {
   moves(): boolean;
   now(): number;
   after(ms: number, f: () => void): void;
+  /* An https link, in the default browser. */
+  openLink(url: string): void;
+  /* The screen's scale, devicePixelRatio, and a call each time it changes. */
+  scale(): number;
+  onScale(f: () => void): void;
 }
 
 const WAITING: HubState = { ready: false, buddies: [], hidden: false, paused: false, autostart: false, packaged: false, files: false, walk: true, exclude: [], apps: [], names: true, talk: true, maker: false, failures: [], api: { on: false, apps: [], asking: [] }, replacing: [], look: null };
@@ -122,6 +128,7 @@ export function mountView(root: HTMLElement, client: ManagerClient, io: ViewIO) 
   }
   const walk = createWalkSetting({ walk: on => act(() => client.setWalk(on)), exclude: (app, on) => act(() => client.setExcluded(app, on)) });
   const files = createFilesSetting(on => act(() => client.setFiles(on)));
+  const credits = creditsLine(APP_VERSION, io.openLink);
   const nameTalk = createLookSetting({ names: on => act(() => client.setNames(on)), talk: on => act(() => client.setTalk(on)) });
   const apiSetting = createApiSetting({ setOn: on => act(() => client.setApi(on)), forget: app => act(() => client.forgetApp(app)) });
   const asking = createAsking({ answer: (app, allow) => act(() => client.answerApp(app, allow)) });
@@ -142,7 +149,7 @@ export function mountView(root: HTMLElement, client: ManagerClient, io: ViewIO) 
   }
   /* A pick shows at once and goes to the hub, which tells every other window. */
   let panelShown: HTMLElement | null = null;
-  const panel = () => { panelShown = settingsPanel(look, state.look !== null, pick, walk.el, apiSetting.el, files.el, nameTalk.el); return panelShown; };
+  const panel = () => { panelShown = settingsPanel(look, state.look !== null, pick, walk.el, apiSetting.el, files.el, nameTalk.el, credits); return panelShown; };
   function pick(change: Partial<Look>) {
     const which = change.palette ? `[data-palette-choice="${change.palette}"]` : `[data-theme-choice="${change.mode}"]`;
     wear({ ...look, ...change });
@@ -169,7 +176,8 @@ export function mountView(root: HTMLElement, client: ManagerClient, io: ViewIO) 
 
   const find = createFind(q => { query = q; draw(); });
   const newBuddy = () => act(() => client.newBuddy());
-  const bar = createTitlebar({ find: find.el, importIt: offerImport, newBuddy, minimize: () => void io.minimize(), close: () => void client.close() });
+  const bar = createTitlebar({ find: find.el, importIt: offerImport, newBuddy, minimize: () => void io.minimize(), close: () => void client.close() }, io.scale());
+  io.onScale(() => bar.rescale(io.scale()));
   const misprints = createMisprints({
     pickFile: pickers.pickFile, pickShimeji: pickers.pickShimeji,
     clear: id => { retries.delete(id); void client.clearFailure(id); },

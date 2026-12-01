@@ -26,6 +26,11 @@ import { createSheet } from '../src/manager/sheet';
 import { SETTLE_MS } from '../src/manager/replacing';
 import { createFakeExe } from '../src/shell-fake';
 import { createBus } from '../src/wire';
+import fs from 'node:fs';
+import { ART_BY, NOTICE_URL } from '../src/manager/settings';
+import { MARK_PX, markFor } from '../src/manager/titlebar';
+import { ICON_SIZES } from '../src/tray';
+import { APP_VERSION } from '../src/version';
 
 const tick = async () => { for (let i = 0; i < 6; i++) await new Promise(r => setTimeout(r)); };
 const row = (name: string, copies = 0, id = name.toLowerCase(), can: BuddyRow['can'] = []): BuddyRow => ({ id, name, image: `library/${id}/base.png`, status: copies ? 'out' : 'home', copies, can, rev: 1, talks: true });
@@ -43,7 +48,7 @@ function mount(client: ReturnType<typeof createManagerClient>, more: Partial<Vie
   document.body.replaceChildren(root);
   let clock = 0, minimized = 0;
   const memory = memoryStore();
-  mountView(root, client, { minimize: async () => { minimized++; }, outline: async () => LINE, store: memory.store, moves: () => false, now: () => clock, after: () => {}, ...more });
+  mountView(root, client, { minimize: async () => { minimized++; }, outline: async () => LINE, store: memory.store, moves: () => false, now: () => clock, after: () => {}, openLink: () => {}, scale: () => 1, onScale: () => {}, ...more } as ViewIO);
   const all = <E extends Element = HTMLElement>(q: string) => [...root.querySelectorAll<E>(q)];
   const one = <E extends Element = HTMLElement>(q: string) => root.querySelector<E>(q);
   const shown = (e: Element | null) => { for (let n = e; n; n = n.parentElement) if ((n as HTMLElement).hidden) return false; return !!e; };
@@ -882,6 +887,64 @@ test('Settings is a small panel: Theme, then Mode, Classic and dark until the hu
   assert.deepStrictEqual(radios(), [['Classic', 'false', false], ['Mural', 'true', false], ['System', 'true', false], ['Dark', 'false', false], ['Light', 'false', false]]);
   press('Escape');
   gone(v.one('.panel'));
+});
+
+/* The mark and the credits */
+
+test('the mark is the drawing that lands on whole screen pixels, the bigger drawings first, or else the next bigger one', () => {
+  const table = [0.5, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 3, 3.5, 4].map(k => [k, markFor(k).file, markFor(k).exact]);
+  assert.deepStrictEqual(table, [
+    [0.5, 'tray-16.png', true], [1, 'tray-32.png', true], [1.25, 'tray-20.png', true], [1.5, 'tray-24.png', true], [1.75, 'tray-64.png', false],
+    [2, 'tray-32.png', true], [2.25, 'tray-24.png', true], [2.5, 'tray-20.png', true], [3, 'tray-32.png', true], [3.5, 'tray-16.png', true], [4, 'tray-32.png', true]]);
+  /* exact: the drawing goes into the mark's screen pixels a whole number of times */
+  for (const [k, file, exact] of table) {
+    const n = Number(/(\d+)/.exec(file as string)![1]), px = MARK_PX * (k as number);
+    assert.strictEqual(exact, Number.isInteger(px / n) && px >= n, `${k}: ${file}`);
+    assert.ok((ICON_SIZES as readonly number[]).includes(n), `${file} is in the app folder`);
+  }
+  assert.deepStrictEqual(markFor(1.1), { file: 'tray-48.png', exact: false }, 'a zoom no drawing fits: the next bigger, smoothed');
+  assert.deepStrictEqual(markFor(1.2500001), { file: 'tray-20.png', exact: true }, 'a scale a hair off still counts');
+  assert.deepStrictEqual(markFor(9), { file: 'tray-32.png', exact: true });
+  assert.deepStrictEqual(markFor(1.6), { file: 'tray-64.png', exact: false });
+  for (const k of [NaN, 0, -1, Infinity]) assert.deepStrictEqual(markFor(k), markFor(1), `a scale of ${k} counts as 100%`);
+});
+
+test('the bar has the mark before the name, with no words of its own, and it follows the screen\'s scale', async () => {
+  let scale = 1, changed = () => {};
+  const v = await scripted({ buddies: [row('Ada')] }, { scale: () => scale, onScale: f => { changed = f; } });
+  const title = v.one('.bar .title')!, mark = title.firstElementChild as HTMLImageElement;
+  assert.strictEqual(mark.tagName, 'IMG');
+  assert.strictEqual(title.textContent, 'Desktop Buddies');
+  assert.deepStrictEqual([mark.getAttribute('alt'), mark.getAttribute('width'), mark.getAttribute('height')], ['', '32', '32']);
+  assert.ok(mark.hasAttribute('data-tauri-drag-region'), 'the bar still drags from it');
+  const now = () => [mark.getAttribute('src'), mark.classList.contains('exact')];
+  assert.deepStrictEqual(now(), ['tray-32.png', true]);
+  for (const [k, file, exact] of [[1.25, 'tray-20.png', true], [1.75, 'tray-64.png', false], [2, 'tray-32.png', true]] as const) {
+    scale = k; changed();
+    assert.deepStrictEqual(now(), [file, exact], String(k));
+  }
+  await v.set({ buddies: Array.from({ length: FIND_FROM }, (_, i) => row(`B${i}`)) });
+  assert.ok(!v.shown(mark), 'Find takes the name\'s place, and the mark goes with it');
+});
+
+test('the foot of Settings: the version, who drew the art, and a link to the credits that opens in the browser', async () => {
+  const opened: string[] = [];
+  const v = await scripted({ ready: false }, { openLink: url => { opened.push(url); } });
+  await click(v.button('Settings'));
+  const foot = v.one('.panel')!.lastElementChild!;
+  assert.ok(foot.classList.contains('credits'), 'the last thing in the panel');
+  const version = JSON.parse(fs.readFileSync(`${__dirname}/../../../package.json`, 'utf8')).version;
+  assert.strictEqual(APP_VERSION, version, 'the root package.json\'s, the release\'s');
+  assert.strictEqual(foot.textContent, `Desktop Buddies ${version}. ${ART_BY} Credits and licences.`);
+  assert.match(ART_BY, /^Art by \S+\.$/);
+  const link = foot.querySelector('a')!;
+  assert.deepStrictEqual([link.textContent, link.getAttribute('href')], ['Credits and licences', NOTICE_URL]);
+  assert.strictEqual(NOTICE_URL, 'https://github.com/exvanitas/desktop-buddies/blob/main/NOTICE');
+  const e = new MouseEvent('click', { bubbles: true, cancelable: true });
+  link.dispatchEvent(e);
+  assert.ok(e.defaultPrevented, 'the page itself goes nowhere');
+  assert.deepStrictEqual(opened, [NOTICE_URL], 'shown before the hub is ready, and it works then too');
+  assert.deepStrictEqual(v.sent, [], 'nothing for the hub');
 });
 
 const FILES_NOTE = 'Windows opens .buddy files with Desktop Buddies.';

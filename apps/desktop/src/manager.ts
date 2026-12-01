@@ -28,6 +28,16 @@ mountView(document.getElementById('root')!, createManagerClient({
   store: () => localStorage,
   moves: () => !matchMedia('(prefers-reduced-motion: reduce)').matches,
   now: () => performance.now(),
-  after: (ms, f) => { setTimeout(f, ms); }
+  after: (ms, f) => { setTimeout(f, ms); },
+  openLink: url => { shell.openExternal(url).catch(() => shell.log('manager: a link did not open')); },
+  scale: () => devicePixelRatio,
+  /* A resolution query matches only the scale it was made at, so a new one each time it changes. A
+     window moved to a monitor with another scale is resized too, so that's heard as well: f is cheap,
+     and does nothing when nothing changed. */
+  onScale: f => {
+    const watch = () => matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener('change', () => { f(); watch(); }, { once: true });
+    watch();
+    addEventListener('resize', f);
+  }
 });
 void shell.log('manager page up');

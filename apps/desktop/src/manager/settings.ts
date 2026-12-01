@@ -97,15 +97,25 @@ export function createLookSetting(io: LookIO) {
   };
 }
 
+/* The foot of Settings: the version this app folder was built as, who drew the art, and the credits in
+   full. The link opens in the default browser, through the exe's open_external (https only). */
+export const NOTICE_URL = 'https://github.com/exvanitas/desktop-buddies/blob/main/NOTICE';
+export const ART_BY = 'Art by Eslezer.';
+export function creditsLine(version: string, open: (url: string) => void) {
+  const link = h('a', { href: NOTICE_URL, class: 'credits-link' }, 'Credits and licences');
+  link.addEventListener('click', e => { e.preventDefault(); open(NOTICE_URL); });
+  return h('p', { class: 'credits' }, `Desktop Buddies ${version}. ${ART_BY} `, link, '.');
+}
+
 /* Theme is the palette, and Mode System, dark or light: two choices, so any palette can be any mode. A
    pick sends only what it changes. Until the hub has said which look it is, nothing can be picked, so
    nothing is sent from a guess. */
-export function settingsPanel(look: Look, known: boolean, pick: (l: Partial<Look>) => void, walk: HTMLElement, api: HTMLElement, files: HTMLElement, nameTalk: HTMLElement) {
+export function settingsPanel(look: Look, known: boolean, pick: (l: Partial<Look>) => void, walk: HTMLElement, api: HTMLElement, files: HTMLElement, nameTalk: HTMLElement, credits: HTMLElement) {
   const palette = PALETTES.map(p => button(PALETTE_WORDS[p], () => pick({ palette: p }), { role: 'radio', 'aria-checked': String(p === look.palette), 'data-palette-choice': p, disabled: !known }));
   const mode = MODES.map(m => button(MODE_WORDS[m], () => pick({ mode: m }), { role: 'radio', 'aria-checked': String(m === look.mode), 'data-theme-choice': m, disabled: !known }));
   return h('div', { class: 'panel', role: 'dialog', 'aria-label': 'Settings' },
     h('h2', {}, 'Settings'),
     h('div', { class: 'setting' }, h('span', {}, 'Theme'), h('div', { class: 'choice', role: 'radiogroup', 'aria-label': 'Theme' }, ...palette)),
     h('div', { class: 'setting' }, h('span', {}, 'Mode'), h('div', { class: 'choice', role: 'radiogroup', 'aria-label': 'Mode' }, ...mode)),
-    nameTalk, files, walk, api);
+    nameTalk, files, walk, api, credits);
 }

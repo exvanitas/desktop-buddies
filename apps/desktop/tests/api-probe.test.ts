@@ -21,7 +21,7 @@ async function onManager() {
   const client = createManagerClient({ wire: s.wire(), session: 'probe', after: () => () => {}, shimeji: async () => null, closeWindow: async () => {} });
   const root = document.createElement('div');
   document.body.replaceChildren(root);
-  mountView(root, client, { minimize: async () => {}, outline: async () => rectangle(138, 138, 1.5), store: () => ({ getItem: () => null, setItem: () => {} }), moves: () => false, now: () => 0, after: () => {} });
+  mountView(root, client, { minimize: async () => {}, outline: async () => rectangle(138, 138, 1.5), store: () => ({ getItem: () => null, setItem: () => {} }), moves: () => false, now: () => 0, after: () => {}, openLink: () => {}, scale: () => 1, onScale: () => {} });
   const until = async (f: (st: HubState) => boolean) => {
     for (let i = 0; i < 50; i++) { await s.done(); if (client.state && f(client.state)) return true; }
     return false;
