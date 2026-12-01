@@ -7,17 +7,19 @@ import { createKit } from './kit';
 import { createPoses } from './poses';
 import { createRoster } from './roster';
 import { createSession } from './session';
-import { applySmaller, type Made } from './smaller';
+import { applySmaller, readable, type Made } from './smaller';
 import type { MakerBuddy } from './deps';
-import type { Pose, PoseKey } from '@buddies/buddy-file';
+import { POSE, type Pose, type PoseKey } from '@buddies/buddy-file';
 
-/* What Make smaller changed in her, kept while the Maker is open so it can be undone: each changed pose
-   as it was (`was`, the very objects, so the same bytes come back) and as Make smaller left it (`now`).
-   A second Make smaller on her adds to it, so one Undo takes both back. */
+/* What the latest Make smaller changed in her, kept while the Maker is open so it can be undone: each
+   changed pose as it was (`was`, the very objects, so the same bytes come back) and as Make smaller left
+   it (`now`). A new run replaces it. Undo is only possible while none of those poses has been changed
+   since, so it can never take away an edit. */
 interface Left { pose: Pose | undefined; frames: Pose['frames']; fps?: number; scale?: number }
 interface SmallerUndo { was: Partial<Record<PoseKey, Pose>>; now: Partial<Record<PoseKey, Left>> }
 const left = (pose: Pose | undefined): Left => ({ pose, frames: pose ? [...pose.frames] : [], fps: pose?.fps, scale: pose?.scale });
 /* the pose, or anything in it, changed since Make smaller left it */
+const names = (keys: PoseKey[]) => { const l = keys.map(k => POSE[k].label); return l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} and ${l.at(-1)}`; };
 const touched = (now: Pose | undefined, l: Left) => now !== l.pose || !!now && (now.fps !== l.fps || now.scale !== l.scale || now.frames.length !== l.frames.length || now.frames.some((f, i) => f !== l.frames[i]));
 
 export function createMaker(given: MakerDeps) {
@@ -36,27 +38,35 @@ export function createMaker(given: MakerDeps) {
     applySmaller(p: MakerBuddy, made: Made[]) {
       const before = { ...p.poses }, r = applySmaller(p, made);
       if (!r.changed.length) return r;
-      const u = smallerUndos.get(p) ?? { was: {}, now: {} };
-      for (const k of r.changed) { if (!(k in u.was)) u.was[k] = before[k]; u.now[k] = left(p.poses[k]); }
+      const u: SmallerUndo = { was: {}, now: {} };
+      for (const k of r.changed) { u.was[k] = before[k]; u.now[k] = left(p.poses[k]); }
       smallerUndos.set(p, u);
       s.save(true); s.changed({ scope: 'poses', pet: p });
       return r;
     },
-    /* Whether Make smaller can be undone for her, which poses it changed, and which of those have been
-       edited since (an Undo puts them back as they were before Make smaller, edits and all). */
+    /* Whether the latest Make smaller can be undone for her: which poses it changed, and which of those have
+       been changed since (then it can't be). */
     smallerUndo(p: MakerBuddy) {
       const u = smallerUndos.get(p); if (!u) return null;
       const keys = Object.keys(u.was) as PoseKey[];
       return { poses: keys, edited: keys.filter(k => touched(p.poses[k], u.now[k]!)) };
     },
-    /* Undo for Make smaller: every pose it changed, back as it was, and saved. */
-    undoSmaller(p: MakerBuddy) {
+    /* Undo for the latest Make smaller: every pose it changed, back as it was, and saved. It does nothing,
+       and says why, if one of those poses has been changed since, or her file with them back wouldn't be
+       one this app can read. */
+    undoSmaller(p: MakerBuddy): { ok: true } | { ok: false; why: string } {
       const u = smallerUndos.get(p);
-      if (!u || !s.state.pets.includes(p)) return false;
-      for (const k of Object.keys(u.was) as PoseKey[]) { const was = u.was[k]; if (was) p.poses[k] = was; else delete p.poses[k]; }
+      if (!u || !s.state.pets.includes(p)) return { ok: false, why: 'There\'s nothing to undo.' };
+      const keys = Object.keys(u.was) as PoseKey[], edited = keys.filter(k => touched(p.poses[k], u.now[k]!));
+      if (edited.length) return { ok: false, why: `Undo isn't possible: you've changed ${names(edited)} since.` };
+      const poses = { ...p.poses };
+      for (const k of keys) { const was = u.was[k]; if (was) poses[k] = was; else delete poses[k]; }
+      const problem = readable({ ...p, poses });
+      if (problem) return { ok: false, why: `Undo isn't possible: with those poses back her file wouldn't be one this app can open (${problem}).` };
+      p.poses = poses;
       smallerUndos.delete(p);
       s.save(true); s.changed({ scope: 'poses', pet: p });
-      return true;
+      return { ok: true };
     },
     thumb: deps.samples.thumb,
     ...roster, ...createPoses(s, deps), ...createKit(s, deps), ...createImports(s, deps, roster)

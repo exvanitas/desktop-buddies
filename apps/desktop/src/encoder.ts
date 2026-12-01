@@ -57,6 +57,8 @@ export interface EncoderIO {
   remove(path: string): Promise<void>;
   /* a module Worker running this script */
   worker(script: string): WorkerLike;
+  /* a line for the app's log */
+  log(line: string): void;
 }
 
 const why = (e: unknown) => e instanceof Error ? e.message : String(e);
@@ -67,11 +69,17 @@ export function createEncoder(io: EncoderIO, spec: EncoderSpec = ENCODER) {
   /* Where a download's files wait until both are there; then each is moved into place. */
   const INCOMING = '.incoming', incoming = (name: string) => `${spec.folder}/${INCOMING}/${name}`;
   const cancelled = () => new EncoderProblem('download', 'cancelled');
-  /* Every file of this version is there, at its size. Its bytes are checked when it's loaded. Anything
-     less, such as half an install a crash left, isn't installed, and is cleared away. */
+  /* Every file of this version is there, with its pinned size and SHA-256 (and checked again when it's
+     loaded). Anything less, such as half an install a crash left, or a file changed after it was moved
+     into place, isn't installed, and is cleared away. */
   async function installed() {
     const there = await io.list(spec.folder).catch(() => []);
-    if (spec.files.every(f => there.some(e => e.name === f.name && e.size === f.size))) return true;
+    let whole = spec.files.every(f => there.some(e => e.name === f.name && e.size === f.size));
+    for (const f of whole ? spec.files : []) {
+      const bytes = await io.read(pathOf(f.name)).catch(() => null);
+      if (!bytes || bytes.length !== f.size || await io.sha256(bytes) !== f.sha256) { whole = false; break; }
+    }
+    if (whole) return true;
     if (there.length) await forget();
     return false;
   }
@@ -105,7 +113,7 @@ export function createEncoder(io: EncoderIO, spec: EncoderSpec = ENCODER) {
       }
       if (signal.aborted) throw cancelled();
       for (const f of spec.files) await io.move(incoming(f.name), pathOf(f.name));
-      await io.remove(`${spec.folder}/${INCOMING}`).catch(() => {});
+      await clear(`${spec.folder}/${INCOMING}`);
     } catch (e) {
       await forget();
       if (e instanceof EncoderProblem) throw e;
@@ -127,8 +135,13 @@ export function createEncoder(io: EncoderIO, spec: EncoderSpec = ENCODER) {
 
   /* Takes away what's kept, and anything a download left waiting, so a download starts afresh. */
   async function forget() {
-    for (const f of spec.files) await io.remove(pathOf(f.name)).catch(() => {});
-    await io.remove(`${spec.folder}/${INCOMING}`).catch(() => {});
+    for (const f of spec.files) await clear(pathOf(f.name));
+    await clear(`${spec.folder}/${INCOMING}`);
+  }
+  /* A clean-up that fails is logged; what it leaves is cleared at the next check. */
+  async function clear(path: string) {
+    try { await io.remove(path); }
+    catch (e) { io.log(`make smaller: couldn't clear ${path}: ${why(e)}`); }
   }
 
   /* Checks the files and starts a pool of Workers on them. */

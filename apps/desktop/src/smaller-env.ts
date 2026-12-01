@@ -43,6 +43,7 @@ export function encoderIO(shell: Shell): EncoderIO {
     },
     list: dir => shell.dataList(dir),
     move: (from, to) => shell.dataMove(from, to),
+    log: line => { void shell.log(line); },
     read: path => shell.dataRead(path),
     write: (path, bytes) => shell.dataWrite(path, bytes),
     remove: path => shell.dataDelete(path),

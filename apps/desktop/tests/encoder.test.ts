@@ -33,7 +33,7 @@ class FakeWorker implements WorkerLike {
 }
 
 function io(answer: (url: string) => Uint8Array | Error, o: { hold?: boolean; broken?: boolean } = {}) {
-  const files = new Map<string, Uint8Array>(), asked: string[] = [];
+  const files = new Map<string, Uint8Array>(), asked: string[] = [], logged: string[] = [];
   const page: EncoderIO = {
     async fetch(url) {
       asked.push(url);
@@ -47,9 +47,10 @@ function io(answer: (url: string) => Uint8Array | Error, o: { hold?: boolean; br
     write: async (p, b) => { files.set(p, b); },
     move: async (a, b) => { const f = files.get(a); if (!f) throw new Error('not found'); if (files.has(b)) throw new Error('there already'); files.delete(a); files.set(b, f); },
     remove: async p => { for (const k of [...files.keys()]) if (k === p || k.startsWith(p + '/')) files.delete(k); },
-    worker: script => new FakeWorker(script, o)
+    worker: script => new FakeWorker(script, o),
+    log: line => { logged.push(line); }
   };
-  return { page, files, asked };
+  return { page, files, asked, logged };
 }
 const good = (url: string) => url.endsWith('.wasm') ? WASM : JS;
 const stop = () => new AbortController().signal;
@@ -185,4 +186,22 @@ test('the install is all or nothing: a failed write leaves no file in place, and
   await enc.download(() => {}, stop());
   assert.strictEqual(await enc.installed(), true);
   assert.deepStrictEqual([...t.files.keys()].sort(), ['encoder/test/avif-sequence.js', 'encoder/test/avif-sequence.wasm']);
+});
+
+test('installed means both files are there with their pinned SHA-256: a same-size file in place of one isn\'t, and is cleared', async () => {
+  const t = io(good), enc = createEncoder(t.page, SPEC);
+  await enc.download(() => {}, stop());
+  assert.strictEqual(await enc.installed(), true);
+  const js = t.files.get('encoder/test/avif-sequence.js')!;
+  t.files.set('encoder/test/avif-sequence.js', js.map((b, i) => i ? b : b ^ 1));
+  assert.strictEqual(await enc.installed(), false);
+  assert.deepStrictEqual([...t.files.keys()], []);
+});
+
+test('a clean-up that fails is logged, not passed over in silence', async () => {
+  const t = io(good), enc = createEncoder(t.page, SPEC);
+  t.files.set('encoder/test/avif-sequence.wasm', WASM.slice());
+  t.page.remove = async p => { throw new Error(`locked: ${p}`); };
+  assert.strictEqual(await enc.installed(), false);
+  assert.ok(t.logged.some(l => /make smaller: couldn't clear encoder\/test\/avif-sequence\.wasm: locked/.test(l)), t.logged.join(' | '));
 });

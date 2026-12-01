@@ -22,8 +22,8 @@ export interface SmallerHost {
   /* puts what was made into her and saves; says which poses changed, which were edited meanwhile (kept),
      and why nothing was put in, if her whole file wouldn't be readable */
   apply(p: MakerBuddy, made: Made[]): { changed: string[]; edited: string[]; refused: string | null };
-  /* takes it back out: her poses as they were, saved */
-  undo(p: MakerBuddy): boolean;
+  /* takes it back out: her poses as they were, saved; or why it can't */
+  undo(p: MakerBuddy): { ok: true } | { ok: false; why: string };
   toast(message: string): void;
   log(line: string): void;
 }
@@ -150,7 +150,7 @@ export function smallerDialog(host: SmallerHost) {
         ? `Done. Her file is ${mb(after)} now, from ${mb(before)}. ${changed.length === 1 ? 'One pose is' : `${changed.length} poses are`} AVIF, and saving keeps her that way. You can Undo this while the Maker is open.`
         : `Done. No pose came out smaller, so she's as she was, at ${mb(before)}.`;
     words.dataset.smallerDone = '';
-    const undo = changed.length ? button('Undo', () => { if (host.undo(p)) host.toast('Her poses are back as they were before Make smaller.'); hide(); }, { class: 'btn sm', 'data-smaller': 'undo' }) : null;
+    const undo = changed.length ? button('Undo', () => { const r = host.undo(p); host.toast(r.ok ? 'Her poses are back as they were before Make smaller.' : r.why); hide(); }, { class: 'btn sm', 'data-smaller': 'undo' }) : null;
     box.querySelector('[data-smaller="cancel"]')!.replaceWith(...[undo, button('Done', hide, { class: 'btn sm go', 'data-smaller': 'done' })].filter((b): b is HTMLButtonElement => !!b));
   }
 

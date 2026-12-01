@@ -206,8 +206,11 @@ function withMade(b: Pick<Buddy, 'poses'>, made: Made[]) {
    every picture once she has an AVIF pose), or null. */
 export function wholeProblem(b: Buddy, made: Made[]): string | null {
   const { poses, changed } = withMade(b, made);
-  if (!changed.length) return null;
-  try { unpack(read(write({ ...b, poses }))); return null; }
+  return changed.length ? readable({ ...b, poses }) : null;
+}
+/* Why her file wouldn't be one this app reads, as the library would take it, or null. */
+export function readable(b: Buddy): string | null {
+  try { unpack(read(write(b))); return null; }
   catch (e) { return why(e); }
 }
 

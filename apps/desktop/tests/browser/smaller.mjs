@@ -297,18 +297,20 @@ try {
     await page.evaluate(() => M.store.flush());
     const lib2 = await library(ids.Fake);
     ok('Undo in the Done step does the same', JSON.stringify(lib2) === JSON.stringify(lib0) && !(await dialog(page).count()), { after: lib2.length });
-    /* edited since: the bar asks first, then puts her back all the same */
+    /* changed since: Undo says it isn't possible, and changes nothing */
     await page.getByRole('button', { name: 'Make smaller', exact: true }).click();
     await dialog(page).getByRole('button', { name: 'Make smaller', exact: true }).click({ timeout: 10000 });
     await dialog(page).locator('[data-smaller-done]').waitFor({ timeout: 30000 });
     await dialog(page).getByRole('button', { name: 'Done', exact: true }).click();
-    await page.evaluate(() => { M.maker.current().poses.walk.fps = 9; M.maker.saveNow(); });
+    await page.evaluate(() => { M.maker.current().poses.walk.fps = 9; M.maker.saveNow(); return M.store.flush(); });
+    const edited = await library(ids.Fake);
     await page.getByRole('button', { name: 'Undo Make smaller', exact: true }).click();
-    const asked = await page.locator('.confirm').innerText();
-    await shot(page, '5-undo-asks');
-    await page.locator('.confirm').getByRole('button', { name: 'Undo', exact: true }).click();
+    await page.waitForTimeout(300);
+    await shot(page, '5-undo-refused');
+    const toastSaid = await page.locator('.toast').innerText().catch(() => '');
     await page.evaluate(() => M.store.flush());
-    ok('Undo after an edit to one of those poses asks first, then puts her back', /the change you made to one of them since goes too/.test(asked) && JSON.stringify(await library(ids.Fake)) === JSON.stringify(lib0), asked);
+    ok('Undo after an edit to one of those poses says it isn\'t possible, asks nothing, and changes nothing',
+      toastSaid === "Undo isn't possible: you've changed Walk since." && !(await page.locator('.confirm').count()) && JSON.stringify(await library(ids.Fake)) === JSON.stringify(edited), toastSaid);
 
     /* Cancel: nothing changes. */
     await posed(page, [['run', 'noise', 8, 64, 48]]);
@@ -322,10 +324,20 @@ try {
     const run1 = await poseOf(page, 'run'), toast = await page.locator('.toast').innerText().catch(() => '');
     ok('Cancel mid-encode leaves her unchanged, says so, and closes', JSON.stringify(run1) === JSON.stringify(run0) && /cancelled\. Nothing changed/.test(toast) && !(await dialog(page).count()), toast);
 
-    /* A file in the data folder that's been changed since: refused at load, and offered again. */
+    /* A file in the data folder changed since it was installed: not installed any more, cleared, and offered again. */
+    const kept0 = await page.evaluate(() => [...window.__DATA__.entries()].map(([k, v]) => [k, v.slice()]));
     await page.evaluate(() => { const f = window.__DATA__.get('encoder/stand-in/avif-sequence.js'); f[0] ^= 1; });
     await page.getByRole('button', { name: 'Make smaller', exact: true }).click();
-    await dialog(page).getByRole('button', { name: 'Make smaller', exact: true }).click({ timeout: 10000 });
+    await dialog(page).locator('[data-smaller-offer]').waitFor({ timeout: 10000 });
+    ok('an encoder file changed in place counts as not installed: it\'s cleared and the download offered again', (await page.evaluate(() => window.__DATA__.size)) === 0);
+    await page.keyboard.press('Escape');
+    /* One changed between that check and the load: refused at load. */
+    await page.evaluate(k => { for (const [name, v] of k) window.__DATA__.set(name, new Uint8Array(Object.values(v))); }, kept0);
+    await page.getByRole('button', { name: 'Make smaller', exact: true }).click();
+    const go = dialog(page).getByRole('button', { name: 'Make smaller', exact: true });
+    await go.waitFor({ timeout: 10000 });
+    await page.evaluate(() => { const f = window.__DATA__.get('encoder/stand-in/avif-sequence.js'); f[0] ^= 1; });
+    await go.click();
     await dialog(page).locator('[data-smaller-problem]').waitFor({ timeout: 10000 });
     const said = await words(page);
     ok('an encoder changed in the data folder is refused before it runs', /isn't the one that was downloaded, so it wasn't used/.test(said) && JSON.stringify(await poseOf(page, 'run')) === JSON.stringify(run0), said);

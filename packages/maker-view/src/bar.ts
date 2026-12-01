@@ -5,7 +5,6 @@ import { button, h } from '@buddies/peel/dom';
 import { DRAG, windowControls } from '@buddies/peel/window';
 import { mainSlot } from './art';
 import type { View } from './context';
-import { confirmOf } from './confirm';
 import { drawArt } from './draw-art';
 import { SHIMEJI_TIP } from './pickers';
 
@@ -37,13 +36,12 @@ export function createBar(v: Pick<View, 'maker' | 'host' | 'popover' | 'pickers'
 
   const save = button('Save buddy file', () => { const id = maker.selected; if (id) host.saveBuddyFile(id); }, { class: 'btn go', 'data-save-file': true });
   const page = host.exportPage ? button('Export desktop page', () => host.exportPage!(), { class: 'btn', 'data-export': true }) : null;
-  /* Make smaller is lossy, so it can be undone while the Maker is open: her poses as they were. Poses
-     edited since go back too, so that's asked first. */
+  /* Make smaller is lossy, so its latest run can be undone while the Maker is open: her poses as they
+     were. Never over an edit: if she's changed one of those poses since, it says so and does nothing. */
   function undoSmaller() {
-    const p = maker.current(), u = p && maker.smallerUndo(p); if (!p || !u) return;
-    const go = () => { if (maker.undoSmaller(p)) v.say('Her poses are back as they were before Make smaller.'); };
-    if (!u.edited.length) return go();
-    v.popover.show(...confirmOf('Undo Make smaller?', `Her poses go back as they were before Make smaller, and ${u.edited.length === 1 ? 'the change you made to one of them since goes' : `the changes you made to ${u.edited.length} of them since go`} too.`, 'Undo', go, v, unsmaller!));
+    const p = maker.current(); if (!p) return;
+    const r = maker.undoSmaller(p);
+    v.say(r.ok ? 'Her poses are back as they were before Make smaller.' : r.why);
   }
   const unsmaller = host.makeSmaller ? button('Undo Make smaller', undoSmaller, { class: 'btn', 'data-undo-smaller': true }) : null;
   const smaller = host.makeSmaller ? button('Make smaller', () => { const id = maker.selected; if (id) host.makeSmaller!(id); }, { class: 'btn', 'data-make-smaller': true, title: 'Turn her poses into animated AVIF, for a smaller file' }) : null;

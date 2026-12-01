@@ -239,38 +239,60 @@ test('Undo: every pose Make smaller changed comes back as the very objects it wa
   assert.notStrictEqual(write(p), file);
   assert.deepStrictEqual(h.maker.smallerUndo(p), { poses: ['walk', 'run', 'cry'], edited: [] });
   const saves = h.saves();
-  assert.strictEqual(h.maker.undoSmaller(p), true);
+  assert.deepStrictEqual(h.maker.undoSmaller(p), { ok: true });
   assert.strictEqual(h.saves(), saves + 1, 'Undo saves at once');
   for (const k of ['walk', 'run', 'cry', 'sit'] as const) assert.strictEqual(p.poses[k], was[k], k);
   assert.strictEqual(write(p), file);
   assert.strictEqual(write((await h.store.load()).pets![0]!), file, 'and the store has her as she was');
   assert.strictEqual(h.maker.smallerUndo(p), null);
-  assert.strictEqual(h.maker.undoSmaller(p), false, 'once');
+  assert.deepStrictEqual(h.maker.undoSmaller(p), { ok: false, why: 'There\'s nothing to undo.' }, 'once');
 });
 
-test('Undo after two runs takes both back; it says which poses were edited since; a buddy gone can\'t be undone', async () => {
-  const pet = her({ walk: { frames: [own(pic('a')), own(pic('b'))] } });
-  const h = await started([pet]);
-  const p = h.maker.state.pets[0]!, file = write(p);
+test('Undo covers only the latest run: convert, add a frame, convert again, and Undo keeps the new frame', async () => {
+  const h = await started([her({ walk: { frames: [own(pic('a')), own(pic('b'))] }, run: { frames: [own(pic('c')), own(pic('d'))] } })]);
+  const p = h.maker.state.pets[0]!;
   h.maker.applySmaller(p, await run(p, page().deps).done);
-  p.poses.run = { frames: [own(pic('c')), own(pic('d'))] };
-  const withRun = { ...p.poses };
+  const runAvif = p.poses.run;
+  /* a new picture beside walk's AVIF pictures, as the Maker adds one */
+  p.poses.walk = { ...p.poses.walk!, frames: [...p.poses.walk!.frames, own(pic('new'))] };
+  const added = p.poses.walk;
   h.maker.applySmaller(p, await run(p, page().deps).done);
-  assert.deepStrictEqual(h.maker.smallerUndo(p)!.poses, ['walk', 'run']);
-  /* an edit since: a box on walk */
+  assert.deepStrictEqual(h.maker.smallerUndo(p), { poses: ['walk'], edited: [] }, 'the second run replaced the first\'s record');
+  assert.deepStrictEqual(h.maker.undoSmaller(p), { ok: true });
+  assert.strictEqual(p.poses.walk, added, 'walk as it was before the second run, new frame and all');
+  assert.strictEqual(p.poses.run, runAvif, 'run, from the first run, stays as it is');
+});
+
+test('Undo isn\'t possible once a pose it would bring back has been changed since: it says which, and changes nothing', async () => {
+  const h = await started([her({ walk: { frames: [own(pic('a')), own(pic('b'))] }, run: { frames: [own(pic('c')), own(pic('d'))] } })]);
+  const p = h.maker.state.pets[0]!;
+  h.maker.applySmaller(p, await run(p, page().deps).done);
   p.poses.walk!.frames[0] = { ...p.poses.walk!.frames[0]!, bb: { ...box, y1: .8 } };
   assert.deepStrictEqual(h.maker.smallerUndo(p)!.edited, ['walk'], 'a frame changed in place counts');
   p.poses.run!.fps = 11;
   assert.deepStrictEqual(h.maker.smallerUndo(p)!.edited, ['walk', 'run'], 'and so does its speed');
-  h.maker.undoSmaller(p);
-  assert.strictEqual(p.poses.run, withRun.run);
-  delete p.poses.run;
+  const file = write(p), saves = h.saves();
+  assert.deepStrictEqual(h.maker.undoSmaller(p), { ok: false, why: 'Undo isn\'t possible: you\'ve changed Walk and Run since.' });
   assert.strictEqual(write(p), file);
+  assert.strictEqual(h.saves(), saves);
+});
 
-  const other = her({ walk: { frames: [own(pic('a')), own(pic('b'))] } }, { id: 'y' });
-  const h2 = await started([other]);
-  const q = h2.maker.state.pets[0]!;
-  h2.maker.applySmaller(q, await run(q, page().deps).done);
-  h2.maker.remove();
-  assert.strictEqual(h2.maker.undoSmaller(q), false);
+test('Undo isn\'t possible if her file with those poses back wouldn\'t be one this app can read', async () => {
+  /* cry is an AVIF pose she keeps either way, so she stays format 3, held to its caps whole */
+  const h = await started([her({ walk: { frames: [own(pic('a')), own(pic('b'))] }, cry: { frames: [at(0), at(1)], anim: { src: AVIF(2), n: 2 } } })]);
+  const p = h.maker.state.pets[0]!;
+  h.maker.applySmaller(p, await run(p, page().deps).done);
+  p.base = own(pic('wide', 3000, 8, 10));
+  const file = write(p), saves = h.saves(), said = h.maker.undoSmaller(p);
+  assert.ok(!said.ok && /^Undo isn't possible: with those poses back her file wouldn't be one this app can open \(.+\)\.$/.test(said.why), JSON.stringify(said));
+  assert.strictEqual(write(p), file);
+  assert.strictEqual(h.saves(), saves);
+});
+
+test('a buddy gone can\'t be undone', async () => {
+  const h = await started([her({ walk: { frames: [own(pic('a')), own(pic('b'))] } }, { id: 'y' })]);
+  const q = h.maker.state.pets[0]!;
+  h.maker.applySmaller(q, await run(q, page().deps).done);
+  h.maker.remove();
+  assert.strictEqual(h.maker.undoSmaller(q).ok, false);
 });
