@@ -8,6 +8,8 @@ import { closingDialog } from './maker-closing';
 import type { MakerPageIO, MakerView } from './maker-page';
 import { cspSeen, errorSeen, rejectionSeen } from './log-safe';
 import { createShell } from './shell';
+import { createEncoder } from './encoder';
+import { encoderIO, smallerDeps } from './smaller-env';
 import { broadcastWire } from './wire';
 
 const art = { processBase, processFrames, matchScale, bottomOf, fromShimeji, natSort };
@@ -32,6 +34,8 @@ export function pageIO(view: MakerView): MakerPageIO {
     shell, view, art, readImage, samples: createSamples(paper, art), buildPage: build,
     /* her AVIF poses' pictures, to show: one decode at a time on this page */
     previews: createPreviews((bytes, signal) => avifPictures(bytes, decode, undefined, signal)),
+    /* Make smaller: the encoder only when asked for, and this page's decode to play back what it made */
+    smaller: { encoder: createEncoder(encoderIO(shell)), deps: pool => smallerDeps(pool, decode) },
     wire: broadcastWire(),
     session: Date.now().toString(36) + Math.random().toString(36).slice(2),
     boot: (window.__BUDDIES__ ?? { n: 0 }) as MakerBoot,

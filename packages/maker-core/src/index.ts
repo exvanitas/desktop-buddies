@@ -10,3 +10,4 @@ export { SAMPLES, createSamples, type Paper, type Pen, type SampleKind, type Sam
 export { indexedDbStore, memoryStore, type IndexedDb } from './stores';
 export { animated, createPreviews, noPreviews, type AvifPictures, type Previews } from './previews';
 export * from './prompts';
+export { MIN_DB, applySmaller, fileSize, likeness, makeSmaller, poseSize, smallerPlan, wholeProblem, type Made, type Pixels, type PoseNote, type PoseState, type SmallerDeps, type SmallerRun } from './smaller';

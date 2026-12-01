@@ -3,7 +3,7 @@
    the window through the hub's real command. It never ships. It reports through the app's log, and
    smoke.ps1 judges from that. Its place in the story is kept in the data folder, because a run's
    last moments can't count on the browser's own storage reaching the disk. */
-import { POSES, imageNames, read, readManifest, unpack, write, type Buddy, type Pose, type PoseKey } from '@buddies/buddy-file';
+import { POSES, avifHeader, imageNames, read, readManifest, unpack, write, type Buddy, type Pose, type PoseKey } from '@buddies/buddy-file';
 import { fromFile } from '../src/handed';
 import type { HubState, MakerOpened, Said } from '../src/manager-api';
 import { createManagerClient, type ManagerClient } from '../src/manager-client';
@@ -153,6 +153,48 @@ async function stress(page: MakerPage, client: ManagerClient, id: string) {
   check('stress_who_is_out', row().status === 'out' && row().copies === copies, row());
   const back = await page.store.ask<MakerOpened>({ k: 'maker-open', id });
   check('stress_read_back', back.ok && !!back.value?.file && (JSON.parse(back.value.file) as { buddy: Buddy }).buddy.base.src === p.base.src);
+}
+
+/* Make smaller in WebView2, as a person does it: the real dialog, the real download from jsDelivr (pinned
+   by SHA-256, kept in the data folder), the encoder's wasm in module Workers under the page's own CSP,
+   her pose played back by WebView2's decoder, and her saved as format 3. */
+function drawn(i: number) {
+  const c = document.createElement('canvas'); c.width = 160; c.height = 120;
+  const x = c.getContext('2d')!, g = x.createRadialGradient(80, 60, 6, 80, 60, 70);
+  g.addColorStop(0, `hsl(${i * 40} 80% 60%)`); g.addColorStop(1, 'transparent');
+  x.fillStyle = g; x.fillRect(0, 0, 160, 120);
+  x.fillStyle = '#222'; x.beginPath(); x.arc(40 + i * 10, 50, 12, 0, 7); x.fill();
+  x.font = '40px sans-serif'; x.fillText(String(i), 100, 100);
+  return { src: c.toDataURL('image/png'), bb: { x0: 0, y0: 0, x1: 1, y1: 1 } };
+}
+const inDialog = (words: string) => [...document.querySelectorAll<HTMLButtonElement>('dialog.smaller button')].find(b => b.textContent!.startsWith(words)) ?? null;
+async function makeSmaller(page: MakerPage, id: string) {
+  /* Her pictures from earlier steps are stand-ins (a PNG signature and noise, cut-off data), which a
+     format 3 file's whole-buddy check rightly refuses: she gets a real main image and one real pose. */
+  const p = page.maker.current()!;
+  p.base = drawn(9);
+  p.poses = { wave: { frames: Array.from({ length: 8 }, (_, i) => drawn(i)), fps: 6 } };
+  await saved(page);
+  page.host.makeSmaller!(p.id);
+  await until('the offer', () => inDialog('Download encoder'));
+  const offer = document.querySelector('dialog.smaller')?.textContent ?? '';
+  check('smaller_offered', /cdn\.jsdelivr\.net/.test(offer) && /3\.7 MB/.test(offer), offer.slice(0, 200));
+  const t0 = performance.now();
+  inDialog('Download encoder')!.click();
+  const go = await until('the download', () => inDialog('Make smaller') || document.querySelector('dialog.smaller [data-smaller-problem]'), 1200);
+  const kept = await shell.dataList('encoder/avif-sequence-0.1.0').catch(() => []);
+  check('smaller_downloaded', !!inDialog('Make smaller') && kept.map(f => `${f.name}:${f.size}`).sort().join() === 'avif-sequence.js:15925,avif-sequence.wasm:3646092', { ms: Math.round(performance.now() - t0), kept, said: go ? '' : document.querySelector('dialog.smaller')?.textContent });
+  if (!inDialog('Make smaller')) return;
+  const t1 = performance.now();
+  inDialog('Make smaller')!.click();
+  await until('the encode', () => document.querySelector('dialog.smaller [data-smaller-done], dialog.smaller [data-smaller-problem]'), 1800);
+  const wave = p.poses.wave!, done = document.querySelector('dialog.smaller')?.textContent ?? '';
+  check('smaller_made', wave.anim?.n === 8 && wave.frames.every((f, i) => f.at === i && f.src.startsWith('data:image/webp')) && avifHeader(Uint8Array.from(atob(wave.anim.src.slice(wave.anim.src.indexOf(',') + 1)), c => c.charCodeAt(0))).frames === 8, { ms: Math.round(performance.now() - t1), n: wave.anim?.n, bytes: wave.anim ? Math.round(wave.anim.src.length * 3 / 4) : 0, done: done.slice(0, 200) });
+  inDialog('Done')?.click();
+  await page.store.flush();
+  const m = JSON.parse(text(await shell.dataRead(`library/${id}/buddy.json`))) as { version: number; buddy: Buddy };
+  const file = m.buddy.poses.wave?.anim?.src;
+  check('smaller_saved', m.version === 3 && !!file && /\.avif$/.test(file) && (await shell.dataList(`library/${id}`)).some(f => f.name === file), { version: m.version, file });
 }
 
 const phases: Record<string, (page: MakerPage & { postTimes: number[] }, client: ManagerClient, id: string) => Promise<void>> = {
@@ -433,6 +475,7 @@ const phases: Record<string, (page: MakerPage & { postTimes: number[] }, client:
     page.maker.setName('Tidied');
     const ok = await saved(page), after = await tidy(id);
     check('quit_then_tidied', ok && after.ok, { before, after });
+    await makeSmaller(page, id);
     await note.set('phase', 'done');
     await note.set('quit', '1');
     page.host.window!.close();

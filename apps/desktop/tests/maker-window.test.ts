@@ -199,11 +199,15 @@ test('the hub stays free while a minimized window flushes: nothing deadlocks on 
 
 const read = (p: string) => fs.readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 
-test('the page\'s CSP is as tight as the Manager\'s, and it asks for nothing off the machine', () => {
+test('the page\'s CSP is the Manager\'s plus only what Make smaller needs: wasm in its Worker, and the encoder\'s one folder', () => {
   const html = read('public/maker.html'), manager = read('public/manager.html');
-  const csp = (s: string) => /Content-Security-Policy" content="([^"]+)"/.exec(s)![1]!;
-  assert.strictEqual(csp(html), csp(manager));
-  assert.doesNotMatch(html, /https?:\/\/(?!ipc\.localhost)/);
+  const csp = (s: string) => new Map(/Content-Security-Policy" content="([^"]+)"/.exec(s)![1]!.split('; ').map(d => { const [k, ...v] = d.split(' '); return [k!, v.join(' ')]; }));
+  const mine = csp(html), theirs = csp(manager);
+  assert.strictEqual(mine.get('script-src'), `${theirs.get('script-src')} 'wasm-unsafe-eval'`);
+  assert.strictEqual(mine.get('worker-src'), 'blob:');
+  assert.strictEqual(mine.get('connect-src'), `${theirs.get('connect-src')} https://cdn.jsdelivr.net/gh/exvanitas/avif-sequence@v0.1.0/`);
+  for (const k of new Set([...mine.keys(), ...theirs.keys()])) if (!['script-src', 'worker-src', 'connect-src'].includes(k)) assert.strictEqual(mine.get(k), theirs.get(k), k);
+  assert.deepStrictEqual(html.match(/https?:\/\/(?!ipc\.localhost)[^\s";]+/g), ['https://cdn.jsdelivr.net/gh/exvanitas/avif-sequence@v0.1.0/']);
   assert.match(html, /<script src="maker\.js"><\/script>/, 'smoke.ps1 swaps its probe in for this');
   assert.match(html, /<title>Desktop Buddies Maker<\/title>/);
 });
@@ -214,7 +218,9 @@ test('it\'s in the build, and in what a preview has to hold', () => {
   assert.match(read('vite.maker.config.ts'), /input: 'src\/maker\.ts'/);
 });
 
-test('the page never loads fonts or anything else from the network', () => {
-  for (const f of ['src/maker.ts', 'src/maker-page.ts', 'src/maker-store.ts', 'src/maker-env.ts']) assert.doesNotMatch(read(f), /https?:\/\/|fetch\(|fonts\.g/, f);
+test('the page never loads fonts or anything else from the network; the encoder\'s download is the one fetch, and only on a click', () => {
+  for (const f of ['src/maker.ts', 'src/maker-page.ts', 'src/maker-store.ts', 'src/maker-env.ts', 'src/maker-smaller.ts']) assert.doesNotMatch(read(f), /https?:\/\/|fetch\(|fonts\.g/, f);
+  assert.strictEqual(read('src/smaller-env.ts').match(/fetch\(/g)?.length, 2, 'encoderIO.fetch, and the one call inside it');
+  assert.match(read('src/encoder.ts'), /from: 'https:\/\/cdn\.jsdelivr\.net\/gh\/exvanitas\/avif-sequence@v0\.1\.0\/'/);
 });
 

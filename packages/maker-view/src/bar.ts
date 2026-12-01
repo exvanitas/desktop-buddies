@@ -5,10 +5,11 @@ import { button, h } from '@buddies/peel/dom';
 import { DRAG, windowControls } from '@buddies/peel/window';
 import { mainSlot } from './art';
 import type { View } from './context';
+import { confirmOf } from './confirm';
 import { drawArt } from './draw-art';
 import { SHIMEJI_TIP } from './pickers';
 
-export function createBar(v: Pick<View, 'maker' | 'host' | 'popover' | 'pickers' | 'busy'>, chip: HTMLElement, working: HTMLElement) {
+export function createBar(v: Pick<View, 'maker' | 'host' | 'popover' | 'pickers' | 'busy' | 'say'>, chip: HTMLElement, working: HTMLElement) {
   const { maker, host } = v, drag = host.window ? DRAG : {};
   const face = h('span', { class: 'face' }), name = h('h1', { ...drag, dir: 'auto' });
 
@@ -36,10 +37,20 @@ export function createBar(v: Pick<View, 'maker' | 'host' | 'popover' | 'pickers'
 
   const save = button('Save buddy file', () => { const id = maker.selected; if (id) host.saveBuddyFile(id); }, { class: 'btn go', 'data-save-file': true });
   const page = host.exportPage ? button('Export desktop page', () => host.exportPage!(), { class: 'btn', 'data-export': true }) : null;
+  /* Make smaller is lossy, so it can be undone while the Maker is open: her poses as they were. Poses
+     edited since go back too, so that's asked first. */
+  function undoSmaller() {
+    const p = maker.current(), u = p && maker.smallerUndo(p); if (!p || !u) return;
+    const go = () => { if (maker.undoSmaller(p)) v.say('Her poses are back as they were before Make smaller.'); };
+    if (!u.edited.length) return go();
+    v.popover.show(...confirmOf('Undo Make smaller?', `Her poses go back as they were before Make smaller, and ${u.edited.length === 1 ? 'the change you made to one of them since goes' : `the changes you made to ${u.edited.length} of them since go`} too.`, 'Undo', go, v, unsmaller!));
+  }
+  const unsmaller = host.makeSmaller ? button('Undo Make smaller', undoSmaller, { class: 'btn', 'data-undo-smaller': true }) : null;
+  const smaller = host.makeSmaller ? button('Make smaller', () => { const id = maker.selected; if (id) host.makeSmaller!(id); }, { class: 'btn', 'data-make-smaller': true, title: 'Turn her poses into animated AVIF, for a smaller file' }) : null;
   const newBuddy = h('h1', { ...drag, class: 'fresh' }, 'New buddy');
 
   const el = h('header', { ...drag, class: 'bar' },
-    who, newBuddy, h('span', { ...drag, class: 'grow' }), working, chip, page, save,
+    who, newBuddy, h('span', { ...drag, class: 'grow' }), working, chip, unsmaller, smaller, page, save,
     host.window ? windowControls(host.window) : null);
 
   return {
@@ -48,6 +59,9 @@ export function createBar(v: Pick<View, 'maker' | 'host' | 'popover' | 'pickers'
       const p = maker.current();
       who.hidden = !p; save.hidden = !p; chip.hidden = !p; newBuddy.hidden = !!p;
       if (page) page.hidden = !p;
+      /* only for a buddy with a pose of two or more frames that are pictures of their own */
+      if (smaller) smaller.hidden = !p || !Object.values(p.poses).some(ps => ps && ps.frames.length > 1 && ps.frames.some(f => f.at === undefined));
+      if (unsmaller) unsmaller.hidden = !p || !maker.smallerUndo(p);
       if (!p) return;
       name.textContent = p.name || 'No name'; name.title = p.name || '';
       const a = drawArt(mainSlot(p));

@@ -494,18 +494,20 @@ Expect 'maker.second.largest' (Wait-For 'the largest' { Probed '(PASS|FAIL) larg
 Expect 'maker.second.quit_step' (Wait-For 'the quit' { Probed 'STEP quitting' } 60)
 End-Run $k 'second' 30
 
-# The third run: whatever the quit cut off, she's whole.
-$k = Start-Maker 120
+# The third run: whatever the quit cut off, she's whole. Then Make smaller, with the real encoder from
+# jsDelivr, in WebView2 under the Maker's own CSP.
+$k = Start-Maker 300
 Expect 'maker.third.hub_up' (Wait-For 'the hub' { ([regex]::Matches((Log-Text), 'hub up: ')).Count -ge 3 } 30)
 Launch-Again
 Expect 'maker.third.checked' (Wait-For 'the check' { Probed '(PASS|FAIL) quit_then_tidied' } 60)
+Expect 'maker.third.smaller' (Wait-For 'Make smaller' { Probed '(PASS|FAIL) smaller_saved' -or (Probed 'FAIL smaller_downloaded') } 240)
 End-Run $k 'third' 30
 
 $ktext = Log-Text
 foreach ($line in $ktext -split "`n") {
   if ($line -match 'PROBE (PASS|FAIL) (\S+) ?(.*)$') { Expect "makerprobe.$($Matches[2])" ($Matches[1] -eq 'PASS') ($Matches[3].Trim().Substring(0, [Math]::Min(300, $Matches[3].Trim().Length))) }
 }
-foreach ($name in 'opens_through_the_hub', 'opened', 'holds_only_her', 'window_size', 'no_edit_no_write', 'autosave', 'rename_keeps_url', 'new_image_url', 'try_on_screen', 'stress', 'stress_who_is_out', 'stress_read_back', 'read_back_after_restart', 'minimized_kept', 'hard_close_kept', 'conflict_offers', 'keep_as_new', 'silent_asks', 'keep_editing', 'close_stops_input', 'shaped', 'shaped_back', 'shaped_firsts', 'largest', 'quit_left_her_whole', 'quit_left_nothing', 'quit_then_tidied') {
+foreach ($name in 'opens_through_the_hub', 'opened', 'holds_only_her', 'window_size', 'no_edit_no_write', 'autosave', 'rename_keeps_url', 'new_image_url', 'try_on_screen', 'stress', 'stress_who_is_out', 'stress_read_back', 'read_back_after_restart', 'minimized_kept', 'hard_close_kept', 'conflict_offers', 'keep_as_new', 'silent_asks', 'keep_editing', 'close_stops_input', 'shaped', 'shaped_back', 'shaped_firsts', 'largest', 'quit_left_her_whole', 'quit_left_nothing', 'quit_then_tidied', 'smaller_offered', 'smaller_downloaded', 'smaller_made', 'smaller_saved') {
   Expect "makerprobe_ran.$name" ($ktext -match "PROBE (PASS|FAIL) $name\b")
 }
 # Each stall the probe listed, judged from the log by save-judge.mjs, where the rule is tested: the

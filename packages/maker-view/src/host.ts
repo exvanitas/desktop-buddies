@@ -27,6 +27,8 @@ export interface MakerViewHost {
   tryOnScreen?(id: string, action: string): void;
   saveBuddyFile(id: string): void;
   exportPage?(): void;
+  /* Turns her poses into animated AVIF, in the app's own dialog. Absent on the web. */
+  makeSmaller?(id: string): void;
   /* Work begins: art coming in, from the event that brought it to the last step. Returns what ends
      it, or null if the host won't take new work now, as the app won't while it's closing. */
   work?(): (() => void) | null;

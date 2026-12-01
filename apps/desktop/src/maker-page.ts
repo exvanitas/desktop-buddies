@@ -6,6 +6,7 @@ import type { LookPort, MakerViewHost } from '@buddies/maker-view';
 import { lookOf, sameLook, type Look } from '@buddies/peel/theme';
 import { createCloser, type Closing, type ClosingUI } from './maker-close';
 import { createHubStore } from './maker-store';
+import { smallerDialog, type SmallerHost } from './maker-smaller';
 import { notExported, type Problem } from './failures';
 import type { Events, Shell } from './shell';
 import type { Wire } from './wire';
@@ -16,6 +17,8 @@ export interface MakerPageIO extends Pick<MakerDeps, 'art' | 'samples' | 'readIm
   art: ArtTools;
   shell: Shell; wire: Wire<Said>; session: string; boot: MakerBoot;
   root: HTMLElement; view: MakerView; closing: ClosingUI;
+  /* Make smaller (maker-smaller.ts). Without it, the Maker doesn't offer it. */
+  smaller?: Pick<SmallerHost, 'encoder' | 'deps'>;
   /* The standalone page's html, which only a page can build. */
   buildPage(state: MakerState): Promise<string>;
   /* The page's own `pagehide`. */
@@ -48,8 +51,13 @@ export function mountMaker(io: MakerPageIO) {
   });
 
   const maker = core;
-  /* Art coming in registers with this from the event that brought it, so Close knows when none is half done. */
-  const closer = createCloser({ ui: io.closing, store, after, askAfter: CLOSE_ASK_MS });
+  const smaller = io.smaller ? smallerDialog({
+    ...io.smaller, apply: (p, made) => maker.applySmaller(p, made), undo: p => maker.undoSmaller(p),
+    toast: m => { for (const f of toasts) f(m); }, log: line => { void shell.log(line); }
+  }) : null;
+  /* Art coming in registers with this from the event that brought it, so Close knows when none is half done.
+     A close takes Make smaller away first: what it was making is let go, and she's as she was. */
+  const closer = createCloser({ ui: { ...io.closing, show() { smaller?.close(); io.closing.show(); } }, store, after, askAfter: CLOSE_ASK_MS });
 
   /* Everything the hub asks of the page, and every flush it needs first, one at a time. */
   let work: Promise<unknown> = Promise.resolve(), heardUpTo = boot.n;
@@ -152,6 +160,7 @@ export function mountMaker(io: MakerPageIO) {
     tryOnScreen: (id, action) => { void tryOnScreen(id, action); },
     saveBuddyFile: id => { void saveBuddyFile(id); },
     exportPage: () => { void maker.exportPage(); },
+    ...smaller ? { makeSmaller(id: string) { const p = (maker.state as MakerState | null)?.pets.find(x => x.id === id); if (p) smaller.open(p); } } : {},
     onToast(f) { toasts.add(f); return () => { toasts.delete(f); }; },
     work: () => closer.work()
   };
@@ -165,6 +174,6 @@ export function mountMaker(io: MakerPageIO) {
   store.post({ k: 'hello' });
   io.onLeaving(store.lastGasp);
   work = maker.start().then(() => store.post({ k: 'maker-hello', label }));
-  return { maker, store, host, close, edit, closer, label, settled: () => work };
+  return { maker, store, host, close, edit, closer, label, smaller, settled: () => work };
 }
 export type MakerPage = ReturnType<typeof mountMaker>;
