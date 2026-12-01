@@ -12,7 +12,7 @@ import type { Wire } from './wire';
 
 export type MakerView = (root: HTMLElement, maker: Maker, host: MakerViewHost) => unknown;
 
-export interface MakerPageIO extends Pick<MakerDeps, 'art' | 'samples' | 'readImage' | 'after' | 'cancel' | 'random'> {
+export interface MakerPageIO extends Pick<MakerDeps, 'art' | 'samples' | 'readImage' | 'after' | 'cancel' | 'random' | 'previews'> {
   art: ArtTools;
   shell: Shell; wire: Wire<Said>; session: string; boot: MakerBoot;
   root: HTMLElement; view: MakerView; closing: ClosingUI;
@@ -34,7 +34,7 @@ export function mountMaker(io: MakerPageIO) {
   const store = createHubStore({ wire: io.wire, session: io.session, open: boot.id, after, heard, handOver: () => core.saveNow() });
 
   const core = createMaker({
-    store, art: io.art, samples: io.samples, readImage: io.readImage, after: io.after, cancel: io.cancel, random: io.random,
+    store, ...(io.previews ? { previews: io.previews } : {}), chosenAtStart: true, art: io.art, samples: io.samples, readImage: io.readImage, after: io.after, cancel: io.cancel, random: io.random,
     toast: m => { for (const f of toasts) f(m); },
     saveWarning: null, /* the status says it, in the app's own words */
     exportPage: () => { void exportPage(); },

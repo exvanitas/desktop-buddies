@@ -43,11 +43,23 @@ export function fromSaved(saved: unknown, uid: () => string): { state: MakerStat
   return { state, told };
 }
 
-/* Her as a file would have her, without her id, or null if a file couldn't. */
+/* Her as a file would have her, without her id, or null if a file couldn't. A store may keep a pose's
+   AVIF as the reader hands it back, each {at} frame with a src beside its place (empty, or a preview):
+   read as the file has it. */
 function checked(raw: unknown) {
   if (!isObject(raw)) return null;
   const { id: _, ...v } = raw;
-  try { return check(v); } catch { return null; }
+  try { return check(asFiled(v)); } catch { return null; }
+}
+function asFiled(v: Fields): Fields {
+  if (!isObject(v.poses)) return v;
+  const poses: Fields = {};
+  for (const [k, p] of Object.entries(v.poses)) {
+    if (isObject(p) && isObject(p.anim) && Array.isArray(p.frames))
+      poses[k] = { ...p, frames: p.frames.map(f => isObject(f) && 'at' in f ? (({ src: _, ...rest }) => rest)(f) : f) };
+    else poses[k] = p;
+  }
+  return { ...v, poses };
 }
 function nameOf(raw: unknown) {
   const n = isObject(raw) ? raw.name : undefined;

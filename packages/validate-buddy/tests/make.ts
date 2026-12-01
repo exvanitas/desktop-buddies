@@ -69,6 +69,8 @@ export function gif(w: number, h: number, frames: { x?: number; y?: number; w?: 
   return cat(out, [0x3b], after);
 }
 
+/* Pose keys in the file's order, for files that spread images over poses. */
+export const POSE_KEYS = POSES.map(p => p.key);
 /* A .buddy file whose main image is the first, and the rest are walk frames. */
 const box = { x0: 0, y0: 0, x1: 1, y1: 1 };
 export const url = (type: string, b: Uint8Array | string) => `data:image/${type};base64,${typeof b === 'string' ? b : b64(b)}`;

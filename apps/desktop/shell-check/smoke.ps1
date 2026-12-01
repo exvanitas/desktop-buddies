@@ -355,9 +355,11 @@ $mtext = Log-Text
 foreach ($line in $mtext -split "`n") {
   if ($line -match 'PROBE (PASS|FAIL) (\S+) ?(.*)$') { Expect "probe.$($Matches[2])" ($Matches[1] -eq 'PASS') ($Matches[3].Trim().Substring(0, [Math]::Min(160, $Matches[3].Trim().Length))) }
 }
-foreach ($name in 'state', 'image', 'view', 'drag_region', 'fonts', 'cut_line', 'bake_ms', 'click_dismiss', 'click_call', 'menu', 'menu_offers', 'menu_closes', 'can', 'bring_here', 'treat', 'chase', 'bring_everyone', 'another', 'dismiss_one', 'dismiss_all', 'call', 'pause', 'hide', 'import', 'import_refused', 'failure_published', 'shimeji', 'shimeji_refused', 'export_cancelled', 'export_saved', 'delete', 'maker_hook', 'failures_cleared', 'after_close') {
+foreach ($name in 'state', 'image', 'view', 'drag_region', 'fonts', 'cut_line', 'bake_ms', 'click_dismiss', 'click_call', 'menu', 'menu_offers', 'menu_closes', 'can', 'bring_here', 'treat', 'chase', 'bring_everyone', 'another', 'dismiss_one', 'dismiss_all', 'call', 'pause', 'hide', 'import', 'import_refused', 'failure_published', 'shimeji', 'shimeji_refused', 'avif_decode', 'avif_import', 'avif_call', 'avif_delete', 'export_cancelled', 'export_saved', 'delete', 'maker_hook', 'failures_cleared', 'after_close') {
   Expect "probe_ran.$name" ($mtext -match "PROBE (PASS|FAIL) $name\b")
 }
+# Format 3: an overlay played the probe's AVIF pose in WebView2 before the world got it (vetting.ts).
+Expect 'overlay.avif_vetted' ($mtext -match 'vetted library/probe-ramp/[0-9a-f]+\.avif: plays') (([regex]::Match($mtext, 'vetted library/probe-ramp/\S+ [^\r\n]*')).Value)
 foreach ($cmd in 'another', 'dismiss-one', 'dismiss', 'call', 'bring', 'act', 'pause', 'hide', 'import', 'report', 'export', 'delete', 'clear') {
   Expect "hub_heard.$cmd" ($mtext -match "(?m)\bmanager $cmd\b")
 }

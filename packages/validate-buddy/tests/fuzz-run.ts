@@ -11,14 +11,26 @@ let s = Number(seedArg) >>> 0 || 1;
 const rand = () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 2 ** 32; };
 const int = (n: number) => Math.floor(rand() * n);
 
-/* the pieces to mutate: each data URL's type and bytes, inside a file shape */
-type Image = { type: string; bytes: Uint8Array };
+/* the pieces to mutate: each data URL's type and bytes, inside a file shape. An animated AVIF (format
+   3) keeps the picture count its pose said. */
+type Image = { type: string; bytes: Uint8Array; n?: number };
 const asImages = (urls: string[]): Image[] => urls.map(u => ({ type: u.slice(11, u.indexOf(';')), bytes: m.bytes(u.slice(u.indexOf(',') + 1)) }));
 const sources: { images: Image[]; text?: Uint8Array }[] = [{ images: asImages(m.REAL_URLS) }];
+type SeedPose = { frames: { src?: string }[]; anim?: { src: string; n: number } };
 for (const f of seeds) {
-  const text = fs.readFileSync(f), d = JSON.parse(text.toString('utf8'));
-  const urls = [d.buddy.base.src, ...Object.values(d.buddy.poses as Record<string, { frames: { src: string }[] }>).flatMap(p => p.frames.map(x => x.src))];
-  sources.push({ images: asImages([...new Set(urls)]), text });
+  const text = fs.readFileSync(f), d = JSON.parse(text.toString('utf8')), poses = Object.values(d.buddy.poses as Record<string, SeedPose>);
+  const urls = [d.buddy.base.src, ...poses.filter(p => !p.anim).flatMap(p => p.frames.map(x => x.src!))];
+  const anims = poses.filter(p => p.anim).map(p => ({ ...asImages([p.anim!.src])[0]!, n: p.anim!.n }));
+  sources.push({ images: [...asImages([...new Set(urls)]), ...anims], text });
+}
+/* A file of these images: the main image first, AVIFs as animated poses, the rest as Walk's frames. */
+function build(images: Image[]) {
+  const anims = images.filter(x => x.n), stills = images.filter(x => !x.n);
+  if (!anims.length) return m.file(stills.map(x => m.url(x.type, x.bytes)));
+  const box = { x0: 0, y0: 0, x1: 1, y1: 1 }, poses: Record<string, unknown> = {};
+  if (stills.length > 1) poses.walk = { frames: stills.slice(1).map(x => ({ src: m.url(x.type, x.bytes), bb: box })) };
+  anims.forEach((x, i) => { poses[m.POSE_KEYS[i + 1]!] = { frames: [{ at: 0, bb: box }, { at: x.n! - 1, bb: box }], anim: { src: m.url(x.type, x.bytes), n: x.n } }; });
+  return new TextEncoder().encode(m.text({ character: 'c123', base: { src: m.url(stills[0]!.type, stills[0]!.bytes), bb: box }, poses }, { version: 3 }));
 }
 
 const TYPES = ['png', 'webp', 'jpeg', 'gif'];
@@ -51,7 +63,8 @@ for (let i = 0; i < cases; i++) {
     const images = src.images.map(x => ({ ...x }));
     for (let k = 1 + int(3); k--;) { const j = int(images.length); images[j] = { ...images[j]!, bytes: mutate(images[j]!.bytes) }; }
     if (rand() < .1) { const j = int(images.length); images[j] = { ...images[j]!, type: TYPES[int(4)]! }; }
-    file = rand() < .1 ? mutate(m.file(images.map(x => m.url(x.type, x.bytes)))) : m.file(images.map(x => m.url(x.type, x.bytes)));
+    if (rand() < .05) { const j = int(images.length); if (images[j]!.n) images[j] = { ...images[j]!, n: 1 + int(121) }; }
+    file = rand() < .1 ? mutate(build(images)) : build(images);
   }
   const t = performance.now();
   let r: Report;

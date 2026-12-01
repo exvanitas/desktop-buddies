@@ -11,7 +11,9 @@ export type Play = (typeof PLAYS)[number];
    is what of PLAYS she has the art for. */
 /* `rev` changes with every write to her, so a confirm or a retry can say which of her it was about. */
 /* `talks`: her own setting, which Buddies talk being off doesn't change. */
-export interface BuddyRow { id: string; name: string; image: string; status: 'out' | 'home'; copies: number; can: Play[]; rev: number; talks: boolean }
+/* `off`: some of her AVIF poses are turned off, as their bytes were being decoded when the app stopped
+   (vetting.ts); Try again (`retry-poses`) turns them back on. */
+export interface BuddyRow { id: string; name: string; image: string; status: 'out' | 'home'; copies: number; can: Play[]; rev: number; talks: boolean; off?: true }
 export interface HubState {
   /* false until the library has been read and anything a crash left has been put back */
   ready: boolean;
@@ -68,6 +70,7 @@ export type Command =
 | { k: 'names'; on: boolean } /* Show names */
 | { k: 'talk'; on: boolean } /* Buddies talk */
 | { k: 'talks'; id: string; on: boolean } /* one buddy's own lines */
+| { k: 'retry-poses'; id: string } /* her turned-off AVIF poses, tried again */
 | { k: 'exclude'; app: string; on: boolean } /* not `name` or `id`: the hub logs those, and an app's name stays out of the log */
 | { k: 'api'; on: boolean } /* let other apps ask */
 | { k: 'look'; look: Partial<Look> } /* the palette or the mode, whichever was picked, for every window */
@@ -117,7 +120,15 @@ export type MenuToHub = { k: 'menu-ask'; copy: string; her: Rect; at: { x: numbe
 | { k: 'menu-closed'; n: number; why: string }
 /* An overlay or the menu page, listening now, asks for the look; the hub says it on this channel then
    and whenever it changes. */
-| { k: 'look-ask' };
+| { k: 'look-ask' }
+/* An overlay that can decode a format 3 pose for the hub (vetting.ts), by its window number; and its
+   answer, whether that AVIF played. */
+| { k: 'vet-ready'; n: number }
+/* An overlay couldn't draw this AVIF after all: the world leaves the pose out for the run. */
+| { k: 'vet-broken'; src: string }
+| { k: 'vet-said'; run: string; n: number; src: string; ask: string; ok: boolean; hash?: string; why?: string }
+/* A page's gate (packages/view/src/gate.ts) decoded bytes not passed yet, all of them: by their hash. */
+| { k: 'vet-passed'; hash: string };
 export type FromHub = { k: 'state'; state: HubState } | { k: 'done'; id: string; answer: Answer }
 | { k: 'working'; id: string } /* still on it, and getting somewhere: whoever's waiting waits on */
 | { k: 'maker-edit'; n: number; id?: string; label: string } /* flush, then open this one, or none for a new buddy */
@@ -129,5 +140,7 @@ export type FromHub = { k: 'state'; state: HubState } | { k: 'done'; id: string;
 | { k: 'menu-hide'; n: number } /* the hub closed it */
 | { k: 'menu-ping'; label: string } /* answer with menu-up */
 | { k: 'menu-check'; label: string; n: number } /* say if this window has the keyboard: shown counts only once it does */
-| { k: 'look'; look: Look }; /* on the menu's channel: the look now */
+| { k: 'look'; look: Look } /* on the menu's channel: the look now */
+/* Overlay window `n`: decode this AVIF from the data folder, all of it, and answer with the same run, n, src and ask. */
+| { k: 'vet-ask'; run: string; n: number; src: string; ask: string };
 export type Said = ToHub | FromHub;

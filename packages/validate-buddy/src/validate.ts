@@ -1,7 +1,7 @@
 /* A .buddy file's bytes, checked as hostile data: the byte cap, UTF-8, JSON depth, then the app's own
    read(), then every image's header from its bytes. Nothing is run or drawn, and nothing throws: each
    problem comes back named, with where it is. */
-import { read, type Buddy } from '@buddies/buddy-file';
+import { AvifProblem, avifHeader, read, versionOf, type Buddy } from '@buddies/buddy-file';
 import { CAPS, type Caps } from './caps';
 import { Bad, imageHeader, type Code } from './image';
 import { sha256 } from './sha256';
@@ -42,11 +42,19 @@ function base64(s: string): Uint8Array {
   return out;
 }
 
-/* Every frame's image, named as read() names them. */
-function frames(b: Buddy): [string, string][] {
-  const out: [string, string][] = [['main image', b.base.src]];
-  for (const [key, p] of Object.entries(b.poses)) p!.frames.forEach((f, i) => out.push([`${key} frame ${i + 1}`, f.src]));
+/* Every picture, named as read() names them: each frame's image, or a pose's one animation. */
+function frames(b: Buddy): [string, string, number][] {
+  const out: [string, string, number][] = [['main image', b.base.src, 0]];
+  for (const [key, p] of Object.entries(b.poses)) {
+    if (p!.anim) out.push([`${key} animation`, p!.anim.src, p!.anim.n]);
+    p!.frames.forEach((f, i) => { if (f.at === undefined) out.push([`${key} frame ${i + 1}`, f.src, 0]); });
+  }
   return out;
+}
+/* An animated AVIF's header, held to these caps. */
+function avif(bytes: Uint8Array, caps: Caps) {
+  try { return avifHeader(bytes, { side: caps.side, frames: caps.animFrames, pixels: caps.avifPixels, segments: caps.segments, depth: 8 }); }
+  catch (e) { if (e instanceof AvifProblem) throw new Bad(e.code, e.message); throw e; }
 }
 
 const ZIP = [[0x50, 0x4b, 0x03, 0x04], [0x50, 0x4b, 0x05, 0x06], [0x50, 0x4b, 0x07, 0x08]];
@@ -64,16 +72,36 @@ export function validate(bytes: Uint8Array, caps: Caps = CAPS): Report {
     if (tooDeep(text, caps.depth)) return stop('too-deep', `nests deeper than ${caps.depth}`);
     let buddy: Buddy;
     try { buddy = read(text); }
-    catch (e) { return stop(e instanceof SyntaxError ? 'not-json' : 'reader', e instanceof Error ? e.message : String(e)); }
+    catch (e) {
+      const why = e instanceof Error ? e.message : String(e);
+      if (why === 'newer version') return stop('newer-version', 'was made by a newer Desktop Buddies than this validator knows');
+      return stop(e instanceof SyntaxError ? 'not-json' : 'reader', why);
+    }
+    /* a buddy is written in the oldest version that holds her, so what's listed opens in every app it can */
+    const version = (JSON.parse(text) as { version: number }).version;
+    if (version > versionOf(buddy)) problems.push({ code: 'not-oldest', where: '', message: `is version ${version}, but needs only ${versionOf(buddy)}` });
 
-    const seen = new Set<string>();
+    const seen = new Set<string>(), held = new Map<string, number>();
     let pixels = 0;
-    for (const [where, src] of frames(buddy)) {
+    for (const [where, src, animated] of frames(buddy)) {
       const key = sha256(src);
-      if (seen.has(key)) continue;
+      /* An AVIF used again is walked once, but every pose that uses it must say the count it holds. */
+      if (seen.has(key)) {
+        const n = held.get(key);
+        if (animated && n !== undefined && n !== animated) problems.push({ code: 'malformed', where, message: `says ${animated} pictures but holds ${n}` });
+        continue;
+      }
       seen.add(key);
       try {
-        const declared = src.slice(11, src.indexOf(';')), h = imageHeader(base64(src.slice(src.indexOf(',') + 1)), caps);
+        const declared = src.slice(11, src.indexOf(';')), bytes = base64(src.slice(src.indexOf(',') + 1));
+        if (animated) {
+          const a = avif(bytes, caps);
+          held.set(key, a.frames);
+          if (a.frames !== animated) throw new Bad('malformed', `says ${animated} pictures but holds ${a.frames}`);
+          pixels += a.width * a.height * a.frames;
+          continue;
+        }
+        const h = imageHeader(bytes, caps);
         if (h.format !== declared) problems.push({ code: 'type-mismatch', where, message: `says ${declared} but its bytes are ${h.format}` });
         pixels += h.width * h.height * h.frames;
       } catch (e) {

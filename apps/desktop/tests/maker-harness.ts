@@ -2,7 +2,7 @@
    maker-core, with art that needs no canvas and clocks that only move when told. */
 import { createHash } from 'node:crypto';
 import { POSES, write, type Buddy, type Frame, type Pose, type PoseKey } from '@buddies/buddy-file';
-import type { MakerState } from '@buddies/maker-core';
+import type { MakerState, Previews } from '@buddies/maker-core';
 import type { Message } from '../src/host';
 import { createHub } from '../src/hub-core';
 import type { HubState, MakerBoot, Said } from '../src/manager-api';
@@ -85,7 +85,7 @@ let pages = 0;
 /* A Maker window on this hub. Its clock only moves through `pass`. */
 /* A page in a window, with what that window was opened with. Most tests want `makerOn`, which has
    the hub open the window as the Manager does. */
-export function pageOn(r: HubRun, boot: MakerBoot, more: { buildPage?: (s: MakerState) => Promise<string>; session?: string; wireOf?: (w: Wire<Said>) => Wire<Said>; art?: typeof art; dom?: boolean } = {}) {
+export function pageOn(r: HubRun, boot: MakerBoot, more: { buildPage?: (s: MakerState) => Promise<string>; session?: string; wireOf?: (w: Wire<Said>) => Wire<Said>; art?: typeof art; dom?: boolean; previews?: Previews } = {}) {
   const timers = new Map<number, { at: number; f: () => void }>(), states: SaveState[] = [], toasts: string[] = [];
   let now = 0, next = 1, leaving = () => {}, host!: MakerViewHost;
   const real = r.bus.wire(), wire = more.wireOf ? more.wireOf(real) : real;
@@ -112,7 +112,8 @@ export function pageOn(r: HubRun, boot: MakerBoot, more: { buildPage?: (s: Maker
     after: (ms, f) => { timers.set(next, { at: now + ms, f }); return next++; },
     cancel: id => { timers.delete(id); },
     random: () => Math.random(),
-    onLeaving: f => { leaving = f; }
+    onLeaving: f => { leaving = f; },
+    ...(more.previews ? { previews: more.previews } : {})
   });
   /* The clock moves on, and whatever's due runs, each with time to take effect. */
   async function pass(ms: number) {
@@ -153,14 +154,15 @@ export async function makerOn(r: HubRun, id?: string, more: Parameters<typeof pa
 }
 
 /* The hub on a disk that holds these, with a window open on the first. */
-export async function holding(...buddies: Buddy[]) {
+export async function holding(...buddies: Buddy[]) { return holdingWith({}, ...buddies); }
+export async function holdingWith(more: Parameters<typeof pageOn>[2], ...buddies: Buddy[]) {
   const exe = createDisk();
   const r = await hubOn(exe, write(buddies[0] ?? small('cseed', 'Seed')));
   const m = await r.manager();
   for (const b of buddies.slice(1)) await m.client.importFiles([{ name: 'x.buddy', path: 'x.buddy', size: 1, text: async () => write(b), url: async () => '' }]);
   await r.done();
   const id = buddies[0]?.character ?? 'cseed';
-  const page = await makerOn(r, id);
+  const page = await makerOn(r, id, more);
   return { exe, r, m, page, id };
 }
 /* Replacing a buddy through the Manager, as a person does it: the import asks, and they say

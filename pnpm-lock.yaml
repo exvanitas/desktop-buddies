@@ -168,6 +168,9 @@ importers:
 
   packages/view:
     dependencies:
+      '@buddies/buddy-file':
+        specifier: workspace:*
+        version: link:../buddy-file
       '@buddies/engine':
         specifier: workspace:*
         version: link:../engine

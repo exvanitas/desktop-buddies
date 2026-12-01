@@ -2,7 +2,7 @@
    overlays, the library and the Manager's window. The exe reports facts, the Manager sends
    commands, and this decides what to do with them. It knows nothing of pages or workers: the Shell,
    `send` and the wire come in, so tests can drive it. */
-import { EXTENSION, newCharacter, read, saveName, write } from '@buddies/buddy-file';
+import { EXTENSION, newCharacter, read, saveName, write, type Buddy, type PoseKey } from '@buddies/buddy-file';
 import { canDo, type BuddyData } from '@buddies/engine';
 import { badFile, broke, changedSinceDelete, changedSinceImport, gone, keptAsNew, lastEditLost, notDeleted, notExported, notOpened, notReadBack, notReady, notSaved, notSet, notStored, startupInWindows, notWritten, reason, saveOpen, tooMany, tooManyWaiting, askGone, type Failure, type Problem } from './failures';
 import type { Area, Message } from './host';
@@ -21,6 +21,7 @@ import { changes, createScreens } from './screens';
 import { MIN_API, text, type Monitor, type Opened, type Shell, type System, type WindowEntry } from './shell';
 import { BUDDY, iconFor, mainScale, menu } from './tray';
 import { exeWindows, type Seen, type WindowSource } from './window-source';
+import { MARKERS, VETTING_FILE, createVetting, type Marker } from './vetting';
 import { appsIn } from './window-terrain';
 import type { Wire } from './wire';
 import { MODES, lookChange, sameLook, lookOf, type Look, type Mode } from '@buddies/peel/theme';
@@ -236,21 +237,59 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
   };
   const queued = <T>(f: () => Promise<T>, what?: string) => new Promise<T>((done, fail) => { void later(() => f().then(done, fail), what); });
 
-  const data = (b: Shelved, id = b.id): BuddyData => ({ ...b.buddy, id });
+  /* Format 3 poses reach the world only once an overlay has played them (vetting.ts); until then, and
+     for good if they don't play, she has an empty slot there, and falls back as she would. Overlays
+     say they can decode once they're listening. */
+  const decoders = new Set<number>();
+  const vetting = createVetting({
+    async read() {
+      const top = await shell.dataList('');
+      const textOf = top.some(e => !e.dir && e.name === VETTING_FILE) ? text(await shell.dataRead(VETTING_FILE)) : null;
+      const markers: Marker[] = [];
+      if (top.some(e => e.dir && e.name === MARKERS)) {
+        for (const e of await shell.dataList(MARKERS)) if (!e.dir) markers.push({ file: `${MARKERS}/${e.name}`, name: text(await shell.dataRead(`${MARKERS}/${e.name}`)).slice(0, 200) });
+      }
+      return { text: textOf, markers };
+    },
+    write: t => shell.dataWrite(VETTING_FILE, t),
+    remove: f => shell.dataDelete(f),
+    ask: (n, src, run, ask) => { (menuWire ?? wire).post({ k: 'vet-ask', run, n, src, ask }); },
+    /* the world hears once it has started: its start carries what plays by then */
+    after, note, changed: () => { if (started) sendPets(); },
+    /* a page that never answered isn't asked again this run, whatever monitors come and go */
+    dead: n => { decoders.delete(n); }
+  }, `r${randomStart()}`);
+  /* the open overlays that have said they can decode, in monitor order */
+  const decodingPages = () => vetting.pages([...applied.keys()].sort((a, b) => a - b).map(i => windowOf.get(i)!).filter(n => decoders.has(n)));
+  function animated(b: Buddy) { return Object.values(b.poses).flatMap(p => p && p.anim ? [p.anim.src] : []); }
+  function shown(b: Buddy): Buddy {
+    const left = Object.entries(b.poses).filter(([, p]) => p && p.anim && !vetting.allowed(p.anim.src));
+    if (!left.length) return b;
+    const poses = { ...b.poses };
+    for (const [k] of left) delete poses[k as PoseKey];
+    return { ...b, poses };
+  }
+  const data = (b: Shelved, id = b.id): BuddyData => ({ ...shown(b.buddy), id });
   function pets(): BuddyData[] {
     if (mode === 'empty') return [];
-    if (copies !== null) return shelf.length ? Array.from({ length: copies }, (_, i) => data(shelf[0]!, 'b' + i)) : [];
-    return shelf.flatMap(b => Array.from({ length: roster.count(b.id) }, (_, i) => data(b, copyId(b.id, i))));
+    const out = copies !== null ? shelf.length ? Array.from({ length: copies }, (_, i) => data(shelf[0]!, 'b' + i)) : []
+      : shelf.flatMap(b => Array.from({ length: roster.count(b.id) }, (_, i) => data(b, copyId(b.id, i))));
+    /* who's out is who needs her AVIFs played */
+    vetting.want((copies !== null ? shelf.slice(0, 1) : shelf.filter(b => roster.count(b.id))).flatMap(b => animated(b.buddy)));
+    return out;
   }
   const sendPets = () => send({ k: 'pets', pets: pets() });
 
   /* The tray and the Manager both read this, so they can't tell different stories. */
   const rows = (): BuddyRow[] => shelf.map(b => {
     const n = roster.count(b.id);
-    return { id: b.id, name: b.name, image: b.buddy.base.src, status: n ? 'out' : 'home', copies: n, can: PLAYS.filter(a => canDo(b.buddy, a)), rev: revisions.of(b.id), talks: !quiet.includes(b.id) };
+    return { id: b.id, name: b.name, image: b.buddy.base.src, status: n ? 'out' : 'home', copies: n, can: PLAYS.filter(a => canDo(b.buddy, a)), rev: revisions.of(b.id), talks: !quiet.includes(b.id), ...(animated(b.buddy).some(vetting.turnedOff) ? { off: true as const } : {}) };
   });
   const replacing = () => waiting.map(q => ({ ask: q.ask, id: q.id, name: shelf.find(b => b.id === q.id)?.name ?? q.was ?? q.called, called: q.called, file: q.file.name }));
-  const state = (): HubState => ({ ready: stocked, buddies: rows(), hidden, paused, autostart, packaged, files, walk, exclude, apps, names, talk, maker: true, failures, api: { on: apiOn, apps: apiApps, asking }, replacing: replacing(), look });
+  /* A buddy with turned-off AVIF poses says so in the Manager, with Try again, until it's tried or put away. */
+  const offNotices = (rs: BuddyRow[]): Failure[] => rs.filter(r => r.off && !putAway.has(r.id)).map(r => ({ id: `off:${r.id}`, kind: 'other', file: r.name, title: `Some poses of ${r.name} are turned off`, why: "They couldn't be played safely: the app stopped while they were first being shown.", fix: 'Try again to turn them back on.', again: 'Try again' }));
+  const putAway = new Set<string>();
+  const state = (): HubState => { const rs = rows(); return { ready: stocked, buddies: rs, hidden, paused, autostart, packaged, files, walk, exclude, apps, names, talk, maker: true, failures: [...failures, ...offNotices(rs)], api: { on: apiOn, apps: apiApps, asking }, replacing: replacing(), look }; };
   const publish = () => wire.post({ k: 'state', state: state() });
   /* Her row from a copy's world id. With --buddies every copy is the first buddy. */
   const rowOf = (copy: string) => rows().find(r => r.id === (copies !== null ? shelf[0]?.id : copy.split('~')[0])) ?? null;
@@ -348,6 +387,7 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     const n = ++lastWindow;
     await shell.windowOpen({ kind: 'overlay', label: label(a), page: 'overlay.html', boot: { me: a, mode, n, ...(trace ? { trace } : {}) } satisfies OverlayBoot, ...overlayRect(a) });
     applied.set(a.i, a); windowOf.set(a.i, n); concealed.delete(a.i);
+    decodingPages();
     note(`overlay ${a.i} up`);
   }
   /* The world keeps its connection until the window has really gone, because a monitor that comes
@@ -355,7 +395,10 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
   async function closeOverlay(a: Area) {
     await shell.windowClose(label(a));
     applied.delete(a.i); concealed.delete(a.i);
-    send({ k: 'leave', i: a.i, n: windowOf.get(a.i)! });
+    /* a question it had goes with it, and another overlay is asked */
+    const n = windowOf.get(a.i)!;
+    decoders.delete(n); vetting.closed(n); decodingPages();
+    send({ k: 'leave', i: a.i, n });
     note(`overlay ${a.i} closed`);
   }
   async function placeOverlay(a: Area) {
@@ -423,6 +466,7 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
       if (out || recovered) { restored = true; forget(waitFailure); }
     })());
     if (ok) { const was = roster.list().length; roster.keep(new Set([...shelf.map(b => b.id), ...unread.keys()])); partial ||= roster.list().length < was; }
+    if (ok && !partial) vetting.prune(new Set(shelf.flatMap(b => animated(b.buddy))));
     chooseLook();
     return ok;
   }
@@ -430,7 +474,7 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
   /* Everything that's still to do, tried until it's done. The library is only tried again on the
      timer, so a monitor event can't hurry a disk that's failing. */
   async function catchUp(timer = false) {
-    if (timer && !stocked) { stocked = await stock(); sendPets(); trayStale = true; publish(); }
+    if (timer && !stocked) { stocked = await stock(); if (stocked) vetting.load(); sendPets(); trayStale = true; publish(); }
     if (await reconcile() && stocked) { retry = RETRY_MS; return; }
     if (retrying) return;
     retrying = true;
@@ -949,7 +993,17 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     'maker-try': makerTry,
     'save-page': savePage,
     report: async ({ problem }) => { note('import failed: a page couldn\'t read a file'); return refuse(problem); },
-    clear: async ({ id }) => { failures = id ? failures.filter(f => f.id !== id) : []; publish(); return OK; }
+    clear: async ({ id }) => {
+      failures = id ? failures.filter(f => f.id !== id) : [];
+      for (const b of shelf) if (!id || id === `off:${b.id}`) putAway.add(b.id);
+      publish(); return OK;
+    },
+    'retry-poses': ({ id }) => withBuddy(id, async b => {
+      putAway.delete(id);
+      vetting.retry(animated(b.buddy));
+      sendPets(); publish();
+      return OK;
+    })
   };
   /* async, so a command nobody knows is answered as broken, not left hanging */
   const run = async (c: Command) => commands[c.k](c as never);
@@ -995,6 +1049,13 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     else if (m.k === 'maker-leaving') closing.add(m.session);
     else if (m.k.startsWith('menu-')) buddyMenu.heard(m);
     else if (m.k === 'look-ask') tellLook();
+    else vetHeard(m);
+  }
+  function vetHeard(m: Said) {
+    if (m.k === 'vet-ready') { decoders.add(m.n); decodingPages(); }
+    else if (m.k === 'vet-broken') vetting.broken(m.src);
+    else if (m.k === 'vet-passed') vetting.passed(m.hash);
+    else if (m.k === 'vet-said') vetting.heard({ run: m.run, page: m.n, src: m.src, ask: m.ask, ok: m.ok, ...(m.hash ? { hash: m.hash } : {}), ...(m.why ? { why: m.why } : {}) });
   }
 
   async function showManager() { wantManager = true; await readAutostart(); await readFiles(); await catchUp(); }
@@ -1080,7 +1141,7 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
        it. It has to start before take_opened, or a file sent as an event would be missed. */
     await later(async () => {
       wire.listen(heard);
-      menuWire?.listen(m => { if (m.k.startsWith('menu-')) buddyMenu.heard(m); else if (m.k === 'look-ask') tellLook(); });
+      menuWire?.listen(m => { if (m.k.startsWith('menu-')) buddyMenu.heard(m); else if (m.k === 'look-ask') tellLook(); else vetHeard(m); });
       await shell.on('cursor', c => send({ k: 'cursor', ...c }));
       await shell.on('monitors', list => { const n = ++listsSeen; void later(() => monitors(list, n), 'monitors'); });
       await shell.on('tray', e => { void later(() => trayItem(e.id), 'a tray item'); });
@@ -1097,6 +1158,8 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
       });
 
       stocked = await stock();
+      /* after the library has been read, so a disk that fails at the start is the library's to retry */
+      if (stocked) vetting.load();
       autostart = await shell.autostart();
       await readFiles();
       system(await shell.system());

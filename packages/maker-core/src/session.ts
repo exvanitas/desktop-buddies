@@ -33,6 +33,18 @@ export function createSession(deps: MakerDeps) {
     adopt(p: MakerBuddy) {
       if (!session.state.pets.some(x => x.id === p.id)) session.state.pets.push(p);
       session.selected = p.id; session.openPose = null; session.changed({ scope: 'all' });
+      void session.preview(p);
+    },
+    /* Her AVIF poses' pictures, shown once decoded (previews.ts). At the start only bytes that have
+       played here before are decoded, so a buddy whose AVIF once took the page down never does it
+       again by being first. A pose that can't be shown is said once, and kept as it is. */
+    async preview(p: MakerBuddy, passedOnly = false) {
+      if (!deps.previews!.animated(p)) return;
+      const failed = await deps.previews!.show(p, { passedOnly });
+      if (!session.state.pets.includes(p)) return;
+      if (failed.length && !passedOnly) toast(`${p.name || 'This buddy'}: ${failed.length === 1 ? 'a pose' : `${failed.length} poses`} can't be shown here, so ${failed.length === 1 ? "it's" : "they're"} kept as ${failed.length === 1 ? 'it was' : 'they were'}. ${failed[0]!.why}`);
+      /* the world plays what's shown, and the view redraws */
+      world.sync(session.state); session.changed({ scope: 'all' });
     },
     /* Nobody selected, ready for a new buddy. */
     deselect() { session.selected = null; session.openPose = null; session.changed({ scope: 'all' }); },
@@ -45,9 +57,18 @@ export function createSession(deps: MakerDeps) {
       S.started = true;
       S.pets.forEach(p => { p.character = p.character || newCharacter(); });
       session.save(true);
-      session.selected = S.pets[0] ? S.pets[0].id : null;
+      session.selected = null;
       session.changed({ scope: 'all' });
       if (told) toast(told);
+      if (S.pets[0]) session.choose(S.pets[0].id, !deps.chosenAtStart);
+    },
+    /* Selects her at once; her AVIF poses' pictures show as they're decoded. Selection never waits on a
+       decode, so a late one can't select anyone. */
+    choose(id: string | null, starting = false) {
+      const p = id === null ? undefined : session.state.pets.find(x => x.id === id);
+      session.selected = p ? p.id : null; session.openPose = null; session.changed({ scope: 'all' });
+      if (p) void session.preview(p, starting);
+      return !!p;
     }
   };
   return session;

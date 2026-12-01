@@ -50,8 +50,12 @@ export async function build(state: MakerState) {
   for (const { kit, ...p } of state.pets) {
     const poses: Record<string, PackedPose> = {};
     for (const [k, ps] of Object.entries((p as Buddy).poses || {})) {
-      const frames = []; for (const f of ps.frames) frames.push(Object.assign({}, f, { src: await ref(f.src) }));
-      poses[k] = Object.assign({}, ps, { frames });
+      /* An AVIF pose goes in whole, its AVIF once and as it is (never through WebP); its frames point into
+         it. The page plays it, and leaves it out where it can't (packages/view/src/anim.ts). */
+      const frames = []; for (const f of ps.frames) frames.push(f.at !== undefined ? { at: f.at, bb: f.bb, src: -1 } : Object.assign({}, f, { src: await ref(f.src) }));
+      let anim;
+      if (ps.anim) { if (!at.has(ps.anim.src)) { at.set(ps.anim.src, imgs.length); imgs.push(ps.anim.src); } anim = { ...ps.anim, src: at.get(ps.anim.src)! }; }
+      poses[k] = Object.assign({}, ps, { frames }, anim ? { anim } : {});
     }
     pets.push({ ...p, base: Object.assign({}, p.base, { src: await ref(p.base.src) }), poses });
   }

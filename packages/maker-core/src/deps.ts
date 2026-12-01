@@ -2,6 +2,7 @@
    these in: nothing here reaches for a page, a clock or a disk. */
 import type { Buddy, Frame, ImageRef } from '@buddies/buddy-file';
 import type { BuddyData, Chatter } from '@buddies/engine';
+import type { Previews } from './previews';
 import type { SampleKind } from './samples';
 
 export type MakerBuddy = BuddyData;
@@ -35,6 +36,13 @@ export interface ArtTools {
 
 export interface MakerDeps {
   store: MakerStore;
+  /* Format 3 poses' pictures shown (previews.ts), decoded through the page's gate. Without it, they're
+     kept as they are and not shown. */
+  previews?: Previews;
+  /* The buddy the Maker selects as it starts: false (the web Maker's) shows only her AVIF poses that
+     have played here before, since she came from its own store, not from the person's choice; true when
+     the person opened her (the app's Edit). */
+  chosenAtStart?: boolean;
   /* where the buddies live: every save reaches it first, and it tries out actions */
   world: { sync(state: MakerState): void; act(id: string, action: string): void; actAll?(action: string): void };
   art: ArtTools;

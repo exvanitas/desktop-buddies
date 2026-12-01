@@ -116,7 +116,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        state: [walking, hidden, manager, api]
+        state: [walking, hidden, manager, api, avif]
     env:
       MINUTES: ${{ inputs.minutes || '10' }}
     steps:

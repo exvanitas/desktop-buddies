@@ -1,5 +1,6 @@
 /* The Maker, put together. A view reads `state`, `selected`, `current()` and `openPose`, calls the
    changes, and redraws what `subscribe` tells it to. Call `start()` once the view is listening. */
+import { noPreviews } from './previews';
 import type { MakerDeps } from './deps';
 import { createImports } from './imports';
 import { createKit } from './kit';
@@ -7,7 +8,8 @@ import { createPoses } from './poses';
 import { createRoster } from './roster';
 import { createSession } from './session';
 
-export function createMaker(deps: MakerDeps) {
+export function createMaker(given: MakerDeps) {
+  const deps = { ...given, previews: given.previews ?? noPreviews() };
   const s = createSession(deps), roster = createRoster(s, deps);
   return {
     get state() { return s.state; },

@@ -99,8 +99,16 @@ export const POSE = Object.fromEntries(POSES.map(p => [p.key, p])) as unknown as
 
 /* the part of an image that isn't empty, as fractions of it */
 export interface ContentBox { x0: number; y0: number; x1: number; y1: number }
-export interface Frame { src: string; bb: ContentBox }
-export interface Pose { frames: Frame[]; fps?: number; scale?: number }
+/* `at`: in a pose with `anim`, which of its pictures this frame shows. Such a frame has no picture of
+   its own: its `src` is '' (or, in a page, a preview of that picture, which is never written), and the
+   pose holds its AVIF once, in `anim`, however many frames use it. A frame with no `at` is a picture of
+   its own, in a pose with an AVIF or without. */
+export interface Frame { src: string; bb: ContentBox; at?: number }
+/* Format 3: a pose's pictures as one animated AVIF, each distinct picture once, in the order first
+   used. `n` is how many it holds. The frames still keep the time and the boxes: each one points into it
+   with `at`, and `fps` is the clock, so the AVIF's own timing is never used. */
+export interface Anim { src: string; n: number }
+export interface Pose { frames: Frame[]; fps?: number; scale?: number; anim?: Anim }
 /* how the main image was cut, so later frames keep its scale */
 export interface ImageRef { ow: number; oh: number; w: number; h: number; cx: number; by: number; side: number }
 export interface Kit { mode?: 'tags' | 'text'; appearance?: string; personality?: string; quality?: string; styleTags?: string; styleText?: string }

@@ -23,6 +23,8 @@ export const ANOTHER_SHIMEJI = 'Pick Shimeji images';
 const NOT_A_BUDDY = 'Pick a .buddy file. If this is one, export it again.';
 const SAVE_AGAIN = 'Open it in the Maker and save it again.';
 const UPDATE = 'Update Desktop Buddies, then try again.';
+/* A whole version above this app's: a newer app made her (format 3 and later). */
+const NEWER = ['She was made with a newer Desktop Buddies.', 'Update Desktop Buddies to open her.'] as const;
 const MB = Math.round(LIMIT.file / 1e6);
 
 /* A reason from `read`, `unpack` or the exe, and what to tell the person. First match wins. */
@@ -31,18 +33,23 @@ const REASONS: [RegExp, string, string][] = [
   [/^not a file$/, "That's a folder, not a file.", 'Pick the .buddy file inside it.'],
   [/^not text$|JSON|^Unexpected|^Expected|^Bad control|^Unterminated/, "It's damaged, or it isn't a buddy file.", NOT_A_BUDDY],
   [/^not a buddy file$|^file must be an object$|^unknown field in file\b/, "That isn't a buddy file.", NOT_A_BUDDY],
+  [/^newer version$/, NEWER[0], NEWER[1]],
   [/^unknown version$/, 'It was made by a newer version of the app.', UPDATE],
   [/^unknown (pose|field)\b/, 'It has parts this version of the app doesn\'t know.', UPDATE],
   [/^no character$|^character is not an id$/, "It's missing the id that makes it this buddy.", SAVE_AGAIN],
   [/^(.+) is not an image$|^(.+) is not a png, webp, jpeg or gif$/, "Its $ isn't a PNG, WebP, JPEG or GIF.", 'Replace that image in the Maker, then save it again.'],
+  [/^(.+) is not an animated AVIF(?: this app can play)?\b/, "Its $ isn't an animation this app can play.", 'Ask whoever made her for a new copy.'],
+  [/^(.+) is not a picture this app can read\b/, "Its $ isn't a picture this app can read.", 'Ask whoever made her for a new copy.'],
+  [/^too many pixels$/, 'Her pictures are too big for the app to show, all together.', 'Ask whoever made her for a smaller copy.'],
   [/^(.+) has too many frames$/, `Its $ has more than ${LIMIT.frames} frames.`, SAVE_AGAIN],
   [/^(.+) has too many lines$/, `Its $ lines go past the limit of ${LIMIT.lines}.`, SAVE_AGAIN],
   [/^(.+) is not a short string$/, 'Its $ is too long.', SAVE_AGAIN]
 ];
 const WORN = ["Part of it doesn't make sense, so it may be damaged.", NOT_A_BUDDY] as const;
 
-/* `walk-0` from unpack and `walk frame 1` from read both mean the same thing here. */
-const part = (s: string) => s.replace(/-(\d+)$/, (_, n: string) => ` frame ${Number(n) + 1}`);
+/* `walk-0` from unpack and `walk frame 1` from read both mean the same thing here, as do `walk-anim`
+   and `walk animation`. */
+const part = (s: string) => s.replace(/-(\d+)$/, (_, n: string) => ` frame ${Number(n) + 1}`).replace(/-anim$/, ' animation');
 
 /* The reason text of anything thrown. */
 export const reason = (e: unknown) => e instanceof Error ? e.message : String(e);

@@ -1,0 +1,93 @@
+/* The format 3 decode in a real browser: probe-avif.mjs builds this into a page and runs each case.
+   Our test animation, decoded by the browser's own ImageDecoder; vetting that refuses what it should;
+   the view drawing its frames on a canvas; the cache's budget. The same decode check runs in WebView2
+   on the Windows runner, in shell-check/manager-probe.ts. */
+import type { Frame, Input, PetFrame } from '@buddies/engine';
+import { createView } from '@buddies/view';
+import { avifPictures, canDecodeAvif, createAvifCache, decodeAvif, vetAvif } from '@buddies/view/anim';
+import { avifHash, createGate, localGateStore, MARKER_KEY } from '@buddies/view/gate';
+import { RAMP_COLOURS, checkRamp } from '@buddies/test-support/ramp';
+import { avif as built } from '../../../../packages/buddy-file/tests/avif-make';
+
+const ramp = async () => new Uint8Array(await (await fetch('/ramp.avif')).arrayBuffer());
+const pet = (src: string): PetFrame => ({
+  id: 'a', size: '64px', src, origin: '32px 64px', body: 'none', grab: false, off: false, stage: '1 walk walk 1', parts: null,
+  box: { l: 0, t: 0, size: 64, ox: 32, oy: 64 }, tf: 'translate(0px,0px)',
+  bubble: { text: '', hidden: true, pop: 0, below: false, tf: null, at: null }, tag: { text: '', hidden: true, tf: null }
+} as PetFrame);
+const frame = (src: string): Frame => ({ pets: [pet(src)], fx: [] });
+const until = async (f: () => boolean, ms = 3000) => { const t = performance.now(); while (!f() && performance.now() - t < ms) await new Promise(r => setTimeout(r, 10)); return f(); };
+
+export const CASES: Record<string, () => Promise<unknown>> = {
+  async supported() { return { ok: await canDecodeAvif() }; },
+  async decode() {
+    const t = performance.now(), pics = await decodeAvif(await ramp());
+    const ms = performance.now() - t, r = checkRamp(pics);
+    for (const p of pics) p.close();
+    return { ...r, ms: Math.round(ms) };
+  },
+  async vet_plays() { return vetAvif(await ramp()); },
+  /* the web Maker's gate in a real page: a first decode inside its marker, then passed; a marker left
+     (a page that died) turned off at the next start, and never decoded again */
+  async gate_local() {
+    localStorage.clear();
+    const store = localGateStore(localStorage), seen: (string | null)[] = [];
+    const gate = createGate(store, { decode: (async (b: Uint8Array, ms?: number) => { seen.push(localStorage.getItem(MARKER_KEY)); return decodeAvif(b, ms); }) as typeof decodeAvif });
+    const b = await ramp(), hash = await avifHash(b);
+    const pics = await gate.decode(b); pics.forEach(p => p.close());
+    const first = { marked: seen[0] === hash, cleared: localStorage.getItem(MARKER_KEY) === null, passed: (await store.sets()).passed.has(hash) };
+    /* a page that dies mid-decode leaves its marker; the next start turns those bytes off */
+    localStorage.clear(); localStorage.setItem(MARKER_KEY, hash);
+    const left = store.recover();
+    let refused = false;
+    try { await gate.decode(b); } catch (e) { refused = /turned off/.test(String(e)); }
+    return { first, left: left === hash, refused, failed: store.failed() };
+  },
+  /* the Maker's previews: each picture as a WebP data URL, which loads back as the same picture */
+  async maker_pictures() {
+    const urls = await avifPictures(await ramp());
+    const imgs = await Promise.all(urls.map(u => new Promise<HTMLImageElement>((ok, fail) => { const i = new Image(); i.onload = () => ok(i); i.onerror = fail; i.src = u; })));
+    return { ...checkRamp(imgs, i => ({ width: (i as HTMLImageElement).naturalWidth, height: (i as HTMLImageElement).naturalHeight })), webp: urls.every(u => u.startsWith('data:image/webp;base64,')) };
+  },
+  async vet_refuses() {
+    const b = await ramp();
+    return {
+      cut: await vetAvif(b.subarray(0, b.length - 40)),
+      wide: await vetAvif(built({ width: 4096, height: 8, frames: 2 })),
+      lying: await vetAvif(built({ width: 64, height: 48, frames: 2 })), /* its boxes are right; its pictures are no AV1 at all */
+      png: await vetAvif(new Uint8Array([0x89, 0x50, 0x4e, 0x47]))
+    };
+  },
+  async too_slow() { return vetAvif(await ramp(), undefined, 0); },
+  async view_draws() {
+    const root = document.createElement('div'); document.body.replaceChildren(root);
+    const input = { down() {}, move() {}, up() {}, enter() {}, leave() {}, pointer() {} } as unknown as Input;
+    let loads = 0;
+    const view = createView({ root, input, viewport: { x: 0, y: 0, scale: 1, w: 800, h: 600 }, avif: async () => { loads++; return ramp(); } });
+    const out: { at: number; rgb: number[]; alpha: number }[] = [];
+    for (const at of [3, 5, 0, 7]) {
+      view.apply(frame(`r.avif#${at}`));
+      await until(() => !!view.picture(`r.avif#${at}`));
+      view.apply(frame(`r.avif#${at}`));
+      const c = root.querySelector('canvas')!, d = c.getContext('2d')!.getImageData(63, 24, 1, 1).data;
+      out.push({ at, rgb: [d[0]!, d[1]!, d[2]!], alpha: d[3]! });
+    }
+    const near = (a: number, b: number) => Math.abs(a - b) <= 14;
+    const ok = loads === 1 && out.every(o => RAMP_COLOURS[o.at]!.every((v, k) => near(o.rgb[k]!, v)) && near(o.alpha, 255)) && root.querySelector('img')!.hidden;
+    return { ok, loads, out };
+  },
+  async cache_budget() {
+    /* one picture of the ramp is 64 x 48 x 4 bytes; a budget of 12 holds one pose and a half */
+    const b = await ramp(), cache = createAvifCache(async () => b, { budget: 64 * 48 * 4 * 12 });
+    cache.get('a.avif', 0); await until(() => !!cache.get('a.avif', 7));
+    cache.pin(new Set(['a.avif']));
+    cache.get('b.avif', 0); await until(() => !!cache.get('b.avif', 7));
+    await new Promise(r => setTimeout(r, 50));
+    /* b, done and off show, went the moment it was done; a stayed, on show */
+    const one = [cache.has('a.avif'), cache.has('b.avif'), cache.bytes];
+    cache.pin(new Set(['b.avif']));
+    cache.get('b.avif', 0); await until(() => !!cache.get('b.avif', 7));
+    await new Promise(r => setTimeout(r, 50));
+    return { one, two: [cache.has('a.avif'), cache.has('b.avif'), cache.bytes] };
+  }
+};

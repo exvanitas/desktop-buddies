@@ -24,7 +24,8 @@ button, input, textarea { font: inherit; color: inherit; }
 .db-pet { position: absolute; z-index: 1; left: 0; top: 0; pointer-events: auto; cursor: grab; touch-action: none; will-change: transform; }
 .db-pet.grab { cursor: grabbing; }
 .db-body { width: 100%; height: 100%; }
-.db-body img { width: 100%; height: 100%; display: block; pointer-events: none; filter: drop-shadow(0 3px 3px rgba(60, 40, 70, .18)); }
+.db-body img, .db-body canvas { width: 100%; height: 100%; display: block; pointer-events: none; filter: drop-shadow(0 3px 3px rgba(60, 40, 70, .18)); }
+.db-body img[hidden], .db-body canvas[hidden] { display: none; }
 /* As wide as its line up to 240 px, then wrapped at spaces, a word broken only when it alone is too
    long. Her lines and an app's alike. The engine places it by the same numbers: BUBBLE in voice.ts. */
 .db-bubble { position: absolute; left: 0; top: 0; width: max-content; max-width: 240px; padding: 7px 12px; background: #fff; border-radius: 14px; font-size: 13px; font-weight: 700; line-height: 1.3; text-align: center; box-shadow: 0 3px 10px rgba(60, 40, 80, .16); pointer-events: none; overflow-wrap: anywhere; z-index: 5; }

@@ -58,9 +58,11 @@ test('the buddy it ships, if any, is a valid buddy file', () => {
   assert.ok(Object.keys(b.poses).length >= 15);
 });
 
-test('an overlay draws, hit tests and renews its lease, and leaves the rest to the hub', () => {
+test('an overlay draws, hit tests, renews its lease and reads format 3 AVIFs to decode, and leaves the rest to the hub', () => {
   const page = source('../src/overlay.ts');
-  assert.deepStrictEqual([...new Set([...page.matchAll(/shell\.(\w+)\(/g)].map(m => m[1]))].sort(), ['capture', 'log', 'on']);
+  assert.deepStrictEqual([...new Set([...page.matchAll(/shell\.(\w+)\(/g)].map(m => m[1]))].sort(), ['capture', 'dataRead', 'log', 'on']);
+  /* and its own marker, through its gate (gate.ts) and its store (gate-store.ts) */
+  assert.match(page, /createGate\(dataGateStore\(shell, markerOf\(boot\.n\)/);
   assert.deepStrictEqual([...page.matchAll(/on\('(\w+)'/g)].map(m => m[1]), ['cursor']);
   assert.ok(!/k: 'cursor'/.test(page), 'the hub feeds the world the cursor');
 });

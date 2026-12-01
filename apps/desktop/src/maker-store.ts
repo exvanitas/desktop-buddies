@@ -4,7 +4,7 @@
    a copy her own character, and sends what really differs, one write at a time per buddy. The state
    is the newest edit, so what's waiting is never a stale copy. A failure changes nothing here, and
    the edit stays in the state. */
-import { newCharacter, read, write } from '@buddies/buddy-file';
+import { forFile, newCharacter, read, write } from '@buddies/buddy-file';
 import { DEFAULT_KIT, type MakerBuddy, type MakerState, type MakerStore, type Saved } from '@buddies/maker-core';
 import { changedElsewhere, notOpened, silent, type Problem } from './failures';
 import type { Answer, Command, MakerOpened, MakerSaved, Said } from './manager-api';
@@ -32,6 +32,8 @@ export interface HubStoreIO {
   heard?(m: Said): void;
   /* Asks maker-core for whatever it's holding back on its own pause. */
   handOver?(): void;
+  /* words for the person, as the Maker's own toasts */
+  toast?(m: string): void;
 }
 
 const ordered = (_: string, v: unknown) => v && typeof v === 'object' && !Array.isArray(v)
@@ -61,6 +63,8 @@ const pending = (s: Slot) => !!s.out && !s.out.late;
 interface Shown { problem: Problem; actions: SaveAction[] }
 
 export function createHubStore(io: HubStoreIO) {
+  /* her as the hub would have her: an AVIF pose's previews never go */
+  const filed = (p: MakerBuddy) => ({ ...forFile(p), id: p.id });
   const slots = new Map<string, Slot>(), waiting = new Map<string, (a: Answer) => void>(), onWorking = new Map<string, () => void>(), watchers = new Set<(s: SaveState) => void>();
   const saves: ((clean: boolean) => void)[] = [], flushes: ((clean: boolean) => void)[] = [], idlers: (() => void)[] = [];
   let latest: MakerState | null = null, sent = 0, dirty = false, gonePage = false, paused = false, discarding = false, handles = 0;
@@ -180,7 +184,7 @@ export function createHubStore(io: HubStoreIO) {
       slot.pet = p.id; slot.name = named(p);
       if (slot.conflict && !leaving) continue;
       if (pending(slot) && !leaving) { dirty = true; continue; }
-      const text = canon(p);
+      const text = canon(filed(p));
       /* What's on disk is only known while nothing's out. With a write unanswered, a last word sends
          her as she is, even if that's what the disk had before. */
       if (text === slot.base && !(leaving && slot.out)) { slot.failure = null; slot.refused = null; continue; }
@@ -246,7 +250,7 @@ export function createHubStore(io: HubStoreIO) {
 
   function adopt(id: string, a: MakerOpened, pet: string): MakerBuddy {
     const buddy = read(a.file), p: MakerBuddy = { ...buddy, id: pet };
-    slots.set(id, { ...fresh(pet, named(p)), base: canon(p), rev: a.rev });
+    slots.set(id, { ...fresh(pet, named(p)), base: canon(filed(p)), rev: a.rev });
     return p;
   }
   function failedOpen(a: Answer<MakerOpened>, what: string, again?: () => void) {
@@ -265,7 +269,7 @@ export function createHubStore(io: HubStoreIO) {
     return null;
   }
 
-  const same = (S: MakerState) => S.pets.every(p => !!p.character && slots.get(p.character)?.base === canon(p));
+  const same = (S: MakerState) => S.pets.every(p => !!p.character && slots.get(p.character)?.base === canon(filed(p)));
 
   /* Marked now, and gone from the library once her slot goes, after any write still out. */
   function takeBack(pets: MakerBuddy[]) {

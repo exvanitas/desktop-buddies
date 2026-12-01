@@ -1,7 +1,7 @@
 /* The Maker on fake I/O: a clock that only moves when told, art with no canvas, and a log of what
    reached the world and the store. */
 import type { Buddy, Frame, ImageRef } from '@buddies/buddy-file';
-import { createMaker, memoryStore, type ArtTools, type Change, type MakerBuddy, type MakerFile, type MakerState, type MakerStore, type Saved } from '../src';
+import { createMaker, memoryStore, type ArtTools, type Previews, type Change, type MakerBuddy, type MakerFile, type MakerState, type MakerStore, type Saved } from '../src';
 
 export const png = (name: string) => `data:image/png;base64,${Buffer.from(name).toString('base64')}`;
 export const BOX = { x0: .1, y0: .1, x1: .9, y1: 1 };
@@ -21,7 +21,7 @@ export const fakeArt = (more: Partial<ArtTools> = {}): ArtTools => ({
   ...more
 });
 
-export interface Options { saved?: Saved; store?: MakerStore; art?: Partial<ArtTools>; sample?: Buddy }
+export interface Options { saved?: Saved; store?: MakerStore; art?: Partial<ArtTools>; sample?: Buddy; previews?: Previews }
 
 export function harness(o: Options = {}) {
   const toasts: string[] = [], acts: [string, string][] = [], changes: Change[] = [], order: string[] = [], pages: MakerState[] = [], built: string[] = [];
@@ -31,7 +31,7 @@ export function harness(o: Options = {}) {
   const timers = new Map<number, { at: number; f: () => void }>();
   const art = fakeArt(o.art);
   const maker = createMaker({
-    store, art, toast: m => { toasts.push(m); },
+    store, art, toast: m => { toasts.push(m); }, ...(o.previews ? { previews: o.previews } : {}),
     world: { sync: () => { order.push('world'); }, act: (id, a) => { acts.push([id, a]); }, actAll: a => { acts.push(['*everyone*', a]); } },
     samples: { build: async kind => (built.push(kind), o.sample || { name: kind, base: frame(kind), ref: REF, poses: {}, faces: 'right', size: 120 }), thumb: kind => png(kind) },
     readImage: async f => f && /^image\//.test(f.type) ? png(f.name) : null,

@@ -466,3 +466,66 @@ test('a buddy too big to come back in isn\'t exported: an image used many times 
   await exe.shell.dataWrite('library/c1/base.png', new Uint8Array(700000));
   await assert.rejects(lib.packed('c1'), /too big/);
 }, 60000);
+
+/* Format 3: her AVIF is one more file named by its bytes, written with her other new files before the
+   manifest, whose write is the switch. A stop anywhere leaves one whole buddy; an AVIF written without
+   its manifest is referenced by nothing, so nothing reads, serves or decodes it (the exe serves no .avif,
+   and vetting asks only about what a manifest names), and her next save deletes it. */
+const RAMP64 = fs.readFileSync(new URL('../../../packages/test-support/fixtures/ramp.avif', import.meta.url)).toString('base64');
+const PNG1 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGP4DwQACfsD/fteaysAAAAASUVORK5CYII=';
+const animated = (character: string, name: string) => JSON.stringify({ app: 'desktop-buddies', version: 3, buddy: { character, name, base: { src: PNG1, bb: box },
+  poses: { walk: { frames: [{ at: 0, bb: box }, { at: 7, bb: box }], fps: 8, anim: { src: 'data:image/avif;base64,' + RAMP64, n: 8 } } } } });
+const avifs = (exe: ReturnType<typeof createFakeExe>, id = 'c3') => [...exe.files.keys()].filter(k => k.startsWith(`library/${id}/`) && k.endsWith('.avif'));
+const referenced = async (exe: ReturnType<typeof createFakeExe>, id = 'c3') => {
+  const m = JSON.parse(new TextDecoder().decode(exe.files.get(`library/${id}/buddy.json`)));
+  return m.buddy.poses.walk?.anim ? [`library/${id}/${m.buddy.poses.walk.anim.src}`] : [];
+};
+
+test('a stop at any step of replacing her with her format 3 copy: one whole buddy, an AVIF with no manifest harmless, and her next save tidies it', async () => {
+  let steps = 0;
+  { const s = setup(); await s.lib.add(write(small('c3', 'Old'))); s.exe.calls.length = 0; await s.lib.add(animated('c3', 'New')); steps = s.exe.calls.filter(c => /^data_(write|move|delete)$/.test(c.cmd)).length; }
+  assert.ok(steps >= 3, `${steps} steps`);
+  const seen = new Set<string>();
+  let strays = 0;
+  for (let n = 1; n <= steps; n++) {
+    const s = setup();
+    await s.lib.add(write(small('c3', 'Old')));
+    s.exe.faultAt(n, true);
+    await s.lib.add(animated('c3', 'New')).catch(() => null);
+    s.exe.revive();
+    const lib = createLibrary(s.exe.shell, () => {});
+    await lib.recover();
+    const [b] = await lib.list();
+    assert.ok(b && (b.name === 'Old' || b.name === 'New'), `step ${n}: one whole buddy`);
+    seen.add(b!.name);
+    if (b!.name === 'Old') {
+      /* the new AVIF may be there; nothing names it, so nothing reads, serves or decodes it */
+      assert.deepStrictEqual(await referenced(s.exe), [], `step ${n}: the old manifest names no AVIF`);
+      assert.ok(!b!.buddy.poses.walk?.anim, `step ${n}: she has no AVIF pose to vet`);
+      if (avifs(s.exe).length) strays++;
+    }
+    /* her next save, whichever she is: only what her manifest names is left */
+    await lib.add(write(small('c3', 'Old')));
+    assert.deepStrictEqual(avifs(s.exe), [], `step ${n}: the stray AVIF is gone`);
+  }
+  assert.deepStrictEqual([...seen].sort(), ['New', 'Old'], 'the sweep went past the switch');
+  assert.ok(strays > 0, 'some stop left an AVIF with no manifest, which the next save took away');
+});
+
+test('a stop while a new format 3 buddy is written: nothing of her reaches the library, and the next start clears it', async () => {
+  let steps = 0;
+  { const s = setup(); s.exe.calls.length = 0; await s.lib.add(animated('c3', 'New')); steps = s.exe.calls.filter(c => /^data_(write|move|delete)$/.test(c.cmd)).length; }
+  for (let n = 1; n <= steps; n++) {
+    const s = setup();
+    s.exe.faultAt(n, true);
+    const landed = await s.lib.add(animated('c3', 'New')).then(() => true, () => false);
+    s.exe.revive();
+    const lib = createLibrary(s.exe.shell, () => {});
+    await lib.recover();
+    const all = await lib.list();
+    assert.ok(all.length === 0 || all[0]!.name === 'New', `step ${n}`);
+    assert.ok(![...s.exe.files.keys()].some(k => k.startsWith('library/.incoming')), `step ${n}: staging cleared`);
+    if (!all.length) assert.deepStrictEqual(avifs(s.exe), [], `step ${n}: no AVIF in the library without her`);
+    if (landed) assert.strictEqual(all.length, 1);
+  }
+});

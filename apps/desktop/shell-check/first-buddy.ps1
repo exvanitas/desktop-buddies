@@ -7,16 +7,18 @@
 
 # The sample buddy that tests use, from the repository this script is in.
 $script:SampleBuddy = Join-Path $PSScriptRoot '..\..\..\packages\test-support\fixtures\sample.json'
+# The same, with her poses as animated AVIF (format 3), for the soak's avif state.
+$script:AvifBuddy = Join-Path $PSScriptRoot '..\..\..\packages\test-support\fixtures\olive-avif.json'
 
 function Seeds-Itself($appDir) { return Test-Path -LiteralPath (Join-Path $appDir 'seed.json') -PathType Leaf }
 
-function First-Buddy($appDir, $dataDir, $tmpDir) {
+function First-Buddy($appDir, $dataDir, $tmpDir, $sample = $script:SampleBuddy) {
   if (Seeds-Itself $appDir) { return @() }
   if (Test-Path -LiteralPath (Join-Path $dataDir 'settings.json') -PathType Leaf) { return @() }
-  if (-not (Test-Path -LiteralPath $script:SampleBuddy -PathType Leaf)) { throw "no sample buddy at $script:SampleBuddy" }
+  if (-not (Test-Path -LiteralPath $sample -PathType Leaf)) { throw "no sample buddy at $sample" }
   New-Item -ItemType Directory -Force $tmpDir | Out-Null
   $file = Join-Path $tmpDir 'sample.buddy'
-  Copy-Item -LiteralPath $script:SampleBuddy -Destination $file -Force
+  Copy-Item -LiteralPath $sample -Destination $file -Force
   return @("`"$file`"")
 }
 

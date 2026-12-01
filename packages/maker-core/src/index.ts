@@ -8,4 +8,5 @@ export { shown, type Shown } from './poses';
 export { ACTS, ALL, MAX } from './roster';
 export { SAMPLES, createSamples, type Paper, type Pen, type SampleKind, type Samples, type Sheet } from './samples';
 export { indexedDbStore, memoryStore, type IndexedDb } from './stores';
+export { animated, createPreviews, noPreviews, type AvifPictures, type Previews } from './previews';
 export * from './prompts';

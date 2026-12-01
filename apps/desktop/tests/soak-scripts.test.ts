@@ -19,10 +19,11 @@ const fn = (ps: string, name: string) => {
 
 const sampler = read('soak-sampler.ps1');
 const pc = read('sample-pc.ps1');
+const firstBuddy = read('first-buddy.ps1');
 const soak = read('soak.ps1');
 const budgets = JSON.parse(read('soak-budgets.json'));
 const yml = fs.readFileSync(new URL('.github/workflows/soak.yml', ROOT), 'utf8');
-const STATES = ['walking', 'hidden', 'manager', 'api'];
+const STATES = ['walking', 'hidden', 'manager', 'api', 'avif'];
 
 test('sample-pc.ps1 and its sampler start, stop and change nothing', () => {
   const both = uncommented(pc) + '\n' + uncommented(sampler);
@@ -76,7 +77,7 @@ test('the sampler calls only Windows functions that read, and opens a process on
   assert.match(soak, /\$self = Self-Check\n\s*Expect 'setup\.sampler_reads' \$self\.ok \$self\.detail/);
 });
 
-test('soak.ps1: the four states, the summary from the last 75%, and every budget it reads is in the file', () => {
+test('soak.ps1: the five states, the summary from the last 75%, and every budget it reads is in the file', () => {
   assert.match(soak, new RegExp(`\\[ValidateSet\\(${STATES.map(s => `'${s}'`).join(', ')}\\)\\]\\[string\\]\\$State`));
   assert.match(sampler, /\$from = \$lastAt - 0\.75 \* \(\$lastAt - \$first\)/);
   for (const k of ['leak_mb_per_h', 'handles_per_h', 'gdi_per_h', 'user_per_h', 'idle_cpu_pct_core', 'wakeups_per_s']) assert.ok(sampler.includes(`    ${k} = `), k);
@@ -85,8 +86,12 @@ test('soak.ps1: the four states, the summary from the last 75%, and every budget
   /* set from the 120-minute run: docs/performance.md, Budgets */
   assert.strictEqual(budgets.enforce, true);
   assert.deepStrictEqual([budgets.leak_mb_per_h, budgets.handles_per_h, budgets.gdi_per_h, budgets.user_per_h, budgets.hidden_cpu_pct_core, budgets.baseline_margin, budgets.slope_min_minutes], [15, 50, 50, 50, 6, 0.2, 60]);
-  assert.deepStrictEqual(budgets.wakeups_per_s, { walking: 2400, hidden: 950, manager: 2400, api: 1350 });
-  assert.deepStrictEqual(budgets.private_ws_mb, { walking: 78, hidden: 50, manager: 87, api: 66 });
+  /* avif (format 3 poses) starts at walking's until its own baseline */
+  assert.deepStrictEqual(budgets.wakeups_per_s, { walking: 2400, hidden: 950, manager: 2400, api: 1350, avif: 2400 });
+  assert.deepStrictEqual(budgets.private_ws_mb, { walking: 78, hidden: 50, manager: 87, api: 66, avif: 78 });
+  /* the avif state's buddy is Olive in format 3, from the repository */
+  assert.match(soak, /First-Buddy \$App \$data \$tmp \$\(if \(\$State -eq 'avif'\) \{ \$script:AvifBuddy \} else \{ \$script:SampleBuddy \}\)/);
+  assert.match(firstBuddy, /\$script:AvifBuddy = Join-Path \$PSScriptRoot '\.\.\\\.\.\\\.\.\\packages\\test-support\\fixtures\\olive-avif\.json'/);
   const need = soak.match(/foreach \(\$need in ([^)]*)\)/)![1]!.split(', ').map(k => k.replace(/'/g, ''));
   assert.deepStrictEqual(need.sort(), Object.keys(budgets).filter(k => k !== 'note').sort(), 'every key is required, and only those');
   /* a slope is judged only on a long run; CPU isn't a budget but for the hidden tripwire */
@@ -118,7 +123,7 @@ test('soak.yml: a job per state within the 6 h limit, a short run on a push of i
   assert.match(yml, /^  # schedule:\n  #   - cron: /m);
   assert.match(yml, /minutes:\n        description: [^\n]*\n        type: string\n        default: '120'/);
   assert.match(yml, /MINUTES: \$\{\{ inputs\.minutes \|\| '10' \}\}/);
-  assert.match(yml, /state: \[walking, hidden, manager, api\]/);
+  assert.match(yml, /state: \[walking, hidden, manager, api, avif\]/);
   for (const m of yml.matchAll(/timeout-minutes: (\d+)/g)) assert.ok(Number(m[1]) <= 360, m[0]);
   assert.match(yml, /\n  soak:\n    needs: prepare\n    runs-on: windows-latest\n[\s\S]*?timeout-minutes: 345\n/);
   assert.match(soak, /if \(\$Minutes -lt 1 -or \$Minutes -gt 300\) \{ throw/);

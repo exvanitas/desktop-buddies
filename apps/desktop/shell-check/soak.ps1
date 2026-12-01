@@ -10,6 +10,8 @@
 #   manager  three out, and the Manager opened as a person opens it, left open
 #   api      her alone, the local API on with one app allowed (put in settings.json between the two
 #            runs), which asks something every 5 s: a line to say every 20 s, a wave in between
+#   avif     as walking, with Olive in format 3 (fixtures/olive-avif.json): her poses of two or more
+#            pictures are animated AVIF, decoded in the overlay
 # What's sampled: the exe and every process under it by parent id, which is its WebView2, through
 # soak-sampler.ps1. Writes soak.csv (a row per process and a total, per sample), soak.json (the
 # summary) and soak.txt (PASS, FAIL and INFO lines) to -Out. Budgets come from soak-budgets.json, and
@@ -22,7 +24,7 @@
 param(
   [Parameter(Mandatory)][string]$Exe,
   [Parameter(Mandatory)][string]$App,
-  [Parameter(Mandatory)][ValidateSet('walking', 'hidden', 'manager', 'api')][string]$State,
+  [Parameter(Mandatory)][ValidateSet('walking', 'hidden', 'manager', 'api', 'avif')][string]$State,
   [string]$Out = 'results',
   [int]$Minutes = 120,
   [int]$Interval = 10,
@@ -248,7 +250,7 @@ try {
     $own = "--data-dir $(Quote-Arg $data) --app-dir $(Quote-Arg (Join-Path $bin 'app'))"
 
     # ---------- the first run: she's imported and called out, that's saved, and it quits by itself
-    $first = @(First-Buddy $App $data $tmp)
+    $first = @(First-Buddy $App $data $tmp $(if ($State -eq 'avif') { $script:AvifBuddy } else { $script:SampleBuddy }))
     $p = Start-Exe "$own --log $(Quote-Arg $primeLog) --seconds 40 --no-manager $($first -join ' ')"
     $done = $p.WaitForExit(100000)
     if (-not $done) { $p.Kill() }

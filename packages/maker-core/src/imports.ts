@@ -60,6 +60,9 @@ export function createImports(s: Session, deps: MakerDeps, roster: Adding) {
     if (done.length) after(400, () => world.act(p.id, 'love'));
   }
 
+  /* mochi.buddy is Mochi's file */
+  const stem = (name: string) => name.replace(/\.buddy\.json$/i, '').replace(/\.[^.]+$/, '') || name;
+
   return {
     importShimeji, importGenerated,
     /* Images dropped or picked. Four or more Shimeji frames are a Shimeji set. */
@@ -68,16 +71,24 @@ export function createImports(s: Session, deps: MakerDeps, roster: Adding) {
       if (shime.length >= 4) return importShimeji(shime);
       for (const f of files) { const src = await readImage(f); if (src) await roster.addFromSrc(src, f.name.replace(/\.[^.]+$/, '').slice(0, 16)); else toast('Only image files can be added'); }
     },
-    /* Every buddy that comes in from a file comes through BuddyFile.read. */
+    /* Every buddy that comes in from a file comes through BuddyFile.read. A newer app's file says so. */
     async importBuddy(file: MakerFile | null | undefined) {
       if (!file) return;
-      try { roster.addPet(read(await file.text())); } catch (_) { toast("That isn't a Desktop Buddies file"); }
+      let b;
+      try { b = read(await file.text()); }
+      catch (e) {
+        if ((e as Error).message === 'newer version') toast(`${stem(file.name)} was made with a newer Desktop Buddies. Update Desktop Buddies to open her.`);
+        else toast("That isn't a Desktop Buddies file");
+        return;
+      }
+      const p = roster.addPet(b);
+      if (p) void s.preview(p);
     },
     /* The selected buddy as a file to save, as long as her own import would take it back. */
     buddyFile() {
       const p = s.current(); if (!p) return null;
-      const text = write(p);
-      try { read(text); } catch (e) { toast(`Can't save ${p.name || 'this buddy'}: ${(e as Error).message}`); return null; }
+      let text: string;
+      try { text = write(p); read(text); } catch (e) { toast(`Can't save ${p.name || 'this buddy'}: ${(e as Error).message}`); return null; }
       return { name: saveName(p.name), text };
     }
   };

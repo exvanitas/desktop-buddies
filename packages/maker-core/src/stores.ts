@@ -1,4 +1,5 @@
 /* Where the Maker's state is kept. Two stores, one contract: tests/stores.test.ts runs against both. */
+import { forFile } from '@buddies/buddy-file';
 import type { MakerState, MakerStore, Saved } from './deps';
 
 declare function structuredClone<T>(value: T): T;
@@ -26,6 +27,7 @@ export interface IndexedDb { open(name: string, version: number): Opening<Databa
 /* State saved by any earlier version lives under these names, so they never change. */
 const DB = 'desktop-buddies', STORE = 'kv', KEY = 'state';
 
+/* Each buddy kept as a file has her: an AVIF pose's previews (previews.ts) are never stored. */
 export function indexedDbStore(idb: () => IndexedDb): MakerStore {
   function open() {
     return new Promise<Database>((res, rej) => {
@@ -42,7 +44,8 @@ export function indexedDbStore(idb: () => IndexedDb): MakerStore {
     },
     async save(s) {
       const d = await db();
-      await new Promise<void>((res, rej) => { const t = d.transaction(STORE, 'readwrite'); t.objectStore(STORE).put(s, KEY); t.oncomplete = () => res(); t.onerror = () => rej(t.error); });
+      const kept = { ...s, pets: s.pets.map(p => ({ ...forFile(p), id: p.id })) };
+      await new Promise<void>((res, rej) => { const t = d.transaction(STORE, 'readwrite'); t.objectStore(STORE).put(kept, KEY); t.oncomplete = () => res(); t.onerror = () => rej(t.error); });
     }
   };
 }

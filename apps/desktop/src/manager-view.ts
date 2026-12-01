@@ -54,6 +54,8 @@ export function mountView(root: HTMLElement, client: ManagerClient, io: ViewIO) 
   /* A failed command can be tried again from the window that sent it. No one else knows how. */
   const retries = new Map<string, () => void>();
   const canRetry = (id: string, retry: () => void) => { retries.set(id, retry); misprints.retryKnown(); };
+  /* the hub's notice of a buddy's turned-off poses: Try again is the hub's to do */
+  const offRetry = (f: { id: string }) => { if (f.id.startsWith('off:') && !retries.has(f.id)) retries.set(f.id, () => act(() => client.retryPoses(f.id.slice(4)))); };
   const act = (send: () => Promise<Answer<unknown>>) => { void send().then(a => { if (!a.ok) canRetry(a.failure.id, () => act(send)); }); };
 
   /* `rev`: a retry, from its failure. */
@@ -222,6 +224,7 @@ export function mountView(root: HTMLElement, client: ManagerClient, io: ViewIO) 
     state = s;
     heardLook(s.look);
     for (const id of retries.keys()) if (!s.failures.some(f => f.id === id)) retries.delete(id);
+    s.failures.forEach(offRetry);
     draw();
     follow();
   });

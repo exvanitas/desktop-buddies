@@ -126,6 +126,8 @@ export function createManagerClient(io: ClientIO) {
     exportBuddy: (id: string) => send<Exported>({ k: 'export', id, owner: MANAGER.label }, true),
     /* Only the her that was confirmed: one a save or an import has changed since is refused. */
     deleteBuddy: (id: string, rev: number) => send({ k: 'delete', id, rev }),
+    /* her AVIF poses turned off, tried again */
+    retryPoses: (id: string) => send({ k: 'retry-poses', id }),
 
     setHidden: (on: boolean) => send({ k: 'hide', on }),
     setPaused: (on: boolean) => send({ k: 'pause', on }),

@@ -5,9 +5,12 @@ import fs from 'node:fs';
 import { LIMIT, read, unpack, write, type Buddy } from '@buddies/buddy-file';
 import { test } from 'vitest';
 import { badFile, noShime1, reason, stem } from '../src/failures';
+import { avif } from '../../../packages/buddy-file/tests/avif-make';
 
 const box = { x0: 0, y0: 0, x1: 1, y1: 1 };
 const PNG = 'data:image/png;base64,iVBORw0KGgo=';
+/* a real 1 x 1 PNG: a format 3 buddy's pictures are walked too */
+const REAL_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGP4DwQACfsD/fteaysAAAAASUVORK5CYII=';
 const good: Buddy = { character: 'c1', name: 'Pip', base: { src: PNG, bb: box }, poses: {} };
 const file = (buddy: unknown, more: object = {}) => JSON.stringify({ app: 'desktop-buddies', version: 2, buddy, ...more });
 const said = (text: string) => { try { unpack(read(text)); } catch (e) { return reason(e); } throw new Error('that file was fine: ' + text.slice(0, 80)); };
@@ -21,7 +24,11 @@ const CASES: [string, string, RegExp, RegExp][] = [
   ['an array', '[]', /isn't a buddy file/, /Pick a \.buddy file/],
   ['some other app', JSON.stringify({ app: 'nope', version: 2, buddy: good }), /isn't a buddy file/, /Pick a \.buddy file/],
   ['some other JSON', '{"hello":1}', /isn't a buddy file/, /Pick a \.buddy file/],
-  ['a newer version', JSON.stringify({ app: 'desktop-buddies', version: 3, buddy: good }), /newer version/, /Update Desktop Buddies/],
+  ['a newer version', JSON.stringify({ app: 'desktop-buddies', version: 4, buddy: good }), /^She was made with a newer Desktop Buddies\.$/, /^Update Desktop Buddies to open her\.$/],
+  ['a version that makes no sense', JSON.stringify({ app: 'desktop-buddies', version: 2.5, buddy: good }), /newer version/, /Update Desktop Buddies/],
+  ['an animation that isn\'t AVIF', JSON.stringify({ app: 'desktop-buddies', version: 3, buddy: { ...good, base: { src: REAL_PNG, bb: box }, poses: { walk: { frames: [{ at: 0, bb: box }], anim: { src: PNG, n: 1 } } } } }), /Its walk animation isn't an animation this app can play/, /new copy/],
+  ['an AVIF too big to play', JSON.stringify({ app: 'desktop-buddies', version: 3, buddy: { ...good, base: { src: REAL_PNG, bb: box }, poses: { walk: { frames: [{ at: 0, bb: box }], anim: { src: 'data:image/avif;base64,' + Buffer.from(avif({ width: 4000, height: 8, frames: 1 })).toString('base64'), n: 1 } } } } }), /Its walk animation isn't an animation this app can play/, /new copy/],
+  ['an animation in a version 2 file', file({ ...good, poses: { walk: { frames: [{ at: 0, bb: box }], anim: { src: PNG, n: 1 } } } }), /parts this version/, /Update/],
   ['too big', 'x'.repeat(LIMIT.file + 1), /over the 64 MB limit/, /Remove some frames/],
   ['no character', file({ ...good, character: undefined }), /missing the id/, /save it again/],
   ['a bad character', file({ ...good, character: 'no spaces' }), /missing the id/, /save it again/],
@@ -57,8 +64,8 @@ test('a file that passes really does pass: the cases above aren\'t failing for s
 test('every reason buddy-file can give is either worded or known to be a general one', () => {
   const src = fs.readFileSync(new URL('../../../packages/buddy-file/src/buddy-file.ts', import.meta.url), 'utf8');
   const literals = [...src.matchAll(/\bbad\((['`])(.+?)\1/g)].map(m => m[2]!);
-  const worded = /^(too big|not a buddy file|unknown version|no character|character is not an id|unknown pose: |unknown field in .*)$/;
-  const general = /^(missing image |kit |poses must be an object|faces is not left or right)/;
+  const worded = /^(too big|file must be an object|not a buddy file|unknown version|no character|character is not an id|unknown pose: |unknown field in .*|\$\{name\} is not an animated AVIF this app can play: .*|\$\{name\} is not a picture this app can read: .*|too many pixels)$/;
+  const general = /^(missing image |kit |poses must be an object|faces is not left or right|\$\{key\} frame .* is not part of its animation)/;
   assert.deepStrictEqual(literals.filter(l => !worded.test(l) && !general.test(l)), []);
   assert.ok(literals.length >= 8, literals.join('; '));
 });

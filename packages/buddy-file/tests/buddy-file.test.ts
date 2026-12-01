@@ -1,7 +1,7 @@
 /* .buddy.json v2: hostile files for every field, and characters that last. */
 import assert from 'node:assert';
 import { test } from 'vitest';
-import { LIMIT, VERSION, check, checkLines, located, pack, read, readManifest, saveName, unpack, write } from '../src/index';
+import { LIMIT, check, checkLines, located, pack, read, readManifest, saveName, unpack, write } from '../src/index';
 
 /* a file as it might arrive, which is anything */
 type Loose = any; // eslint-disable-line
@@ -43,7 +43,7 @@ test('the transition slots read back whole, each held to the frame cap', () => {
 test('write and read round trip, and the working id stays out of the file', () => {
   const text = write(Object.assign({ id: 'b123' }, good()));
   const d = JSON.parse(text);
-  assert.strictEqual(d.version, VERSION); assert.strictEqual(d.buddy.id, undefined);
+  assert.strictEqual(d.version, 2); assert.strictEqual(d.buddy.id, undefined);
   assert.deepStrictEqual(read(text), good());
 });
 
@@ -77,7 +77,7 @@ test('a version 2 file must carry a character', () => {
 for (const [name, text] of [
   ['not JSON', 'nope'], ['null', 'null'], ['an array', '[]'], ['a number', '3'],
   ['another app', file(good(), { app: 'other' })], ['no app', JSON.stringify({ version: 2, buddy: good() })],
-  ['a future version', file(good(), { version: 3 })], ['version as text', file(good(), { version: '2' })],
+  ['a future version', file(good(), { version: 4 })], ['version as text', file(good(), { version: '2' })],
   ['no buddy', JSON.stringify({ app: 'desktop-buddies', version: 2 })],
   ['a buddy that is not an object', file([1])],
   ['an extra top-level field', file(good(), { extra: 1 })]

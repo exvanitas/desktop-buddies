@@ -3,6 +3,7 @@
 import { createSim, type Pace } from '@buddies/engine';
 import { createTerrain, type Rectangle } from '@buddies/terrain';
 import { createView } from '@buddies/view';
+import type { decodeAvif } from '@buddies/view/anim';
 
 export interface PageEnv {
   random(): number;
@@ -18,6 +19,8 @@ export interface WorldOptions {
   onMenu?: (id: string, x: number, y: number) => void;
   pace?: Pace;
   env?: PageEnv;
+  /* the page's decode gate (gate.ts); without one, AVIF poses decode straight, as on an exported page */
+  decode?: typeof decodeAvif;
 }
 
 const browser = (): PageEnv => ({
@@ -33,7 +36,13 @@ export function createWorld(opt: WorldOptions) {
   const root = opt.root, env = opt.env || browser();
   const page = (): Rectangle[] => { const b = opt.bounds(); return [{ id: 'page', kind: 'screen', rect: { x: 0, y: 0, w: b.w, h: b.h }, z: 0, terrain: true, scale: 1 }]; };
   const sim = createSim({ terrain: createTerrain(page()), pace: opt.pace, random: env.random, now: env.now, after: env.after, cancel: env.cancel });
-  const view = createView({ root, input: sim.input, viewport: PAGE, onMenu: opt.onMenu });
+  /* Format 3 poses play here too: each AVIF, held in its data URL, goes to the engine by a short name,
+     and a pose this page can't decode is left out, so she falls back as with an empty slot. */
+  const names = new Map<string, string>(), bytes = new Map<string, Uint8Array>(), broken = new Set<string>();
+  let last: Parameters<typeof sim.sync>[0] | null = null;
+  const nameOf = (src: string) => { let n = names.get(src); if (!n) { n = `p${names.size}.avif`; names.set(src, n); const bin = atob(src.slice(src.indexOf(',') + 1)); bytes.set(n, Uint8Array.from(bin, c => c.charCodeAt(0))); } return n; };
+  const view = createView({ root, input: sim.input, viewport: PAGE, onMenu: opt.onMenu,
+    avif: async n => bytes.get(n)!, decode: opt.decode, broken: n => { broken.add(n); if (last) sync(last); } });
   const world = Object.assign(sim.world, { root, onMenu: opt.onMenu || null });
 
   env.listen('resize', () => sim.setRects(page()));
@@ -49,8 +58,16 @@ export function createWorld(opt: WorldOptions) {
   }
   env.frame(frame);
 
+  const sync: typeof sim.sync = state => {
+    last = state;
+    sim.sync({ ...state, pets: state.pets.map(p => !Object.values(p.poses).some(x => x && x.anim) ? p : { ...p, poses: Object.fromEntries(Object.entries(p.poses).flatMap(([k, x]) => {
+      if (!x || !x.anim) return [[k, x]];
+      const n = nameOf(x.anim.src);
+      return broken.has(n) ? [] : [[k, { ...x, anim: { ...x.anim, src: n } }]];
+    })) }) });
+  };
   return {
-    world, sync: sim.sync, act: sim.act, actAll: sim.actAll,
+    world, sync, act: sim.act, actAll: sim.actAll,
     /* debugging: advance n frames by hand, inspect buddies */
     step: sim.step, pets: sim.pets,
     pause(v = true) { world.paused = v; },

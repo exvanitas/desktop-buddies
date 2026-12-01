@@ -3,6 +3,6 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "exports": { "./dom-assert": "./src/dom-assert.ts" },
+  "exports": { "./dom-assert": "./src/dom-assert.ts", "./ramp": "./src/ramp.ts" },
   "scripts": { "typecheck": "tsc --noEmit" }
 }

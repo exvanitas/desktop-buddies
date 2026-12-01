@@ -1,5 +1,5 @@
 {
-  "note": "Read by soak.ps1. Set from the 120-minute run 43541724508, 2026-11-14: docs/performance.md, Budgets. Slopes are judged only on runs of slope_min_minutes or more; a shorter run is mostly warm-up and reports them. CPU is reported, not budgeted, except the hidden tripwire: the same work cost 1.4% and 4.1% of a core on two runners. With enforce false, everything is reported and nothing fails.",
+  "note": "Read by soak.ps1. Set from the 120-minute run 43541724508, 2026-11-14: docs/performance.md, Budgets. Slopes are judged only on runs of slope_min_minutes or more; a shorter run is mostly warm-up and reports them. CPU is reported, not budgeted, except the hidden tripwire: the same work cost 1.4% and 4.1% of a core on two runners. With enforce false, everything is reported and nothing fails. avif (format 3 poses) starts at walking's numbers until its own 120-minute baseline.",
   "enforce": true,
   "slope_min_minutes": 60,
   "leak_mb_per_h": 15,
@@ -8,6 +8,6 @@
   "user_per_h": 50,
   "hidden_cpu_pct_core": 6,
   "baseline_margin": 0.2,
-  "wakeups_per_s": { "walking": 2400, "hidden": 950, "manager": 2400, "api": 1350 },
-  "private_ws_mb": { "walking": 78, "hidden": 50, "manager": 87, "api": 66 }
+  "wakeups_per_s": { "walking": 2400, "hidden": 950, "manager": 2400, "api": 1350, "avif": 2400 },
+  "private_ws_mb": { "walking": 78, "hidden": 50, "manager": 87, "api": 66, "avif": 78 }
 }

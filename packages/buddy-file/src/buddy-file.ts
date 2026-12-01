@@ -1,12 +1,24 @@
 /* .buddy.json: the one place a buddy file is read and written. Every import goes through read(),
  which throws on anything it doesn't know. A file is { app, version, buddy }. Version 2 added
- `character`, an id made once that stays with the character through export, import and copies. */
-import { LIFTS, POSE, SITUATIONS, type Buddy, type ContentBox, type Frame, type ImageRef, type Kit, type Lift, type Pose, type PoseKey, type Signature } from './schema';
+ `character`, an id made once that stays with the character through export, import and copies.
+ Version 3 added `anim`: a pose's pictures as one animated AVIF (see Anim in schema.ts).
 
-export const VERSION = 2;
+ A buddy is always written in the OLDEST version that holds her: 3 only when a pose has `anim`, so
+ every other buddy is the same version 2 file as before, which older apps still open. Any new field or
+ newly allowed value means a new version, so an older app says she's newer instead of half reading her. */
+import { AvifProblem, avifHeader } from './avif';
+import { CAPS } from './caps';
+import { Bad, imageHeader } from './image';
+import { LIFTS, POSE, SITUATIONS, type Anim, type Buddy, type ContentBox, type Frame, type ImageRef, type Kit, type Lift, type Pose, type PoseKey, type Signature } from './schema';
+
+/* the newest version this app reads */
+export const VERSION = 3;
+/* The version a buddy is written in: the oldest that holds her. */
+export const versionOf = (b: Pick<Buddy, 'poses'>) => Object.values(b.poses).some(p => p && p.anim) ? 3 : 2;
 /* Each of `lift`'s values is a share of her size, either way: 60 px at the usual 120, as far as a pose's own Lift goes. */
 export const LIMIT = { file: 64e6, image: 8e6, frames: 120, name: 64, lines: 64, line: 300, kit: 4000, lift: .5 };
 const IMAGE = /^data:image\/(png|webp|jpeg|gif);base64,[A-Za-z0-9+/]+={0,2}$/;
+const AVIF = /^data:image\/avif;base64,[A-Za-z0-9+/]+={0,2}$/;
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const KIT: Record<keyof Kit, readonly string[] | 0> = { mode: ['tags', 'text'], appearance: 0, personality: 0, quality: 0, styleTags: 0, styleText: 0 };
 
@@ -21,6 +33,7 @@ function only(o: unknown, names: readonly string[], what: string): Fields {
 function num(v: unknown, lo: number, hi: number, what: string): number { if (typeof v !== 'number' || !Number.isFinite(v) || v < lo || v > hi) return bad(what + ' is out of range'); return v; }
 function str(v: unknown, max: number, what: string): string { if (typeof v !== 'string' || v.length > max) return bad(what + ' is not a short string'); return v; }
 function image(v: unknown, what: string): string { if (typeof v !== 'string' || v.length > LIMIT.image || !IMAGE.test(v)) return bad(what + ' is not an image'); return v; }
+function avif(v: unknown, what: string): string { if (typeof v !== 'string' || v.length > LIMIT.image || !AVIF.test(v)) return bad(what + ' is not an animated AVIF'); return v; }
 
 function bb(b: unknown, what: string): ContentBox {
   const f = only(b, ['x0', 'y0', 'x1', 'y1'], what);
@@ -29,17 +42,44 @@ function bb(b: unknown, what: string): ContentBox {
   return o;
 }
 type ImageCheck = (v: unknown, what: string) => string;
+/* What counts as a picture, and as a pose's animation: none before version 3. */
+interface Kinds { img: ImageCheck; anim: ImageCheck | null }
 function frame(v: unknown, what: string, img: ImageCheck): Frame { const f = only(v, ['src', 'bb'], what); return { src: img(f.src, what), bb: bb(f.bb, what + ' box') }; }
+/* A frame of a pose with `anim`: which of its n pictures, and its own box. It has no picture of its
+   own, so its src is '': the AVIF is held once, by the pose, and nothing copies it per frame. */
+function animFrame(v: unknown, what: string, a: Anim): Frame {
+  const f = only(v, ['at', 'bb'], what);
+  if (!Number.isInteger(f.at)) return bad(what + ' is out of range');
+  return { src: '', at: num(f.at, 0, a.n - 1, what), bb: bb(f.bb, what + ' box') };
+}
+function anim(v: unknown, what: string, check: ImageCheck): Anim {
+  const a = only(v, ['src', 'n'], what);
+  const src = check(a.src, what);
+  if (!Number.isInteger(a.n)) return bad(what + ' is out of range');
+  return { src, n: num(a.n, 1, LIMIT.frames, what) };
+}
 function ref(v: unknown): ImageRef {
   const r = only(v, ['ow', 'oh', 'w', 'h', 'cx', 'by', 'side'], 'ref');
   const n = (x: unknown) => num(x, -1e5, 1e5, 'ref'); /* a sticker's ow and oh are -1 */
   return { ow: n(r.ow), oh: n(r.oh), w: n(r.w), h: n(r.h), cx: n(r.cx), by: n(r.by), side: n(r.side) };
 }
-function pose(key: string, v: unknown, img: ImageCheck): Pose {
+function pose(key: string, v: unknown, k: Kinds): Pose {
   if (!Object.prototype.hasOwnProperty.call(POSE, key)) bad('unknown pose: ' + key);
-  const p = only(v, ['frames', 'fps', 'scale'], key);
+  const p = only(v, k.anim ? ['frames', 'fps', 'scale', 'anim'] : ['frames', 'fps', 'scale'], key);
   if (!Array.isArray(p.frames) || p.frames.length > LIMIT.frames) return bad(key + ' has too many frames');
-  const o: Pose = { frames: p.frames.map((f, i) => frame(f, `${key} frame ${i + 1}`, img)) };
+  let o: Pose;
+  if (p.anim !== undefined) {
+    const a = anim(p.anim, key + ' animation', k.anim!);
+    /* each frame a picture of the AVIF ({at, bb}) or one of its own ({src, bb}): the Maker adds its own
+       beside an AVIF's without re-encoding anything */
+    o = { frames: p.frames.map((f, i) => isObject(f) && 'at' in f ? animFrame(f, `${key} frame ${i + 1}`, a) : frame(f, `${key} frame ${i + 1}`, k.img)) };
+    if (!o.frames.some(f => f.at !== undefined)) bad(key + ' has an animation no frame uses');
+    if (p.fps !== undefined) o.fps = num(p.fps, .1, 60, key + ' speed');
+    if (p.scale !== undefined) o.scale = num(p.scale, .05, 10, key + ' scale');
+    o.anim = a;
+    return o;
+  }
+  o = { frames: p.frames.map((f, i) => frame(f, `${key} frame ${i + 1}`, k.img)) };
   if (p.fps !== undefined) o.fps = num(p.fps, .1, 60, key + ' speed');
   if (p.scale !== undefined) o.scale = num(p.scale, .05, 10, key + ' scale');
   return o;
@@ -82,8 +122,10 @@ function signature(v: unknown): Signature {
   return o;
 }
 
-/* Rebuilds a buddy field by field, so nothing unchecked survives. `img` is what counts as an image. */
-export function check(v: unknown, img: ImageCheck = image): Buddy {
+/* Rebuilds a buddy field by field, so nothing unchecked survives. `img` is what counts as an image, and
+   `anim` what counts as a pose's animation: null for a file of version 1 or 2, which can't have one. */
+export function check(v: unknown, img: ImageCheck = image, animated: ImageCheck | null = avif): Buddy {
+  const k: Kinds = { img, anim: animated };
   const b = only(v, ['character', 'name', 'size', 'lift', 'faces', 'base', 'ref', 'poses', 'lines', 'kit', 'signature'], 'buddy');
   const o: Buddy = { base: frame(b.base, 'main image', img), poses: {} };
   if (b.character !== undefined) { if (typeof b.character !== 'string' || !ID.test(b.character)) return bad('character is not an id'); o.character = b.character; }
@@ -94,7 +136,7 @@ export function check(v: unknown, img: ImageCheck = image): Buddy {
   if (b.ref !== undefined) o.ref = ref(b.ref);
   if (b.poses !== undefined) {
     if (!isObject(b.poses)) return bad('poses must be an object');
-    for (const [k, p] of Object.entries(b.poses)) o.poses[k as PoseKey] = pose(k, p, img);
+    for (const [key, p] of Object.entries(b.poses)) o.poses[key as PoseKey] = pose(key, p, k);
   }
   if (b.lines !== undefined) o.lines = lines(b.lines);
   if (b.kit !== undefined) o.kit = kit(b.kit);
@@ -104,24 +146,45 @@ export function check(v: unknown, img: ImageCheck = image): Buddy {
 
 export const newCharacter = () => 'c' + Math.random().toString(36).slice(2, 12) + Math.random().toString(36).slice(2, 12);
 
-function envelope(text: string) {
+/* A whole version above this app's is a newer app's file, and says so: the person can update. */
+function envelope(text: string): Fields & { version: 1 | 2 | 3 } {
   if (typeof text !== 'string' || text.length > LIMIT.file) bad('too big');
-  const d = only(JSON.parse(text), ['app', 'version', 'buddy'], 'file');
-  if (d.app !== 'desktop-buddies') bad('not a buddy file');
-  if (d.version !== 1 && d.version !== VERSION) bad('unknown version');
-  return d;
+  /* who made it and which version first: a newer app's file may have fields this one doesn't know */
+  const v: unknown = JSON.parse(text);
+  if (!isObject(v)) return bad('file must be an object');
+  if (v.app !== 'desktop-buddies') bad('not a buddy file');
+  if (v.version !== 1 && v.version !== 2 && v.version !== 3) bad(Number.isSafeInteger(v.version) && (v.version as number) > VERSION ? 'newer version' : 'unknown version');
+  return only(v, ['app', 'version', 'buddy'], 'file') as Fields & { version: 1 | 2 | 3 };
 }
 
 /* A checked buddy from a file's text. Throws if it isn't one. Version 1 files upgrade here. */
 export function read(text: string): Buddy {
   const d = envelope(text);
-  const buddy = check(d.buddy);
-  if (!buddy.character) { if (d.version === VERSION) bad('no character'); buddy.character = newCharacter(); }
+  const buddy = check(d.buddy, image, d.version >= 3 ? avif : null);
+  if (!buddy.character) { if (d.version >= 2) bad('no character'); buddy.character = newCharacter(); }
   return buddy;
 }
+/* The buddy as a file holds her: a frame of the AVIF is only its `at` and box (a preview `src` a page
+   gave it in memory is never written), and a frame of its own is its `src` and box. */
+function filed(b: Buddy): Buddy {
+  const poses: Buddy['poses'] = {};
+  for (const [key, p] of Object.entries(b.poses) as [PoseKey, Pose][]) {
+    if (!p.anim) { poses[key] = p; continue; }
+    const a = p.anim;
+    poses[key] = { ...p, frames: p.frames.map((f, i) => {
+      if (f.at === undefined) return { src: f.src, bb: f.bb };
+      if (!Number.isInteger(f.at) || f.at < 0 || f.at >= a.n) bad(`${key} frame ${i + 1} is not part of its animation`);
+      return { at: f.at, bb: f.bb } as unknown as Frame;
+    }) };
+  }
+  return { ...b, poses };
+}
+/* Her as a file has her, as a plain object: what a store keeps, and what's compared with the disk. */
+export const forFile = (b: Buddy): Buddy => versionOf(b) < 3 ? b : filed(b);
 export function write(pet: Buddy & { id?: string }): string {
   const { id, ...buddy } = pet;
-  return JSON.stringify({ app: 'desktop-buddies', version: VERSION, buddy });
+  const version = versionOf(buddy);
+  return JSON.stringify({ app: 'desktop-buddies', version, buddy: version < 3 ? buddy : filed(buddy) });
 }
 
 /* What a buddy is saved as. Windows reads the part after the last dot, so only `.buddy` can have
@@ -141,10 +204,12 @@ export interface Unpacked { manifest: string; images: ImageFile[] }
 declare function atob(s: string): string;
 declare function btoa(s: string): string;
 const EXT = { png: 'png', webp: 'webp', jpeg: 'jpg', gif: 'gif' };
-const MIME: Record<string, string> = { png: 'png', webp: 'webp', jpg: 'jpeg', gif: 'gif' };
+const MIME: Record<string, string> = { png: 'png', webp: 'webp', jpg: 'jpeg', gif: 'gif', avif: 'avif' };
 const IMAGE_FILE = /^[a-z0-9_-]{1,80}\.(png|webp|jpg|gif)$/;
+const AVIF_FILE = /^[a-z0-9_-]{1,80}\.avif$/;
 
 function imageFile(v: unknown, what: string): string { if (typeof v !== 'string' || !IMAGE_FILE.test(v)) return bad(what + ' is not an image file'); return v; }
+function avifFile(v: unknown, what: string): string { if (typeof v !== 'string' || !AVIF_FILE.test(v)) return bad(what + ' is not an animated AVIF file'); return v; }
 function toBytes(data: string): Uint8Array {
   const bin = atob(data), out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
@@ -155,12 +220,18 @@ function toData(bytes: Uint8Array): string {
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(bin);
 }
-/* Every frame in a buddy, named for where it is. */
-function frames(b: Buddy): [string, Frame][] {
-  const out: [string, Frame][] = [['base', b.base]];
-  for (const [key, p] of Object.entries(b.poses)) p.frames.forEach((f, i) => out.push([`${key}-${i}`.toLowerCase(), f]));
+/* Every picture in a buddy, named for where it is: each frame, or a pose's one animation in place of
+   its frames. */
+type Picture = [string, { src: string }, 'image' | 'anim'];
+function frames(b: Buddy): Picture[] {
+  const out: Picture[] = [['base', b.base, 'image']];
+  for (const [key, p] of Object.entries(b.poses)) {
+    if (p.anim) out.push([`${key}-anim`.toLowerCase(), p.anim, 'anim']);
+    p.frames.forEach((f, i) => { if (f.at === undefined) out.push([`${key}-${i}`.toLowerCase(), f, 'image']); });
+  }
   return out;
 }
+
 const copy = (b: Buddy): Buddy => JSON.parse(JSON.stringify(b)) as Buddy;
 
 /* The format the bytes are, whatever a file declared. The native shell only serves these four,
@@ -175,29 +246,51 @@ function format(b: Uint8Array): keyof typeof EXT | null {
 }
 
 /* Refuses an image whose bytes aren't one of the four, and names each file for what it really is:
-   a `.png` that's really webp is a fair upload. The same image used twice is one file. */
+   a `.png` that's really webp is a fair upload. The same image used twice is one file. An animation
+   must pass the AVIF header walk, so one too big to decode never reaches the library, and every pose
+   that uses it must say the count it holds. A buddy with an animation (format 3, new, so nothing
+   older is refused) is held to the validator's caps whole: every picture's header walked, and all of
+   them, stills and animations, within CAPS.totalPixels. */
 export function unpack(buddy: Buddy): Unpacked {
-  const b = copy(buddy), names = new Map<string, string>(), images: ImageFile[] = [];
-  for (const [name, f] of frames(b)) {
+  const b = copy(buddy), names = new Map<string, string>(), images: ImageFile[] = [], heads = new Map<string, number>();
+  const animated = Object.values(b.poses).some(p => p.anim);
+  let pixels = 0;
+  for (const [name, f, kind] of frames(b)) {
     let file = names.get(f.src);
     if (!file) {
-      const bytes = toBytes(f.src.slice(f.src.indexOf(',') + 1)), type = format(bytes);
-      if (!type) return bad(name + ' is not a png, webp, jpeg or gif');
-      file = `${name}.${EXT[type]}`;
+      const bytes = toBytes(f.src.slice(f.src.indexOf(',') + 1));
+      if (kind === 'anim') {
+        let h;
+        try { h = avifHeader(bytes); } catch (e) { if (e instanceof AvifProblem) return bad(`${name} is not an animated AVIF this app can play: ${e.message}`); throw e; }
+        heads.set(f.src, h.frames);
+        pixels += h.width * h.height * h.frames;
+        file = `${name}.avif`;
+      } else {
+        const type = format(bytes);
+        if (!type) return bad(name + ' is not a png, webp, jpeg or gif');
+        if (animated) {
+          try { const h = imageHeader(bytes); pixels += h.width * h.height * h.frames; }
+          catch (e) { if (e instanceof Bad) return bad(`${name} is not a picture this app can read: ${e.message}`); throw e; }
+        }
+        file = `${name}.${EXT[type]}`;
+      }
       names.set(f.src, file);
       images.push({ name: file, bytes });
     }
+    /* the same AVIF in two poses is one file, and each pose's count is checked against it */
+    if (kind === 'anim' && heads.get(f.src) !== (f as Anim).n) return bad(`${name} is not an animated AVIF this app can play: it says ${(f as Anim).n} pictures but holds ${heads.get(f.src)}`);
     f.src = file;
   }
+  if (pixels > CAPS.totalPixels) return bad('too many pixels');
   return { manifest: write(b), images };
 }
 /* A checked buddy from a manifest, with `src` still the file names. */
 export function readManifest(text: string): Buddy {
-  const buddy = check(envelope(text).buddy, imageFile);
+  const d = envelope(text), buddy = check(d.buddy, imageFile, d.version >= 3 ? avifFile : null);
   if (!buddy.character) bad('no character');
   return buddy;
 }
-/* The buddy as one portable thing again. Throws if an image is missing. */
+/* The buddy as one portable thing again, every byte as it was. Throws if an image is missing. */
 export function pack(manifest: string, image: (name: string) => Uint8Array | undefined): Buddy {
   const b = readManifest(manifest);
   for (const [, f] of frames(b)) {
@@ -205,7 +298,7 @@ export function pack(manifest: string, image: (name: string) => Uint8Array | und
     if (!bytes) return bad('missing image ' + f.src);
     f.src = `data:image/${MIME[f.src.split('.').pop()!]};base64,${toData(bytes)}`;
   }
-  return check(b);
+  return check(filed(b));
 }
 /* The image files a manifest's buddy names, once each. */
 export const imageNames = (buddy: Buddy) => [...new Set(frames(buddy).map(([, f]) => f.src))];

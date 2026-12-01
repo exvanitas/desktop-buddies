@@ -47,15 +47,16 @@ export function createRoster(s: Session, deps: MakerDeps) {
   return {
     addPet, addFromSrc,
     async addSample(kind: SampleKind) { return addPet(await samples.build(kind)); },
-    select(id: string) { s.selected = id; s.openPose = null; all(); },
+    select(id: string) { return s.choose(id); },
     /* Undo for buddies just made: they go, and whoever was open before is again, if she's still here. */
     takeBack(ids: string[], open: string | null) {
       const S = s.state, gone = new Set(ids);
       const going = S.pets.filter(p => gone.has(p.id)); if (!going.length) return;
       deps.store.takeBack?.(going);
       S.pets = S.pets.filter(p => !gone.has(p.id));
-      s.selected = S.pets.some(p => p.id === open) ? open : S.pets[0] ? S.pets[0].id : null; s.openPose = null;
+      s.selected = null; s.openPose = null;
       s.save(true); all();
+      void s.choose(S.pets.some(p => p.id === open) ? open : S.pets[0] ? S.pets[0].id : null);
     },
     /* Undo for a new main image: hers as it was, if she's still here. */
     restoreMain(p: MakerBuddy, frame: Frame, ref: ImageRef | undefined) {
@@ -66,7 +67,8 @@ export function createRoster(s: Session, deps: MakerDeps) {
     /* the selected buddy */
     remove() {
       const p = s.current(); if (!p) return;
-      s.state.pets = s.state.pets.filter(x => x.id !== p.id); s.selected = s.state.pets[0] ? s.state.pets[0].id : null; s.openPose = null; s.save(true); all();
+      s.state.pets = s.state.pets.filter(x => x.id !== p.id); s.selected = null; s.openPose = null; s.save(true); all();
+      void s.choose(s.state.pets[0] ? s.state.pets[0].id : null);
     },
     setName(name: string) { const p = s.current(); if (!p || typeof name !== 'string' || name.length > LIMIT.name) return; p.name = name; s.save(); field(); },
     setSize(size: number) { const p = s.current(); if (!p || !(size >= SIZE.min && size <= SIZE.max)) return; p.size = size; s.save(); field(); },

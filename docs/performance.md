@@ -71,6 +71,9 @@ The baseline found the app busy with nothing to show, and the app now isn't:
 
 Run locally, the world (host and engine, three buddies, on the sample) holds no memory over four simulated hours: 13.3 MB after a full collection at the start, 14.0 MB at the end, flat after the first hour. So the renderer's creep is the heap growing with garbage, not a leak in the world's code. Paused, the world made 330 MB of garbage in 15 minutes before, about none now; walking, about 11% less. The frames sent are the same, at the same ticks: an old and a new host over half an hour of walking, a drop and a line sent the same frames. The next 120-minute run measures what's left.
 
+### Format 3 poses
+The `avif` state is `walking` with Olive in format 3 (`fixtures/olive-avif.json`): her poses of two or more pictures are animated AVIF, which the overlay decodes once per pose with ImageDecoder, one pose at a time, and keeps in a cache of up to 64 MB of pictures, a decode's whole size reserved before it starts, never letting go of a pose on show, and cancelling a decode no buddy wants any more. A buddy flagged off, or a hidden overlay, keeps no decoded pose at all (`packages/view/src/anim.ts`). A pose is decoded when it's first wanted, not on every frame, and a picture is drawn only when it changes, as an `<img>` is, so wakeups shouldn't move; memory is the cache. Its budgets start at walking's until its own 120-minute baseline.
+
 ### Budgets
 
 `apps/desktop/shell-check/soak-budgets.json`, set from the baseline:

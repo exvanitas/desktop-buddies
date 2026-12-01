@@ -6,7 +6,7 @@ import { createWorld } from './web-host';
 
 /* images are stored once in `imgs`; frames point at them by index */
 export type PackedFrame = Omit<Frame, 'src'> & { src: number };
-export type PackedPose = Omit<Pose, 'frames'> & { frames: PackedFrame[] };
+export type PackedPose = Omit<Pose, 'frames' | 'anim'> & { frames: PackedFrame[]; anim?: { src: number; n: number } };
 export type PackedBuddy = Omit<BuddyData, 'base' | 'poses'> & { base: PackedFrame; poses: Partial<Record<PoseKey, PackedPose>> };
 export interface PlayerData { imgs: string[]; pets: PackedBuddy[]; bubbles: boolean; names: boolean; chatter: Chatter }
 
@@ -15,10 +15,11 @@ export function start(DATA: PlayerData) {
   const root = document.getElementById('root')!;
   if (location.hash === '#transparent') document.documentElement.classList.add('clear');
   const uid = () => 'b' + Math.random().toString(36).slice(2, 9);
-  const unpack = (f: PackedFrame): Frame => ({ ...f, src: DATA.imgs[f.src]! });
+  /* a frame of the pose's AVIF has no picture of its own (src -1) */
+  const unpack = (f: PackedFrame): Frame => ({ ...f, src: f.src < 0 ? '' : DATA.imgs[f.src]! });
   const buddies: Buddy[] = DATA.pets.map(p => ({
     ...p, base: unpack(p.base),
-    poses: Object.fromEntries(Object.entries(p.poses || {}).map(([k, ps]) => [k, { ...ps, frames: ps.frames.map(unpack) }]))
+    poses: Object.fromEntries(Object.entries(p.poses || {}).map(([k, ps]) => [k, { ...ps, frames: ps.frames.map(unpack), ...(ps.anim ? { anim: { ...ps.anim, src: DATA.imgs[ps.anim.src]! } } : {}) }]))
   }));
   const fresh = (): BuddyData[] => buddies.map(p => Object.assign({}, p, { id: uid() }));
   let pets = fresh();

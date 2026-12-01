@@ -17,21 +17,33 @@ const N = 64, KEPT = 1024, masks = new Map<string, Mask>();
 /* Where a mask that couldn't load is said: the overlay's log. */
 let note = (_: string) => {};
 export const noteWith = (f: (line: string) => void) => { note = f; };
+/* Format 3 frames have no URL to load: the view's decoded picture is the mask's, once it's there. */
+let picture: (src: string) => CanvasImageSource | null = () => null;
+export const pictureWith = (f: typeof picture) => { picture = f; };
+const AVIF = /\.avif#\d+$/;
+function fill(m: Mask, from: CanvasImageSource) {
+  const c = document.createElement('canvas'); c.width = c.height = N;
+  const x = c.getContext('2d', { willReadFrequently: true })!; x.drawImage(from, 0, 0, N, N);
+  const d = x.getImageData(0, 0, N, N).data;
+  for (let i = 0; i < N * N; i++) m.a[i] = d[i * 4 + 3]! > 40 ? 1 : 0;
+  m.ready = true;
+}
 export function make(src: string) {
   const had = masks.get(src);
   if (had && (had.failed === null || performance.now() - had.failed < FAILED_MS)) return had;
   if (had) masks.delete(src);
   const m: Mask = { ready: false, failed: null, a: new Uint8Array(N * N) };
+  if (AVIF.test(src)) {
+    /* not kept until its picture is in, so the next ask looks again */
+    const p = picture(src);
+    if (!p) return m;
+    fill(m, p);
+  }
   if (masks.size >= KEPT) masks.delete(masks.keys().next().value!);
   masks.set(src, m);
+  if (m.ready) return m;
   const im = new Image();
-  im.onload = () => {
-    const c = document.createElement('canvas'); c.width = c.height = N;
-    const x = c.getContext('2d', { willReadFrequently: true })!; x.drawImage(im, 0, 0, N, N);
-    const d = x.getImageData(0, 0, N, N).data;
-    for (let i = 0; i < N * N; i++) m.a[i] = d[i * 4 + 3]! > 40 ? 1 : 0;
-    m.ready = true;
-  };
+  im.onload = () => fill(m, im);
   /* Once per URL a period at most, since that's how often it's tried. */
   im.onerror = () => { m.failed = performance.now(); note(`mask couldn't load ${src}, next try in ${FAILED_MS} ms`); };
   im.src = src;

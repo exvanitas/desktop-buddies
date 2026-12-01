@@ -4,6 +4,9 @@
 import { fromShimeji } from '@buddies/art';
 import { outlineOfImage } from '@buddies/art/outline-canvas';
 import { write, type Buddy } from '@buddies/buddy-file';
+import { checkRamp } from '@buddies/test-support/ramp';
+import { decodeAvif } from '@buddies/view/anim';
+import RAMP_URL from '../../../packages/test-support/fixtures/ramp.avif?inline';
 import { fromFile, type Handed } from '../src/handed';
 import type { BuddyRow, HubState } from '../src/manager-api';
 import { createManagerClient } from '../src/manager-client';
@@ -45,6 +48,18 @@ const smallBuddy = async (character: string, name: string): Promise<string> => {
   const buddy: Buddy = { character, name, base: { src: url, bb: { x0: 0, y0: 0, x1: 1, y1: 1 } }, poses: {} };
   return write(buddy);
 };
+
+/* fixtures/ramp.avif, and a buddy whose Walk is it: 8 pictures, shown first, last, then the fourth */
+const rampBytes = () => Uint8Array.from(atob(RAMP_URL.slice(RAMP_URL.indexOf(',') + 1)), c => c.charCodeAt(0));
+function rampBuddy() {
+  const bb = { x0: 0, y0: 0, x1: 1, y1: 1 }, still = `data:image/png;base64,${btoa(String.fromCharCode(...PNG_1PX))}`;
+  const buddy: Buddy = { character: 'probe-ramp', name: 'Ramp', base: { src: still, bb }, poses: {
+    walk: { frames: [0, 7, 3].map(at => ({ src: '', at, bb })), fps: 8, anim: { src: `data:image/avif;base64,${RAMP_URL.slice(RAMP_URL.indexOf(',') + 1)}`, n: 8 } }
+  } };
+  return write(buddy);
+}
+/* a 1 x 1 PNG, for her main image */
+const PNG_1PX = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 11, 73, 68, 65, 84, 120, 156, 99, 248, 15, 4, 0, 9, 251, 3, 253, 251, 94, 107, 43, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130];
 
 const sheet = () => document.querySelector<HTMLElement>('.st');
 async function looked(what: string, f: () => unknown) {
@@ -132,6 +147,18 @@ async function first() {
   check('shimeji', !!shime[0]?.ok && await until('Mochi listed', s2 => s2.buddies.some(b => b.name === 'Mochi')), shime);
   const none = await client.importFiles([handed('readme.txt', 'x', 'Empty/readme.txt')]);
   check('shimeji_refused', !none[0]!.ok && none[0]!.failure.why === 'No shime1.png in that folder.', none);
+
+  /* Format 3 in WebView2: our test animation decodes here with the page's own ImageDecoder, each
+     picture with its colour and its alpha. Then a buddy whose Walk is that AVIF, called out: an
+     overlay plays it once before the world gets it, and says so in the log, which smoke.ps1 reads. */
+  const pics = await decodeAvif(rampBytes()).catch((e: unknown) => String(e));
+  const decoded = typeof pics === 'string' ? { ok: false, error: pics } : checkRamp(pics);
+  check('avif_decode', decoded.ok, decoded);
+  const anim = await client.importFiles([handed('ramp.buddy', rampBuddy())]);
+  check('avif_import', !!anim[0]?.ok && await until('ramp listed', () => !!row('probe-ramp')), anim);
+  check('avif_call', (await client.call('probe-ramp')).ok && await until('ramp out', () => row('probe-ramp')?.status === 'out'));
+  await pause(4000);
+  check('avif_delete', (await client.deleteBuddy('probe-ramp', row('probe-ramp')!.rev)).ok && await until('ramp gone', () => !row('probe-ramp')));
 
   /* The driver answers the dialog. */
   void say('STEP dialog cancel');

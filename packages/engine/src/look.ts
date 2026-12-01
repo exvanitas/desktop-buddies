@@ -9,7 +9,8 @@ import { BUBBLE, bubbleSize, type Voice } from './voice';
 import { bodyOf, type BodyParts, type ParticleKind, type ParticleOptions, type PetFrame, type Viewport, type WorldState } from './world';
 
 /* a pose worked out through its fallbacks */
-interface Resolved { key: PoseKey | null; frames: ImageFrame[]; fps: number; scale: number; bb: ContentBox; exact: boolean; custom: boolean }
+/* `anim`: a format 3 pose's AVIF, which its frames point into by `at` */
+interface Resolved { key: PoseKey | null; frames: ImageFrame[]; fps: number; scale: number; bb: ContentBox; exact: boolean; custom: boolean; anim?: string }
 
 const clamp = (n: number, a: number, b: number) => Math.min(b, Math.max(a, n));
 /* A pose under this share of her standing height is down. Seated art measures 62 to 86% of standing,
@@ -46,7 +47,7 @@ export function createLook(world: WorldState, me: Character, P: PetState, { bubb
       if (p && p.frames && p.frames.length) {
         let bb: ContentBox | null = null;
         for (const f of p.frames) bb = union(bb, f.bb);
-        r = { key: k as PoseKey, frames: p.frames, fps: p.fps || 6, scale: p.scale || 1, bb: bb!, exact: false, custom: false };
+        r = { key: k as PoseKey, frames: p.frames, fps: p.fps || 6, scale: p.scale || 1, bb: bb!, exact: false, custom: false, ...(p.anim ? { anim: p.anim.src } : {}) };
         break;
       }
       const slot: { fb: string | null } | undefined = POSE[k as PoseKey];
@@ -68,7 +69,8 @@ export function createLook(world: WorldState, me: Character, P: PetState, { bubb
     else if (once) fi = Math.min(Math.floor(P.t * r.fps / 60), r.frames.length - 1);
     else fi = Math.floor(P.t * r.fps / 60) % r.frames.length;
     const f = r.frames[fi]!;
-    drawn.src = f.src;
+    /* a format 3 frame is its pose's AVIF and which picture: anim.ts in the view draws it */
+    drawn.src = f.at === undefined || !r.anim ? f.src : `${r.anim}#${f.at}`;
     const Sz = me.size * r.scale, bb = r.bb;
     /* Poses line up on the middle of their pictures, as the art pipeline lines them up, so art that
        reaches out to one side doesn't move her body. A main image whose art isn't in the middle of its

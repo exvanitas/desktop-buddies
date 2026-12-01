@@ -76,7 +76,8 @@ export function createPoses(s: Session, deps: MakerDeps) {
     const to = Math.min(r.max, Math.max(r.min, Math.round(px)));
     if (to === e.at) return false;
     const y1 = bottomsAt(e, to);
-    ps.frames.forEach((f, i) => { ps.frames[i] = { src: f.src, bb: { x0: f.bb.x0, y0: f.bb.y0, x1: f.bb.x1, y1: y1[i]! } }; });
+    /* a frame of the pose's AVIF stays one: its `at` goes with it */
+    ps.frames.forEach((f, i) => { ps.frames[i] = { ...f, bb: { x0: f.bb.x0, y0: f.bb.y0, x1: f.bb.x1, y1: y1[i]! } }; });
     e.frames = [...ps.frames]; e.at = to;
     edits.set(ps, e);
     return true;
@@ -86,7 +87,8 @@ export function createPoses(s: Session, deps: MakerDeps) {
   /* Freshly cut frames were measured as they were cut. */
   const seed = (frames: Frame[]) => { for (const f of frames) bottoms.set(f.src, f.bb.y1); };
   async function measure(frames: Frame[]) {
-    for (const src of new Set(frames.map(f => f.src))) if (!bottoms.has(src)) bottoms.set(src, await art.bottomOf(src));
+    /* an AVIF frame not shown yet has no picture to measure */
+    for (const src of new Set(frames.map(f => f.src))) if (src && !bottoms.has(src)) bottoms.set(src, await art.bottomOf(src));
   }
 
   return {
@@ -129,6 +131,8 @@ export function createPoses(s: Session, deps: MakerDeps) {
       const F = p.poses[key]?.frames; if (!F || !F[i]) return;
       F.splice(i, 1);
       if (!F.length) delete p.poses[key];
+      /* the last frame of its AVIF gone: the pose is its own pictures now */
+      else if (p.poses[key]!.anim && !F.some(f => f.at !== undefined)) delete p.poses[key]!.anim;
       s.save(true); poses(p);
     },
     /* Lift, for a view: null until measureLift has read the art. */
@@ -152,7 +156,7 @@ export function createPoses(s: Session, deps: MakerDeps) {
       const keys = (Object.keys(p.poses) as PoseKey[]).filter(k => p.poses[k]!.frames.length);
       if (!keys.length) return toast('No pose frames yet');
       toast('Measuring…'); let n = 0;
-      for (const k of keys) { const m = await art.matchScale(p.base, p.poses[k]!.frames); if (m) { p.poses[k]!.scale = +(m * (AREA_ADJ[k] || 1)).toFixed(3); n++; } }
+      for (const k of keys) { const shown = p.poses[k]!.frames.filter(f => f.src); if (!shown.length) continue; const m = await art.matchScale(p.base, shown); if (m) { p.poses[k]!.scale = +(m * (AREA_ADJ[k] || 1)).toFixed(3); n++; } }
       s.save(true); s.changed({ scope: 'all' }); toast(`Matched ${n} pose${n === 1 ? '' : 's'} to the main image · fine-tune any with its Scale slider`);
     }
   };
