@@ -3,7 +3,7 @@
    never holds anything else, a page can keep what it has loaded, and a save leaves alone what's
    already there. */
 import { MANIFEST, imageNames, located, pack, read, readManifest, unpack, write, type Buddy } from '@buddies/buddy-file';
-import { addressed } from './addressed';
+import { addressed, checked, whole } from './addressed';
 import { errorKind } from './log-safe';
 import { inFlight } from './in-flight';
 import { text, type Listed, type Shell } from './shell';
@@ -127,7 +127,9 @@ export function createLibrary(shell: Shell, note: (line: string) => void, now: (
       }
       t.to('listing');
       const there = await shell.dataList(home), size = new Map(there.map(e => [e.name, e.size]));
-      await t.writes([...files].filter(([name, bytes]) => size.get(name) !== bytes.length), ([name, bytes]) => shell.dataWrite(`${home}/${name}`, bytes));
+      /* what's missing or another size, and an AVIF whose bytes aren't its name (damaged in place) */
+      const stale = await Promise.all([...files].map(async ([name, bytes]) => size.get(name) !== bytes.length || (checked(name) && !await whole(onDisk, `${home}/${name}`))));
+      await t.writes([...files].filter((_, i) => stale[i]), ([name, bytes]) => shell.dataWrite(`${home}/${name}`, bytes));
       t.to('the manifest');
       await shell.dataWrite(`${home}/${MANIFEST}`, manifest);
       /* A WebView can hold a file open, and then Windows won't delete it. That waits for the next save. */
@@ -143,6 +145,7 @@ export function createLibrary(shell: Shell, note: (line: string) => void, now: (
   /* Where a save's time goes, step by step, and each image write's round trip. Said once it's over,
      if it took long enough to ask about, and asked for while it runs by `busy`, so a save that never
      ends can say where it is. Counts and times only. */
+  const onDisk = (path: string) => shell.dataRead(path);
   const running = new Set<{ now(): string }>();
   function trace() {
     const start = now(), steps: string[] = [], each: number[] = [], out = new Map<number, number>();
@@ -180,15 +183,16 @@ export function createLibrary(shell: Shell, note: (line: string) => void, now: (
   const busy = () => [...running].map(r => r.now());
 
   /* Is she on disk exactly as this file would put her? Images are named by their bytes, so the same
-     manifest names the same images, and each of those has to be there at its size. A file damaged
-     without changing its size isn't caught: that would take reading and hashing every image. False
-     if it can't tell. */
+     manifest names the same images, and each of those has to be there at its size; an AVIF, which a
+     page decodes, also has to be the bytes its name says. A picture damaged without changing its size
+     isn't caught: an <img> shows what it can, as it always has. False if it can't tell. */
   async function same(p: Prepared) {
     try {
       const home = `${ROOT}/${p.id}`, { manifest, files } = await named(p);
       if (text(await shell.dataRead(`${home}/${MANIFEST}`)) !== manifest) return false;
       const size = new Map((await shell.dataList(home)).map(e => [e.name, e.size]));
-      return [...files].every(([name, bytes]) => size.get(name) === bytes.length);
+      if (![...files].every(([name, bytes]) => size.get(name) === bytes.length)) return false;
+      return (await Promise.all([...files.keys()].filter(checked).map(name => whole(onDisk, `${home}/${name}`)))).every(Boolean);
     } catch { return false; }
   }
 
@@ -214,7 +218,7 @@ export function createLibrary(shell: Shell, note: (line: string) => void, now: (
      (addressed.ts): she's left as she is on disk, not opened or exported with other bytes. */
   async function packed(id: string): Promise<string> {
     const dir = `${ROOT}/${id}`, manifest = text(await shell.dataRead(`${dir}/${MANIFEST}`)), images = new Map<string, Uint8Array>();
-    for (const name of imageNames(readManifest(manifest))) images.set(name, name.endsWith('.avif') ? await addressed(p => shell.dataRead(p), `${dir}/${name}`) : await shell.dataRead(`${dir}/${name}`));
+    for (const name of imageNames(readManifest(manifest))) images.set(name, name.endsWith('.avif') ? await addressed(onDisk, `${dir}/${name}`) : await shell.dataRead(`${dir}/${name}`));
     const file = write(pack(manifest, name => images.get(name)));
     read(file);
     return file;

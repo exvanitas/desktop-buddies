@@ -31,7 +31,7 @@ export function pageIO(view: MakerView): MakerPageIO {
   return {
     shell, view, art, readImage, samples: createSamples(paper, art), buildPage: build,
     /* her AVIF poses' pictures, to show: one decode at a time on this page */
-    previews: createPreviews(bytes => avifPictures(bytes, decode)),
+    previews: createPreviews((bytes, signal) => avifPictures(bytes, decode, undefined, signal)),
     wire: broadcastWire(),
     session: Date.now().toString(36) + Math.random().toString(36).slice(2),
     boot: (window.__BUDDIES__ ?? { n: 0 }) as MakerBoot,

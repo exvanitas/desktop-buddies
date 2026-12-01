@@ -43,3 +43,24 @@ test('packed refuses a buddy whose AVIF changed on disk, so the Maker and export
   exe.files.set(avif, new Uint8Array(other));
   await assert.rejects(lib.packed('cavif'), /isn't the bytes its name says/);
 });
+
+test('an AVIF damaged in place, at the same size, isn\'t up to date, and storing her again repairs it', async () => {
+  const { exe, lib, avif } = await shelved();
+  const p = lib.prepare(write(MOCHI));
+  assert.ok(await lib.same(p), 'whole, she is up to date');
+  const other = Buffer.from(RAMP); other[other.length - 1] ^= 1;
+  exe.files.set(avif, new Uint8Array(other));
+  assert.ok(!await lib.same(p), 'the same size, other bytes: not up to date');
+  /* Replace, or a reimport of the original: the file is written again, whatever its size */
+  await lib.store(p);
+  assert.deepStrictEqual(Buffer.from(exe.files.get(avif)!), RAMP);
+  read(await lib.packed('cavif'));
+  assert.ok(await lib.same(p));
+});
+
+test('a store with every AVIF whole writes none of them again', async () => {
+  const { exe, lib, avif } = await shelved();
+  const before = exe.calls.filter(c => c.cmd === 'data_write' && c.path === avif).length;
+  await lib.store(lib.prepare(write(MOCHI)));
+  assert.strictEqual(exe.calls.filter(c => c.cmd === 'data_write' && c.path === avif).length, before);
+});

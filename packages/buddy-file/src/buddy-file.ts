@@ -125,8 +125,10 @@ function signature(v: unknown): Signature {
 }
 
 /* Rebuilds a buddy field by field, so nothing unchecked survives. `img` is what counts as an image, and
-   `anim` what counts as a pose's animation: null for a file of version 1 or 2, which can't have one. */
-export function check(v: unknown, img: ImageCheck = image, animated: ImageCheck | null = avif): Buddy {
+   `anim` what counts as a pose's animation: null for a file of version 1 or 2, which can't have one.
+   `walk`: each AVIF data URL's header walked and its count held to its poses' (walked()); off only for
+   the validator, which walks them itself and reports each by name. */
+export function check(v: unknown, img: ImageCheck = image, animated: ImageCheck | null = avif, walk = animated === avif): Buddy {
   const k: Kinds = { img, anim: animated };
   const b = only(v, ['character', 'name', 'size', 'lift', 'faces', 'base', 'ref', 'poses', 'lines', 'kit', 'signature'], 'buddy');
   const o: Buddy = { base: frame(b.base, 'main image', img), poses: {} };
@@ -143,7 +145,24 @@ export function check(v: unknown, img: ImageCheck = image, animated: ImageCheck 
   if (b.lines !== undefined) o.lines = lines(b.lines);
   if (b.kit !== undefined) o.kit = kit(b.kit);
   if (b.signature !== undefined) o.signature = signature(b.signature);
+  if (walk) walked(o);
   return o;
+}
+/* Each AVIF a file carries, walked as unpack() and the validator walk it, and holding as many pictures
+   as every pose that uses it says: a frame can't point past what's there. Once per AVIF. */
+function walked(b: Buddy) {
+  const held = new Map<string, number>();
+  for (const [key, p] of Object.entries(b.poses) as [PoseKey, Pose][]) {
+    if (!p.anim) continue;
+    const name = `${key} animation`;
+    let n = held.get(p.anim.src);
+    if (n === undefined) {
+      try { n = avifHeader(toBytes(p.anim.src.slice(p.anim.src.indexOf(',') + 1))).frames; }
+      catch (e) { if (e instanceof AvifProblem) return bad(`${name} is not an animated AVIF this app can play: ${e.message}`); throw e; }
+      held.set(p.anim.src, n);
+    }
+    if (n !== p.anim.n) bad(`${name} is not an animated AVIF this app can play: it says ${p.anim.n} pictures but holds ${n}`);
+  }
 }
 
 export const newCharacter = () => 'c' + Math.random().toString(36).slice(2, 12) + Math.random().toString(36).slice(2, 12);
@@ -160,9 +179,9 @@ function envelope(text: string): Fields & { version: 1 | 2 | 3 } {
 }
 
 /* A checked buddy from a file's text. Throws if it isn't one. Version 1 files upgrade here. */
-export function read(text: string): Buddy {
+export function read(text: string, o: { walk?: boolean } = {}): Buddy {
   const d = envelope(text);
-  const buddy = check(d.buddy, image, d.version >= 3 ? avif : null);
+  const buddy = check(d.buddy, image, d.version >= 3 ? avif : null, d.version >= 3 && o.walk !== false);
   if (!buddy.character) { if (d.version >= 2) bad('no character'); buddy.character = newCharacter(); }
   return buddy;
 }

@@ -76,12 +76,16 @@ test('at: from 0 to n - 1, whole numbers only', () => {
   assert.strictEqual(read(file(b)).poses.walk!.frames[0]!.at, 7);
 });
 
-test('n: 1 to 120, whole numbers only', () => {
+test('n: 1 to 120, whole numbers only, and what the AVIF holds', () => {
   for (const n of [0, LIMIT.frames + 1, 2.5, '8']) rejects(b => { b.poses.walk.anim.n = n; }, 'walk animation is out of range');
+  /* the field's own range, the AVIF's count aside (the validator's way) */
   const b = filed(); b.poses.walk.anim.n = LIMIT.frames;
-  assert.strictEqual(read(file(b)).poses.walk!.anim!.n, 120);
+  assert.strictEqual(read(file(b), { walk: false }).poses.walk!.anim!.n, 120);
   const one = filed(); one.poses.walk.anim.n = 1; one.poses.walk.frames = [{ at: 0, bb: box() }];
-  assert.strictEqual(read(file(one)).poses.walk!.anim!.n, 1);
+  assert.strictEqual(read(file(one), { walk: false }).poses.walk!.anim!.n, 1);
+  /* read walks the AVIF: n must be its 8, so no frame can point past what's there */
+  rejects(x => { x.poses.walk.anim.n = 9; x.poses.walk.frames[0].at = 8; }, 'walk animation is not an animated AVIF this app can play: it says 9 pictures but holds 8');
+  rejects(x => { x.poses.walk.anim.n = 7; x.poses.walk.frames = [{ at: 0, bb: box() }]; }, 'it says 7 pictures but holds 8');
 });
 
 test('frames of an animated pose: at most 120, at least one of the AVIF, each {at, bb} or {src, bb}', () => {
@@ -116,7 +120,7 @@ test('the animation is an AVIF data URL, and pictures never are', () => {
     const body = 'A'.repeat(n) + '='.repeat(p), b = filed();
     b.poses.walk.anim.src = 'data:image/avif;base64,' + body;
     let atobs = true; try { atob(body); } catch { atobs = false; }
-    let reads = true; try { read(file(b)); } catch (e) { reads = !/not an animated AVIF/.test((e as Error).message); }
+    let reads = true; try { read(file(b), { walk: false }); } catch (e) { reads = !/not an animated AVIF/.test((e as Error).message); }
     assert.strictEqual(reads, atobs, body);
   }
   rejects(b => { b.poses.stand.frames[0].src = ANIM; }, 'stand frame 1 is not an image');
@@ -126,7 +130,7 @@ test('the animation is an AVIF data URL, and pictures never are', () => {
 test('the animation is held to the image cap: at the cap passes, one over is refused', () => {
   const head = 'data:image/avif;base64,', at = (n: number) => head + 'A'.repeat(n - head.length);
   const b = filed(); b.poses.walk.anim.src = at(LIMIT.image - (LIMIT.image - head.length) % 4);
-  assert.ok(read(file(b)));
+  assert.ok(read(file(b), { walk: false }));
   rejects(x => { x.poses.walk.anim.src = at(LIMIT.image + 4 - (LIMIT.image + 4 - head.length) % 4); }, 'not an animated AVIF');
 });
 
@@ -166,7 +170,7 @@ test('on disk: the AVIF is one file, its bytes as they were, and back again', ()
   assert.strictEqual(at.poses.walk!.anim!.src, 'library/c3/walk-anim.avif');
 });
 
-test('unpack refuses an animation that fails the header walk, saying why', () => {
+test('read and unpack refuse an animation that fails the header walk, saying why', () => {
   for (const [bytes, why] of [
     [avif({ width: 4096, height: 8, frames: 2 }), /too wide|more than 2048/],
     [avif({ width: 8, height: 8, frames: 2, brand: 'avif' }), /not an animated AVIF/],
@@ -174,11 +178,13 @@ test('unpack refuses an animation that fails the header walk, saying why', () =>
     [new Uint8Array([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]), /not an animated AVIF/]
   ] as const) {
     const b = filed(); b.poses.walk.anim.src = 'data:image/avif;base64,' + Buffer.from(bytes).toString('base64');
-    assert.throws(() => unpack(read(file(b))), (e: Error) => /^walk-anim is not an animated AVIF this app can play: /.test(e.message) && why.test(e.message));
+    assert.throws(() => read(file(b)), (e: Error) => /^walk animation is not an animated AVIF this app can play: /.test(e.message) && why.test(e.message));
+    assert.throws(() => unpack(read(file(b), { walk: false })), (e: Error) => /^walk-anim is not an animated AVIF this app can play: /.test(e.message) && why.test(e.message));
   }
   /* n must be what the AVIF holds */
   const wrong = filed(); wrong.poses.walk.anim.n = 7; wrong.poses.walk.frames = [{ at: 0, bb: box() }];
-  assert.throws(() => unpack(read(file(wrong))), /walk-anim .* says 7 pictures but holds 8/);
+  assert.throws(() => read(file(wrong)), /walk animation .* says 7 pictures but holds 8/);
+  assert.throws(() => unpack(read(file(wrong), { walk: false })), /walk-anim .* says 7 pictures but holds 8/);
   /* the same walk passes our own */
   const ok = filed(); ok.poses.walk.anim.src = 'data:image/avif;base64,' + Buffer.from(avif({ width: 8, height: 8, frames: 8, alpha: true })).toString('base64');
   assert.ok(unpack(read(file(ok))));
@@ -238,7 +244,8 @@ test('a newer file says so even with fields this app has never seen', () => {
 
 test('the same AVIF in two poses: every pose must say the count it holds', () => {
   const b = filed(); b.poses.sit = { frames: [{ at: 6, bb: box() }], anim: { src: ANIM, n: 7 } };
-  assert.throws(() => unpack(read(file(b))), /sit-anim is not an animated AVIF this app can play: it says 7 pictures but holds 8/);
+  assert.throws(() => read(file(b)), /sit animation is not an animated AVIF this app can play: it says 7 pictures but holds 8/);
+  assert.throws(() => unpack(read(file(b), { walk: false })), /sit-anim is not an animated AVIF this app can play: it says 7 pictures but holds 8/);
   b.poses.sit.anim.n = 8;
   assert.strictEqual(unpack(read(file(b))).images.filter(i => i.name.endsWith('.avif')).length, 1, 'one file for both');
 });

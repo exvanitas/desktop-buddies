@@ -2,12 +2,19 @@
    shown, and whatever the Maker does, the file it writes has the AVIF's bytes as they came and every
    {at} as the edits left it. The decode is a stand-in: each AVIF's pictures named for it. */
 import assert from 'node:assert';
-import { read, write } from '@buddies/buddy-file';
+import { avifHeader, read, write } from '@buddies/buddy-file';
+import { avif } from '../../buddy-file/tests/avif-make';
 import { test } from 'vitest';
 import { createPreviews, indexedDbStore, memoryStore } from '../src';
 import { REF, file, frame, png, started } from './harness';
 
-const AVIF = (tag: string) => 'data:image/avif;base64,' + Buffer.from('avif-' + tag).toString('base64');
+/* a real AVIF of 4 pictures for each tag, told apart by its width: read walks every AVIF it takes */
+const tags: string[] = [];
+const AVIF = (tag: string) => {
+  if (!tags.includes(tag)) tags.push(tag);
+  return 'data:image/avif;base64,' + Buffer.from(avif({ width: 8 + tags.indexOf(tag), height: 8, frames: 4 })).toString('base64');
+};
+const tagOf = (bytes: Uint8Array) => tags[avifHeader(bytes).width - 8]!;
 const box = (y1 = 1) => ({ x0: 0, y0: 0, x1: 1, y1 });
 /* Walk an AVIF of 4 pictures shown 1 0 3, Stand a picture */
 const FILE = (tag = 'w', at = [1, 0, 3]) => JSON.stringify({ app: 'desktop-buddies', version: 3, buddy: {
@@ -18,7 +25,7 @@ const FILE = (tag = 'w', at = [1, 0, 3]) => JSON.stringify({ app: 'desktop-buddi
 function previews(same = false) {
   const calls: { tag: string }[] = [];
   const p = createPreviews(async bytes => {
-    const tag = Buffer.from(bytes).toString().replace(/^avif-/, '');
+    const tag = tagOf(bytes);
     calls.push({ tag });
     if (tag === 'off') throw new Error('took more than 10000 ms');
     /* `same`: every picture decodes to the same preview, as identical pictures would */
@@ -126,4 +133,14 @@ test('the web Maker\'s store keeps her as a file has her: no previews, AVIF once
   await idb.save({ pets: [p], bubbles: true, chatter: 'normal', names: true });
   const kept = (saves[0] as { pets: { poses: { walk: { frames: unknown[] } } }[] }).pets[0]!.poses.walk.frames;
   assert.deepStrictEqual(kept, [{ at: 1, bb: box() }, { at: 0, bb: box() }, { at: 3, bb: box() }]);
+});
+
+test('a decode that holds fewer pictures than the pose says is a failure: an empty slot with a note, kept as it was', async () => {
+  const pv = createPreviews(async () => Array.from({ length: 3 }, (_, i) => png(`short-${i}`)));
+  const h = await started([], { previews: pv });
+  await h.maker.importBuddy(file('mochi.buddy', 'application/octet-stream', FILE()));
+  await tick();
+  const p = h.maker.current()!;
+  assert.ok(p.poses.walk!.frames.every(f => f.src === ''));
+  assert.match(h.toasts.at(-1)!, /can't be shown here, so it's kept as it was\. it holds 3 pictures, not the 4 it says/);
 });

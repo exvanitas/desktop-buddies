@@ -287,3 +287,19 @@ test('the page\'s decoder runs one decode at a time, in order, and a failure sto
   assert.strictEqual(most, 1);
   assert.deepStrictEqual(order, ['start a', 'end a', 'start b', 'end b', 'start c', 'end c']);
 });
+
+test('a frame past what the AVIF holds is a failure, said once, and the pose falls back; never left undrawable', async () => {
+  const d = decoder(100, 4), failed: string[] = [], notes: string[] = [];
+  const cache = createAvifCache(bytes, { decode: d.decode, header: d.header, failed: k => failed.push(k), note: l => notes.push(l) });
+  cache.get('a.avif', 0); await settle(); d.release('a.avif'); await settle();
+  assert.ok(cache.get('a.avif', 3));
+  assert.strictEqual(cache.get('a.avif', 8), null);
+  await settle();
+  assert.deepStrictEqual(failed, ['a.avif']);
+  assert.ok(cache.broken('a.avif') && !cache.has('a.avif'));
+  assert.ok(notes.some(l => /a\.avif couldn't be drawn: picture 9 asked for, it holds 4/.test(l)), notes.join('\n'));
+  /* not tried again on this page */
+  assert.strictEqual(cache.get('a.avif', 0), null);
+  await settle();
+  assert.deepStrictEqual(d.started(), ['a.avif']);
+});

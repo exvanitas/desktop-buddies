@@ -53,15 +53,25 @@ export async function decodeAvif(bytes: Uint8Array, ms = DECODE_MS, each: (i: nu
 }
 
 /* One decode at a time on a page, whoever asks: the view's cache, the Maker's previews. Each waits its
-   turn, then runs as decodeAvif does, whatever the one before it did. */
-export function createDecoder(decode: typeof decodeAvif = decodeAvif): typeof decodeAvif {
-  let turn: Promise<unknown> = Promise.resolve();
-  return (bytes, ms = DECODE_MS, each, signal) => {
-    const run = () => decode(bytes, ms, each, signal);
-    const p = turn.then(run, run);
-    turn = p.catch(() => {});
-    return p;
-  };
+   turn, then runs as decodeAvif does, whatever the one before it did. One whose signal aborts while it
+   waits leaves the queue at once, and one that aborts while it runs is stopped by decodeAvif. */
+export function createDecoder(decode: typeof decodeAvif = decodeAvif) {
+  const waiting: (() => void)[] = [];
+  let running = 0;
+  const pump = () => { if (running) return; const next = waiting.shift(); if (next) next(); };
+  const queued: typeof decodeAvif = (bytes, ms = DECODE_MS, each, signal) => new Promise<ImageBitmap[]>((done, fail) => {
+    const start = () => {
+      running++;
+      decode(bytes, ms, each, signal).then(done, fail).finally(() => { running--; pump(); });
+    };
+    if (signal?.aborted) { fail(new Error('cancelled')); return; }
+    signal?.addEventListener('abort', () => { const i = waiting.indexOf(start); if (i >= 0) { waiting.splice(i, 1); fail(new Error('cancelled')); } }, { once: true });
+    waiting.push(start); pump();
+  });
+  /* what's running and waiting, for tests */
+  return Object.defineProperties(queued as typeof decodeAvif & { readonly running: number; readonly waiting: number }, {
+    running: { get: () => running }, waiting: { get: () => waiting.length }
+  });
 }
 
 /* A format 3 frame as the engine draws it: its pose's AVIF, by the name the host gave it (ending in
@@ -128,6 +138,13 @@ export function createAvifCache(bytes: (key: string) => Promise<Uint8Array>, o: 
       let e = kept.get(key);
       if (!e) { e = { pics: [], size: 0, used: 0, state: 'queued', stop: null }; kept.set(key, e); queueMicrotask(() => void next()); }
       e.used = ++clock;
+      /* a frame past what it holds can never be drawn: a failure, as a decode's is, so the pose falls back */
+      if (e.state === 'done' && at >= e.pics.length) {
+        note(`avif ${key} couldn't be drawn: picture ${at + 1} asked for, it holds ${e.pics.length}`);
+        drop(key, e); failed.add(key);
+        queueMicrotask(() => o.failed?.(key));
+        return null;
+      }
       return e.pics[at] ?? null;
     },
     /* Called as each picture arrives. */
@@ -161,8 +178,8 @@ export type AvifCache = ReturnType<typeof createAvifCache>;
    pictures are kept. They're only shown: the Maker saves her AVIF as it came. A big pose may take a
    while, and nothing is drawn meanwhile, so it has longer than playback's 2 s. */
 export const MAKER_WEBP = 0.92;
-export async function avifPictures(bytes: Uint8Array, decode: typeof decodeAvif = decodeAvif, ms = DECODE_MS * 5): Promise<string[]> {
-  const pics = await decode(bytes, ms);
+export async function avifPictures(bytes: Uint8Array, decode: typeof decodeAvif = decodeAvif, ms = DECODE_MS * 5, signal?: AbortSignal): Promise<string[]> {
+  const pics = await decode(bytes, ms, undefined, signal);
   try {
     return pics.map(p => {
       const c = document.createElement('canvas'); c.width = p.width; c.height = p.height;

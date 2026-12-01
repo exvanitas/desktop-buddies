@@ -71,7 +71,8 @@ export function validate(bytes: Uint8Array, caps: Caps = CAPS): Report {
     try { text = UTF8.decode(bytes); } catch { return stop('not-utf8', 'is not UTF-8 text'); }
     if (tooDeep(text, caps.depth)) return stop('too-deep', `nests deeper than ${caps.depth}`);
     let buddy: Buddy;
-    try { buddy = read(text); }
+    /* its AVIFs are walked below, each reported by name */
+    try { buddy = read(text, { walk: false }); }
     catch (e) {
       const why = e instanceof Error ? e.message : String(e);
       if (why === 'newer version') return stop('newer-version', 'was made by a newer Desktop Buddies than this validator knows');

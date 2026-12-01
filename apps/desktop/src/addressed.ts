@@ -9,3 +9,7 @@ export async function addressed(read: (path: string) => Promise<Uint8Array>, pat
   if (is !== name) throw new Error(`${name} on disk isn't the bytes its name says: they're ${is}`);
   return bytes;
 }
+/* Is it on disk as its name says? False if it isn't, or can't be read. */
+export const whole = (read: (path: string) => Promise<Uint8Array>, path: string) => addressed(read, path).then(() => true, () => false);
+/* The files a library checks by their bytes, not just their size: the ones a page decodes. */
+export const checked = (name: string) => name.endsWith('.avif');

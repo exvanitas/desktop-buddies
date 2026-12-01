@@ -16,6 +16,8 @@ export function createSession(deps: MakerDeps) {
   /* `unread`: the store's read failed, so what's in memory isn't all it holds, and a save would write
      over what it couldn't read. Nothing is saved until a read succeeds. */
   let saveT = 0, warned = false, unread = false;
+  /* the buddy whose previews are being decoded, and how to stop them */
+  const previewing = new Map<MakerBuddy, AbortController>();
 
   async function persist(state: MakerState) {
     if (unread) return;
@@ -67,11 +69,18 @@ export function createSession(deps: MakerDeps) {
       void session.preview(p);
     },
     /* Her AVIF poses' pictures, shown once decoded (previews.ts). A pose that can't be shown is an
-       empty slot with a note, and kept as it is: her AVIF is saved as it came. */
+       empty slot with a note, and kept as it is: her AVIF is saved as it came. Showing someone else
+       cancels hers, queued or running, so switching fast never piles decodes up; showing her again
+       while hers run just lets them run. */
     async preview(p: MakerBuddy) {
-      if (!deps.previews!.animated(p)) return;
-      const failed = await deps.previews!.show(p);
-      if (!session.state.pets.includes(p)) return;
+      for (const [q, stop] of previewing) if (q !== p) { stop.abort(); previewing.delete(q); }
+      if (!deps.previews!.animated(p) || previewing.has(p)) return;
+      const stop = new AbortController();
+      previewing.set(p, stop);
+      let failed;
+      try { failed = await deps.previews!.show(p, stop.signal); }
+      finally { if (previewing.get(p) === stop) previewing.delete(p); }
+      if (stop.signal.aborted || !session.state.pets.includes(p)) return;
       if (failed.length) toast(`${p.name || 'This buddy'}: ${failed.length === 1 ? 'a pose' : `${failed.length} poses`} can't be shown here, so ${failed.length === 1 ? "it's" : "they're"} kept as ${failed.length === 1 ? 'it was' : 'they were'}. ${failed[0]!.why}`);
       /* the world plays what's shown, and the view redraws */
       world.sync(session.state); session.changed({ scope: 'all' });

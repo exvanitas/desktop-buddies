@@ -30,7 +30,7 @@ const ctl = createWorld({ root: $('#root'), bounds: () => ({ w: desk.clientWidth
 Object.assign(window, { buddies: Object.assign(ctl, { tools: { createWorld, poseFromFile, build } }) });
 
 const art = { processBase, processFrames, matchScale, bottomOf, fromShimeji, natSort };
-const previews = createPreviews(bytes => avifPictures(bytes, decode));
+const previews = createPreviews((bytes, signal) => avifPictures(bytes, decode, undefined, signal));
 const maker = createMaker({
   store: indexedDbStore(() => indexedDB), previews, world: ctl, art, samples: createSamples(paper, art), readImage,
   exportPage: state => download(state, toast), toast,
