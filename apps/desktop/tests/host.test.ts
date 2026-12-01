@@ -61,8 +61,11 @@ test('the buddy it ships, if any, is a valid buddy file', () => {
 test('an overlay draws, hit tests, renews its lease and reads format 3 AVIFs to decode, and leaves the rest to the hub', () => {
   const page = source('../src/overlay.ts');
   assert.deepStrictEqual([...new Set([...page.matchAll(/shell\.(\w+)\(/g)].map(m => m[1]))].sort(), ['capture', 'dataRead', 'log', 'on']);
-  /* and its own marker, through its gate (gate.ts) and its store (gate-store.ts) */
-  assert.match(page, /createGate\(dataGateStore\(shell, markerOf\(boot\.n\)/);
+  /* one decode at a time, and a pose it can't draw goes back to the hub, which leaves it out */
+  assert.match(page, /decode: createDecoder\(\)/);
+  assert.match(page, /broken: src => postOnce<MenuToHub>\(\{ k: 'avif-broken', src \}, MENU_CHANNEL\)/);
+  /* and reads an AVIF only as the bytes its name says (addressed.ts) */
+  assert.match(page, /avif: key => addressed\(p => shell\.dataRead\(p\), key\)/);
   assert.deepStrictEqual([...page.matchAll(/on\('(\w+)'/g)].map(m => m[1]), ['cursor']);
   assert.ok(!/k: 'cursor'/.test(page), 'the hub feeds the world the cursor');
 });

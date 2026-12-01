@@ -2,10 +2,8 @@
    visible pixels. The hub opens it and says which monitor it has. */
 import '@buddies/view/view.css';
 import { createView } from '@buddies/view';
-import { vetAvif } from '@buddies/view/anim';
-import { avifHash, createGate } from '@buddies/view/gate';
-import { dataGateStore } from './gate-store';
-import { MARKERS, markerOf } from './vetting';
+import { createDecoder } from '@buddies/view/anim';
+import { addressed } from './addressed';
 import { createCapture } from './capture';
 import { explain, huntLine, make, noteWith, pictureWith, pointed, under } from './hit';
 import { createHold, viewport, type Area, type Message } from './host';
@@ -56,13 +54,11 @@ const TRACE_MS = 250;
   const root = document.getElementById('root')!;
   const vp = viewport(me); /* the view keeps this object, so a new place only has to change it */
   /* Format 3 poses: the AVIF's bytes from the data folder by its library path (the exe serves no .avif),
-     decoded and drawn here. The hit test's mask comes from the same decoded picture. */
-  /* Every AVIF decode on this page, vetting and playback, goes through one gate (gate.ts): one at a
-     time, never bytes turned off, bytes not passed yet only inside this overlay's marker. */
-  const gate = createGate(dataGateStore(shell, markerOf(boot.n).slice(MARKERS.length + 1), hash => postOnce<Said>({ k: 'vet-passed', hash }, MENU_CHANNEL)), { note: log });
-  const view = createView({ root, input, viewport: vp, pointerCapture: false, hover: false, avif: key => shell.dataRead(key), note: log, decode: gate.decode,
-    /* one this page can't draw is left out of the world, as an empty slot */
-    broken: src => postOnce<Said>({ k: 'vet-broken', src }, MENU_CHANNEL) });
+     only if they're the bytes its name says (addressed.ts), decoded and drawn here. The hit test's
+     mask comes from the same decoded picture. */
+  const view = createView({ root, input, viewport: vp, pointerCapture: false, hover: false, avif: key => addressed(p => shell.dataRead(p), key), note: log, decode: createDecoder(),
+    /* one this page couldn't draw is left out of the world for the run, as an empty slot */
+    broken: src => postOnce<MenuToHub>({ k: 'avif-broken', src }, MENU_CHANNEL) });
   pictureWith(view.picture);
   /* The browser's own menu has no place here. Hers does: the overlay only takes the mouse over her,
      so a right-click here is on whoever's under it, and never during a drag. */
@@ -116,15 +112,6 @@ const TRACE_MS = 250;
   world.start();
   send({ k: 'join', me, n: boot.n });
 
-  /* The hub asks one overlay to play each format 3 pose once, all of it, before the world shows it:
-     vetting.ts. The bytes come from the data folder; the decode is this page's. */
-  broadcastWire<Said>(MENU_CHANNEL).listen(m => {
-    if (m.k !== 'vet-ask' || m.n !== boot.n) return;
-    /* through the gate, and the answer names the hash of the bytes this page actually read */
-    void shell.dataRead(m.src).then(async b => ({ hash: await avifHash(b), ...await vetAvif(b, gate.decode) }), e => ({ ok: false, why: `couldn't read it: ${e}` }))
-      .then(r => { log(`vetted ${m.src}: ${r.ok ? 'plays' : r.why}`); postOnce<Said>({ k: 'vet-said', run: m.run, n: m.n, src: m.src, ask: m.ask, ...r }, MENU_CHANNEL); });
-  });
-  postOnce<Said>({ k: 'vet-ready', n: boot.n }, MENU_CHANNEL);
   await shell.on('cursor', c => {
     cursor = c;
     hold.cursor(cursor.down);

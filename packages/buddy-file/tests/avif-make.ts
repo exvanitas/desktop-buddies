@@ -23,6 +23,9 @@ export interface AvifSpec {
   tkhdVersion?: 0 | 1; tkhdPad?: number; auxl?: number; sttsCut?: boolean; edtsJunk?: boolean; secondIloc?: boolean;
   /* the still's tables: its own decoder config, its property list cut short, a reference */
   stillConfig?: number[]; ipmaCut?: boolean; iref?: { type: string; from: number; to: number };
+  /* no item locations; the still's sequence header moved into its av1C (or a copy there, of this
+     size); its pixel layout, bits per channel */
+  noIloc?: boolean; stillSeqInConfig?: boolean; stillConfigSeq?: [number, number]; pixi?: number[];
 }
 
 const ascii = (s: string) => [...s].map(c => c.charCodeAt(0));
@@ -92,14 +95,20 @@ export function avif(s: AvifSpec): Uint8Array {
   const build = (dataAt: number) => {
     const colourAt = dataAt, alphaAt = dataAt + colour.reduce((t, x) => t + x.length, 0);
     const [iw, ih] = s.still ?? [w, h];
+    /* the still is the first colour picture, or the part of it after its sequence header */
+    const seqLen = s.stillSeqInConfig && !s.noSequenceHeader ? sequenceHeader(sw, sh, s.bits ?? 8, !!s.alphaInColour).length : 0;
+    const stillAt = colourAt + (seqLen ? 2 + seqLen : 0), stillLen = colour[0]!.length - (seqLen ? 2 + seqLen : 0);
+    const configSeq = s.stillSeqInConfig ? sequenceHeader(sw, sh, s.bits ?? 8, !!s.alphaInColour) : s.stillConfigSeq ? sequenceHeader(...s.stillConfigSeq, s.bits ?? 8, !!s.alphaInColour) : [];
+    const pixi = s.pixi ? [full('pixi', 0, 0, [s.pixi.length], s.pixi)] : [];
     const meta = s.meta === false ? [] : [full('meta', 0, 0,
       full('hdlr', 0, 0, u32(0), ascii('pict'), new Array(13).fill(0)),
       full('pitm', 0, 0, u16(1)),
-      full('iloc', 0, 0, [0x44, 0x00], u16(1), u16(1), u16(0), u16(1), u32(colourAt), u32(colour[0]!.length)),
+      ...(s.noIloc ? [] : [full('iloc', 0, 0, [0x44, 0x00], u16(1), u16(1), u16(0), u16(1), u32(stillAt), u32(stillLen))]),
       ...(s.secondIloc ? [full('iloc', 0, 0, [0x44, 0x00], u16(1), u16(1), u16(0), u16(1), u32(0), u32(999999))] : []),
       full('iinf', 0, 0, u16(1), full('infe', 2, 0, u16(1), u16(0), ascii('av01'), [0])),
       ...(s.iref ? [full('iref', 0, 0, box(s.iref.type, u16(s.iref.from), u16(1), u16(s.iref.to)))] : []),
-      box('iprp', box('ipco', full('ispe', 0, 0, u32(iw), u32(ih)), box('av1C', s.stillConfig ?? [0x81, 0x08, 0x0c, 0])), full('ipma', 0, 0, u32(1), u16(1), s.ipmaCut ? [2, 0x81] : [2, 0x81, 0x02])))];
+      box('iprp', box('ipco', full('ispe', 0, 0, u32(iw), u32(ih)), box('av1C', s.stillConfig ?? [0x81, 0x08, 0x0c, 0], configSeq), ...pixi),
+        full('ipma', 0, 0, u32(1), u16(1), s.ipmaCut ? [2, 0x81] : pixi.length ? [3, 0x81, 0x02, 0x03] : [2, 0x81, 0x02])))];
     const moov = box('moov', full('mvhd', 0, 0, new Array(96).fill(0)),
       track(1, 'pict', s, w, h, n, colour.map(x => x.length), colourAt, !!s.alphaInColour),
       ...(s.alpha ? [track(2, 'auxv', s, w, h, an, alpha.map(x => x.length), alphaAt, !s.alphaInColour)] : []));

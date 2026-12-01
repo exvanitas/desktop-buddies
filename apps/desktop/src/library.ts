@@ -3,6 +3,7 @@
    never holds anything else, a page can keep what it has loaded, and a save leaves alone what's
    already there. */
 import { MANIFEST, imageNames, located, pack, read, readManifest, unpack, write, type Buddy } from '@buddies/buddy-file';
+import { addressed } from './addressed';
 import { errorKind } from './log-safe';
 import { inFlight } from './in-flight';
 import { text, type Listed, type Shell } from './shell';
@@ -209,10 +210,11 @@ export function createLibrary(shell: Shell, note: (line: string) => void, now: (
 
   /* The buddy as one portable file's text, from the files her manifest names. It goes through
      `read` first, so nothing leaves that can't come back in: repeated frames are one image on disk,
-     and can pass the limit once packed. */
+     and can pass the limit once packed. An AVIF that isn't the bytes its name says stops it
+     (addressed.ts): she's left as she is on disk, not opened or exported with other bytes. */
   async function packed(id: string): Promise<string> {
     const dir = `${ROOT}/${id}`, manifest = text(await shell.dataRead(`${dir}/${MANIFEST}`)), images = new Map<string, Uint8Array>();
-    for (const name of imageNames(readManifest(manifest))) images.set(name, await shell.dataRead(`${dir}/${name}`));
+    for (const name of imageNames(readManifest(manifest))) images.set(name, name.endsWith('.avif') ? await addressed(p => shell.dataRead(p), `${dir}/${name}`) : await shell.dataRead(`${dir}/${name}`));
     const file = write(pack(manifest, name => images.get(name)));
     read(file);
     return file;

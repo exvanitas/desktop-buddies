@@ -1,5 +1,5 @@
 /* Format 3 in a real headless Chromium: our test animation decodes with its colours and alpha,
-   vetting refuses what it should, and the view draws each frame. Part of pnpm test:manager.
+   a decode fails what it should, one runs at a time, and the view draws each frame or says it can't. Part of pnpm test:manager.
    Needs a Chromium that's already installed: set CHROME_PATH, or it looks in Playwright's cache. */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -47,18 +47,20 @@ try {
   ok('supported: this Chromium decodes AVIF with ImageDecoder', (await run('supported')).ok);
   let t = await run('decode');
   ok('decode: 8 pictures of 64 x 48, each its colour, alpha 0 to 255 across', t.ok, t);
-  t = await run('vet_plays');
-  ok('vet_plays: our animation plays', t.ok, t);
+  t = await run('plays');
+  ok('plays: our animation plays', t.ok, t);
   t = await run('maker_pictures');
   ok('maker_pictures: the Maker\'s previews are 8 WebPs that load back as the same pictures', t.ok && t.webp, t);
-  t = await run('gate_local');
-  ok('gate_local: a first decode inside its marker, then passed; a marker left turns the bytes off for good', t.first.marked && t.first.cleared && t.first.passed && t.left && t.refused, t);
-  t = await run('vet_refuses');
-  ok('vet_refuses: cut short, too wide, no AV1 inside, a PNG', !t.cut.ok && /wide|2048/.test(t.wide.why) && !t.lying.ok && /not-avif/.test(t.png.why), t);
+  t = await run('one_at_a_time');
+  ok('one_at_a_time: three decodes run one by one, a failure between them stops nothing, nothing stored', t.most === 1 && t.played.join() === 'true,false,true' && t.stored === 0, t);
+  t = await run('refuses');
+  ok('refuses: cut short, too wide, no AV1 inside, a PNG', !t.cut.ok && /wide|2048/.test(t.wide.why) && !t.lying.ok && /not-avif/.test(t.png.why), t);
   t = await run('too_slow');
   ok('too_slow: a decode past its time is a failure', !t.ok && /took more than/.test(t.why), t);
   t = await run('view_draws');
   ok('view_draws: each frame drawn on her canvas, from one load', t.ok, t);
+  t = await run('view_fails');
+  ok('view_fails: a pose it can\'t draw is said once, by name, and stays blank', t.broken.join() === 'bad.avif' && !t.picture, t);
   t = await run('cache_budget');
   const pose = 64 * 48 * 4 * 8;
   ok('cache_budget: past the budget the pose on show stays and the other goes, once it has decoded', t.one.join() === `true,false,${pose}` && t.two.join() === `false,true,${pose}`, t);

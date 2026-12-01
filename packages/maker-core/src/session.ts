@@ -5,18 +5,49 @@ import { fromSaved } from './loaded';
 
 export const SAVE_DELAY = 250;
 const BROWSER_WARNING = "Couldn't save in this browser — buddies will reset on reload";
+/* A store that couldn't be read is tried again after these pauses, and never written over before. */
+export const READ_RETRY_MS = [1000, 2000, 4000, 8000, 16000];
+export const UNREAD = "Couldn't read your saved buddies. Nothing here is saved until they're read, which is being tried again.";
+export const GAVE_UP = "Still couldn't read your saved buddies, so nothing here is saved. Reload the page to try again.";
 
 export function createSession(deps: MakerDeps) {
   const { store, world, toast, after, cancel, random, saveWarning = BROWSER_WARNING } = deps;
   const listeners = new Set<(c: Change) => void>();
-  let saveT = 0, warned = false;
+  /* `unread`: the store's read failed, so what's in memory isn't all it holds, and a save would write
+     over what it couldn't read. Nothing is saved until a read succeeds. */
+  let saveT = 0, warned = false, unread = false;
 
   async function persist(state: MakerState) {
+    if (unread) return;
     try { await store.save(state); }
     catch (e) { if (!warned) { warned = true; if (saveWarning !== null) toast(saveWarning); } }
   }
   const put = () => { world.sync(session.state); void persist(session.state); };
-  async function load(): Promise<unknown> { try { return await store.load(); } catch (e) { return {}; } }
+  async function load(): Promise<{ ok: true; saved: unknown } | { ok: false }> { try { return { ok: true, saved: await store.load() }; } catch (e) { return { ok: false }; } }
+  /* Checked as a file is: a buddy that fails is set aside as she was, and the person hears so, once. */
+  function made(saved: unknown) {
+    const { state, told } = fromSaved(saved, session.uid);
+    /* A first run holds no buddy: the samples are offered, never added. */
+    state.started = true;
+    state.pets.forEach(p => { p.character = p.character || newCharacter(); });
+    return { state, told };
+  }
+  /* Tried again until it reads. Then what it holds comes first, then anyone made meanwhile, and
+     saving starts. */
+  function reread(i: number) {
+    if (i >= READ_RETRY_MS.length) { toast(GAVE_UP); return; }
+    after(READ_RETRY_MS[i]!, () => { void (async () => {
+      const got = await load();
+      if (!got.ok) return reread(i + 1);
+      const { state, told } = made(got.saved), was = session.state;
+      state.pets.push(...was.pets.filter(p => !state.pets.some(x => x.id === p.id)));
+      session.state = state; unread = false;
+      session.save(true);
+      session.changed({ scope: 'all' });
+      if (told) toast(told);
+      if (!state.pets.some(p => p.id === session.selected) && state.pets[0]) session.choose(state.pets[0].id);
+    })(); });
+  }
 
   const session = {
     /* not there until start() has loaded it */
@@ -35,39 +66,36 @@ export function createSession(deps: MakerDeps) {
       session.selected = p.id; session.openPose = null; session.changed({ scope: 'all' });
       void session.preview(p);
     },
-    /* Her AVIF poses' pictures, shown once decoded (previews.ts). At the start only bytes that have
-       played here before are decoded, so a buddy whose AVIF once took the page down never does it
-       again by being first. A pose that can't be shown is said once, and kept as it is. */
-    async preview(p: MakerBuddy, passedOnly = false) {
+    /* Her AVIF poses' pictures, shown once decoded (previews.ts). A pose that can't be shown is an
+       empty slot with a note, and kept as it is: her AVIF is saved as it came. */
+    async preview(p: MakerBuddy) {
       if (!deps.previews!.animated(p)) return;
-      const failed = await deps.previews!.show(p, { passedOnly });
+      const failed = await deps.previews!.show(p);
       if (!session.state.pets.includes(p)) return;
-      if (failed.length && !passedOnly) toast(`${p.name || 'This buddy'}: ${failed.length === 1 ? 'a pose' : `${failed.length} poses`} can't be shown here, so ${failed.length === 1 ? "it's" : "they're"} kept as ${failed.length === 1 ? 'it was' : 'they were'}. ${failed[0]!.why}`);
+      if (failed.length) toast(`${p.name || 'This buddy'}: ${failed.length === 1 ? 'a pose' : `${failed.length} poses`} can't be shown here, so ${failed.length === 1 ? "it's" : "they're"} kept as ${failed.length === 1 ? 'it was' : 'they were'}. ${failed[0]!.why}`);
       /* the world plays what's shown, and the view redraws */
       world.sync(session.state); session.changed({ scope: 'all' });
     },
     /* Nobody selected, ready for a new buddy. */
     deselect() { session.selected = null; session.openPose = null; session.changed({ scope: 'all' }); },
     async start() {
-      /* Checked as a file is: a buddy that fails is set aside as she was, and the person hears so, once. */
-      const { state, told } = fromSaved(await load(), session.uid);
+      const got = await load();
+      const { state, told } = made(got.ok ? got.saved : {});
       session.state = state;
-      const S = session.state;
-      /* A first run holds no buddy: the samples are offered, never added. */
-      S.started = true;
-      S.pets.forEach(p => { p.character = p.character || newCharacter(); });
+      unread = !got.ok;
       session.save(true);
       session.selected = null;
       session.changed({ scope: 'all' });
       if (told) toast(told);
-      if (S.pets[0]) session.choose(S.pets[0].id, !deps.chosenAtStart);
+      if (unread) { toast(UNREAD); reread(0); }
+      if (state.pets[0]) session.choose(state.pets[0].id);
     },
     /* Selects her at once; her AVIF poses' pictures show as they're decoded. Selection never waits on a
        decode, so a late one can't select anyone. */
-    choose(id: string | null, starting = false) {
+    choose(id: string | null) {
       const p = id === null ? undefined : session.state.pets.find(x => x.id === id);
       session.selected = p ? p.id : null; session.openPose = null; session.changed({ scope: 'all' });
-      if (p) void session.preview(p, starting);
+      if (p) void session.preview(p);
       return !!p;
     }
   };

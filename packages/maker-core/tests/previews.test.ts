@@ -14,14 +14,13 @@ const FILE = (tag = 'w', at = [1, 0, 3]) => JSON.stringify({ app: 'desktop-buddi
   character: 'cavif', name: 'Mochi', size: 150, faces: 'right', base: frame('base'), ref: REF,
   poses: { stand: { frames: [frame('stand')] }, walk: { frames: at.map(i => ({ at: i, bb: box() })), fps: 10, anim: { src: AVIF(tag), n: 4 } } }
 } });
-/* the stand-in decode: each AVIF's pictures, or a refusal for 'off', and every call kept */
+/* the stand-in decode: each AVIF's pictures, or a failure for 'off', and every call kept */
 function previews(same = false) {
-  const calls: { tag: string; passedOnly: boolean }[] = [];
-  const p = createPreviews(async (bytes, passedOnly) => {
+  const calls: { tag: string }[] = [];
+  const p = createPreviews(async bytes => {
     const tag = Buffer.from(bytes).toString().replace(/^avif-/, '');
-    calls.push({ tag, passedOnly });
-    if (tag === 'off') throw new Error('turned off: it was being decoded when the app last stopped');
-    if (passedOnly && tag !== 'passed') throw new Error('not played here yet');
+    calls.push({ tag });
+    if (tag === 'off') throw new Error('took more than 10000 ms');
     /* `same`: every picture decodes to the same preview, as identical pictures would */
     return Array.from({ length: 4 }, (_, i) => png(same ? `${tag}-same` : `${tag}-${i}`));
   });
@@ -95,20 +94,19 @@ test('a copy and Keep as new carry the pose whole, AVIF and all', async () => {
 test('a pose that can\'t be shown is said once and kept as it was, AVIF and all', async () => {
   const { h, p } = await opened(FILE('off'));
   assert.ok(p.poses.walk!.frames.every(f => f.src === ''));
-  assert.match(h.toasts.at(-1)!, /a pose can't be shown here, so it's kept as it was\. turned off/);
+  assert.match(h.toasts.at(-1)!, /a pose can't be shown here, so it's kept as it was\. took more than 10000 ms/);
   assert.deepStrictEqual(saved(h), JSON.parse(write(read(FILE('off')))));
 });
 
-test('at the start only bytes that have played here are decoded: a buddy that took the page down is never decoded by being first', async () => {
+test('at the start the buddy chosen is decoded, and only she: the others when chosen', async () => {
   const pv = previews();
-  const mem = memoryStore({ pets: [{ ...read(FILE('w')), id: 'b1' }, { ...read(FILE('passed')), id: 'b2' }], started: true });
+  const mem = memoryStore({ pets: [{ ...read(FILE('w')), id: 'b1' }, { ...read(FILE('x')), id: 'b2', character: 'c2' }], started: true });
   const h = await started([], { previews: pv, store: mem });
   await tick();
-  assert.strictEqual(h.maker.selected, 'b1', 'she\'s selected, her AVIF poses just not shown');
-  assert.deepStrictEqual(pv.calls, [{ tag: 'w', passedOnly: true }]);
-  /* chosen by the person, it's decoded */
-  h.maker.select('b1'); await tick();
-  assert.deepStrictEqual(pv.calls.at(-1), { tag: 'w', passedOnly: false });
+  assert.strictEqual(h.maker.selected, 'b1');
+  assert.deepStrictEqual(pv.calls, [{ tag: 'w' }]);
+  h.maker.select('b2'); await tick();
+  assert.deepStrictEqual(pv.calls, [{ tag: 'w' }, { tag: 'x' }]);
 });
 
 test('selection never waits on a decode, so a late one selects nobody', async () => {

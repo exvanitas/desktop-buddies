@@ -161,6 +161,20 @@ test('the still\'s tables are walked whole: its properties, its references, and 
   no({ width: 8, height: 8, frames: 2, stillConfig: [0x81, 0x08, 0x00, 0] }, 'malformed', /decoder config for item 1/);
 });
 
+test('every still has its bytes, its own sequence header agreeing with av1C\'s, and a pixel layout like its config', () => {
+  /* an item listed with no location: a picture with no bytes */
+  no({ width: 8, height: 8, frames: 2, noIloc: true }, 'malformed', /item 1 with no location/);
+  /* its sequence header only in av1C: a still carries its own, as a sync sample does */
+  no({ width: 8, height: 8, frames: 2, stillSeqInConfig: true }, 'malformed', /0 AV1 sequence headers in item 1/);
+  /* a copy in av1C that says another size than the still's own */
+  ok({ width: 8, height: 8, frames: 2, stillConfigSeq: [8, 8] });
+  no({ width: 8, height: 8, frames: 2, stillConfigSeq: [16, 16] }, 'malformed', /decoder config for item 1/);
+  /* pixi: three 8-bit channels for a colour still */
+  ok({ width: 8, height: 8, frames: 2, pixi: [8, 8, 8] });
+  no({ width: 8, height: 8, frames: 2, pixi: [8] }, 'malformed', /1 channels for item 1/);
+  no({ width: 8, height: 8, frames: 2, pixi: [10, 10, 10] }, 'malformed', /pixel layout for item 1/);
+});
+
 test('level, tier and chroma sample position must agree too', () => {
   /* level 9 in the config, 8 in the pictures */
   no({ width: 8, height: 8, frames: 2, config: [0x81, 0x09, 0x0c, 0] }, 'malformed', /decoder config/);

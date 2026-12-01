@@ -5,7 +5,7 @@
    Windows runner (shell-check/manager-probe.ts). */
 import type { Frame, Input, PetFrame } from '@buddies/engine';
 import { createView, WAIT_MS } from '@buddies/view';
-import { avifFrame, createAvifCache } from '@buddies/view/anim';
+import { avifFrame, createAvifCache, createDecoder } from '@buddies/view/anim';
 import assert from 'node:assert';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 
@@ -267,4 +267,23 @@ test('a page with no AVIF source draws only pictures', () => {
   view.apply(frame(pet('w.avif#0')));
   assert.strictEqual(root.querySelector('img')!.getAttribute('src'), 'w.avif#0');
   assert.strictEqual(view.picture('w.avif#0'), null);
+});
+
+test('the page\'s decoder runs one decode at a time, in order, and a failure stops nothing after it', async () => {
+  const order: string[] = [], release: (() => void)[] = [];
+  let now = 0, most = 0;
+  const decode = createDecoder((async (b: Uint8Array) => {
+    const t = new TextDecoder().decode(b);
+    most = Math.max(most, ++now); order.push(`start ${t}`);
+    try {
+      await new Promise<void>(r => release.push(r));
+      if (t === 'b') throw new Error('took more than 2000 ms');
+      return [];
+    } finally { now--; order.push(`end ${t}`); }
+  }) as never);
+  const runs = ['a', 'b', 'c'].map(t => decode(new TextEncoder().encode(t)).then(() => 'ok', (e: Error) => e.message));
+  for (let i = 0; i < 3; i++) { await settle(); release.shift()!(); }
+  assert.deepStrictEqual(await Promise.all(runs), ['ok', 'took more than 2000 ms', 'ok']);
+  assert.strictEqual(most, 1);
+  assert.deepStrictEqual(order, ['start a', 'end a', 'start b', 'end b', 'start c', 'end c']);
 });

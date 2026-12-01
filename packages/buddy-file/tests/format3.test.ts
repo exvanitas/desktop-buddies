@@ -106,6 +106,19 @@ test('the animation is an AVIF data URL, and pictures never are', () => {
   rejects(b => { b.poses.walk.anim.src = IMG; }, 'walk animation is not an animated AVIF');
   rejects(b => { b.poses.walk.anim.src = 'https://example.com/a.avif'; }, 'not an animated AVIF');
   rejects(b => { b.poses.walk.anim.src = 'data:image/avif;base64,AA$='; }, 'not an animated AVIF');
+  /* base64 atob refuses: one letter over a group, or padding short of a whole group */
+  for (const body of ['AAAAA', 'AAAAAA=', 'AA=', 'AAAAAAA==']) {
+    assert.throws(() => atob(body));
+    rejects(b => { b.poses.walk.anim.src = 'data:image/avif;base64,' + body; }, 'not an animated AVIF');
+  }
+  /* read takes exactly what atob takes, for every length and padding the pattern allows */
+  for (let n = 1; n <= 12; n++) for (let p = 0; p <= 2; p++) {
+    const body = 'A'.repeat(n) + '='.repeat(p), b = filed();
+    b.poses.walk.anim.src = 'data:image/avif;base64,' + body;
+    let atobs = true; try { atob(body); } catch { atobs = false; }
+    let reads = true; try { read(file(b)); } catch (e) { reads = !/not an animated AVIF/.test((e as Error).message); }
+    assert.strictEqual(reads, atobs, body);
+  }
   rejects(b => { b.poses.stand.frames[0].src = ANIM; }, 'stand frame 1 is not an image');
   rejects(b => { b.base.src = ANIM; }, 'main image is not an image');
 });

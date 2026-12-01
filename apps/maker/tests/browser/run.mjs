@@ -132,6 +132,26 @@ const watch=(page,errs)=>{page.on('pageerror',e=>errs.push('pageerror '+e.messag
   const html=await page.evaluate(`(async()=>{const d=await new Promise((res)=>{const r=indexedDB.open('desktop-buddies');r.onsuccess=()=>{const q=r.result.transaction('kv').objectStore('kv').get('state');q.onsuccess=()=>res(q.result)}});return buddies.tools.build(d)})()`);
   fs.writeFileSync(SP+'/exported.html',html);ok('export builds one page, nothing to fetch',html.length>10000&&!/<script src=/.test(html)&&(html.match(/<script>/g)||[]).length===2,html.length);
   ok('maker has no errors',errs.length===0,errs.join(' | '));await ctx.close();}
+ // ---- AVIF poses in the web Maker: decoded when she's chosen; a decode that fails is an empty slot with a note, her AVIF kept as it came, nothing stored about it
+ {const OLIVE=path.join(REPO,'packages/test-support/fixtures/olive-avif.json'),poses=JSON.parse(fs.readFileSync(OLIVE,'utf8')).buddy.poses;
+  const webp=`[...document.querySelectorAll('.pn-poses img')].filter(i=>i.getAttribute('src').startsWith('data:image/webp')).length`;
+  const stored=`(async()=>{const d=await new Promise(res=>{const r=indexedDB.open('desktop-buddies');r.onsuccess=()=>{const q=r.result.transaction('kv').objectStore('kv').get('state');q.onsuccess=()=>res(q.result)}});return d.pets.map(p=>Object.fromEntries(Object.entries(p.poses).filter(([,x])=>x.anim).map(([k,x])=>[k,x.anim.src])))})()`;
+  const want=Object.fromEntries(Object.entries(poses).filter(([,x])=>x.anim).map(([k,x])=>[k,x.anim.src])),animated=Object.keys(want).length;
+  let playing=0;
+  for(const fails of [false,true]){
+   const ctx=await browser.newContext({viewport:{width:1280,height:720}});const page=await ctx.newPage();const errs=[];watch(page,errs);await page.route(/fonts\.g/,r=>r.abort());
+   /* every decode on the page fails, as a broken picture or one past its time would */
+   if(fails)await page.addInitScript(()=>{ImageDecoder.prototype.decode=function(){return Promise.reject(new Error('stand-in failure'))};});
+   await page.goto(maker.origin+'/');await page.waitForSelector('.pn-count:not(:empty)');
+   await page.setInputFiles('.pn-import',OLIVE);await page.waitForSelector('.db-pet');
+   let last=-1;for(let i=0;i<40;i++){const n=await page.evaluate(`[${webp},document.querySelector('#toast').textContent]`);if(JSON.stringify(n)===JSON.stringify(last))break;last=n;await page.waitForTimeout(400);}
+   const got=await page.evaluate(`(async()=>({webp:${webp},toast:document.querySelector('#toast').textContent,pets:document.querySelectorAll('.db-pet').length,stored:await ${stored},local:localStorage.length}))()`);
+   const kept=got.stored.length===1&&JSON.stringify(got.stored[0])===JSON.stringify(want);
+   if(!fails){playing=got.webp;ok('web Maker: her AVIF poses show once decoded, her AVIF stored as it came, nothing else kept',got.webp>0&&!got.toast&&got.pets===1&&kept&&got.local===0,JSON.stringify({...got,stored:kept}));}
+   /* her pictures of their own still show; every animated pose is an empty slot, said in one note */
+   else ok('web Maker: a decode that fails is an empty slot with a note; she still plays, her AVIF stored as it came',got.webp<playing&&got.toast.startsWith(`Olive: ${animated} poses can't be shown here, so they're kept as they were. stand-in failure`)&&got.pets===1&&kept&&got.local===0,JSON.stringify({...got,stored:kept,animated,playing}));
+   ok(`web Maker AVIF (${fails?'failing':'playing'}): no errors`,errs.length===0,errs.join(' | '));await ctx.close();
+  }}
  // ---- her lines in the bubble: wrapped inside it at spaces, and never more lines than the engine places it for
  {const ctx=await browser.newContext({viewport:{width:1280,height:720}});const page=await ctx.newPage();const errs=[];watch(page,errs);await page.route(/fonts\.g/,r=>r.abort());
   await page.goto(maker.origin+'/');await page.waitForSelector('.pn-count:not(:empty)');await page.click('.pn-sample >> nth=0');await page.waitForSelector('.db-pet');

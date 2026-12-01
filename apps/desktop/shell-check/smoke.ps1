@@ -358,8 +358,9 @@ foreach ($line in $mtext -split "`n") {
 foreach ($name in 'state', 'image', 'view', 'drag_region', 'fonts', 'cut_line', 'bake_ms', 'click_dismiss', 'click_call', 'menu', 'menu_offers', 'menu_closes', 'can', 'bring_here', 'treat', 'chase', 'bring_everyone', 'another', 'dismiss_one', 'dismiss_all', 'call', 'pause', 'hide', 'import', 'import_refused', 'failure_published', 'shimeji', 'shimeji_refused', 'avif_decode', 'avif_import', 'avif_call', 'avif_delete', 'export_cancelled', 'export_saved', 'delete', 'maker_hook', 'failures_cleared', 'after_close') {
   Expect "probe_ran.$name" ($mtext -match "PROBE (PASS|FAIL) $name\b")
 }
-# Format 3: an overlay played the probe's AVIF pose in WebView2 before the world got it (vetting.ts).
-Expect 'overlay.avif_vetted' ($mtext -match 'vetted library/probe-ramp/[0-9a-f]+\.avif: plays') (([regex]::Match($mtext, 'vetted library/probe-ramp/\S+ [^\r\n]*')).Value)
+# Format 3: an overlay decoded the probe's AVIF pose in WebView2 as it drew her, and none failed.
+Expect 'overlay.avif_decoded' ($mtext -match 'avif library/probe-ramp/[0-9a-f]+\.avif decoded') (([regex]::Match($mtext, 'avif library/probe-ramp/\S+ [^\r\n]*')).Value)
+Expect 'overlay.avif_none_failed' (-not ($mtext -match "avif library/probe-ramp/\S+ couldn't be drawn")) (([regex]::Match($mtext, "avif library/probe-ramp/\S+ couldn't be drawn[^\r\n]*")).Value)
 foreach ($cmd in 'another', 'dismiss-one', 'dismiss', 'call', 'bring', 'act', 'pause', 'hide', 'import', 'report', 'export', 'delete', 'clear') {
   Expect "hub_heard.$cmd" ($mtext -match "(?m)\bmanager $cmd\b")
 }

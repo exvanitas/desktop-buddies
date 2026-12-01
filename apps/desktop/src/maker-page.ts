@@ -34,7 +34,7 @@ export function mountMaker(io: MakerPageIO) {
   const store = createHubStore({ wire: io.wire, session: io.session, open: boot.id, after, heard, handOver: () => core.saveNow() });
 
   const core = createMaker({
-    store, ...(io.previews ? { previews: io.previews } : {}), chosenAtStart: true, art: io.art, samples: io.samples, readImage: io.readImage, after: io.after, cancel: io.cancel, random: io.random,
+    store, ...(io.previews ? { previews: io.previews } : {}), art: io.art, samples: io.samples, readImage: io.readImage, after: io.after, cancel: io.cancel, random: io.random,
     toast: m => { for (const f of toasts) f(m); },
     saveWarning: null, /* the status says it, in the app's own words */
     exportPage: () => { void exportPage(); },

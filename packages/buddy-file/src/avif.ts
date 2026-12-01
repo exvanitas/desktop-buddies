@@ -437,7 +437,7 @@ function stills(r: Reader, meta: Box, tracks: Track[], inData: (at: number, len:
   }
 
   /* properties, in order, and which items have which */
-  const props: Box[] = [], configs = new Map<number, ReturnType<typeof configOf>>();
+  const props: Box[] = [], configs = new Map<number, ReturnType<typeof configOf>>(), sized = new Set<number>(), pixis = new Map<number, Box>();
   const iprp = kids.find(x => x.type === 'iprp');
   if (iprp) {
     const inIprp = r.boxes(iprp.body, iprp.end, 2);
@@ -467,14 +467,19 @@ function stills(r: Reader, meta: Box, tracks: Track[], inData: (at: number, len:
           const p = props[index - 1];
           if (!p) bad('malformed', `gives item ${id} a property that isn't there`);
           if (p!.type === 'av1C') { if (configs.has(id)) bad('malformed', `gives item ${id} two decoder configs`); configs.set(id, configOf(r, p!, `item ${id}`)); }
+          else if (p!.type === 'ispe') sized.add(id);
+          else if (p!.type === 'pixi') { if (pixis.has(id)) bad('malformed', `gives item ${id} two pixel layouts`); pixis.set(id, p!); }
         }
       }
       if (at !== e) bad('malformed', 'has item properties that don\'t add up');
     }
   }
 
+  /* every item somewhere in the file, once: an item with no location would be a picture with no bytes */
+  const located = new Set<number>();
+  const unplaced = () => { for (const id of items) if (!located.has(id)) bad('malformed', `has item ${id} with no location`); };
   const iloc = kids.find(x => x.type === 'iloc');
-  if (!iloc) return;
+  if (!iloc) return unplaced();
   const e = iloc.end, what = 'the item locations', v = r.u8(iloc.body, e, what);
   if (v > 2) bad('malformed', `has item locations of version ${v}`);
   const s1 = r.u8(iloc.body + 4, e, what), s2 = r.u8(iloc.body + 5, e, what);
@@ -488,6 +493,8 @@ function stills(r: Reader, meta: Box, tracks: Track[], inData: (at: number, len:
     const id = v < 2 ? r.u16(at, e, what) : r.u32(at, e, what);
     at += v < 2 ? 2 : 4;
     known(id, what);
+    if (located.has(id)) bad('malformed', `has item ${id} in two places`);
+    located.add(id);
     if (v && (r.u16(at, e, what) & 15)) bad('avif-profile', 'has an item that isn\'t stored as plain bytes');
     if (v) at += 2;
     if (r.u16(at, e, what)) bad('avif-profile', 'has an item stored outside the file');
@@ -503,10 +510,22 @@ function stills(r: Reader, meta: Box, tracks: Track[], inData: (at: number, len:
     const where = `item ${id}`, u = units(r, off, off + len, where), config = configs.get(id);
     onePicture(u, where, true);
     if (!config) bad('malformed', `has no decoder config for ${where}`);
+    /* a still is a key frame a decoder starts from, so it carries its own sequence header (AVIF: an
+       item's data is a sync sample's), which is then checked against av1C's, if any, and the tracks' */
+    if (u.seqs.length !== 1) bad('malformed', `has ${u.seqs.length} AV1 sequence headers in ${where}, not one`);
+    if (!sized.has(id)) bad('malformed', `has no size for ${where}`);
+    const pixi = pixis.get(id);
+    if (pixi) {
+      const ch = r.u8(pixi.body + 4, pixi.end, `the pixel layout of ${where}`);
+      if (pixi.end - pixi.body !== 5 + ch) bad('malformed', `has a pixel layout that doesn't add up for ${where}`);
+      if (ch !== (config!.fixed.mono ? 1 : 3)) bad('malformed', `has ${ch} channels for ${where}, unlike its decoder config`);
+      for (let k = 0; k < ch; k++) if (r.u8(pixi.body + 5 + k, pixi.end, where) !== config!.fixed.bits) bad('malformed', `has a pixel layout for ${where} that says other than its decoder config`);
+    }
     for (const s of u.seqs) {
       if (!tracks.some(t => same(t.seq, s))) bad('malformed', `has a still that says ${said(s)}, unlike its tracks`);
       if (!fitsConfig(s, config!)) bad('malformed', `has a decoder config for ${where} that says other than its picture`);
     }
   }
   if (at !== e) bad('malformed', 'has item locations that don\'t add up');
+  unplaced();
 }

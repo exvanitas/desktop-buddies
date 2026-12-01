@@ -2,6 +2,7 @@
 import assert from 'node:assert';
 import { test } from 'vitest';
 import { SAMPLES, memoryStore, type MakerStore, type Saved } from '../src';
+import { GAVE_UP, READ_RETRY_MS, SAVE_DELAY, UNREAD } from '../src/session';
 import { REF, buddy, frame, harness, started } from './harness';
 
 test('a first run holds no buddy: nobody selected, the samples only offered, and saved', async () => {
@@ -81,11 +82,52 @@ test('a save survives a round trip through the store', async () => {
   assert.deepStrictEqual(JSON.parse(JSON.stringify(again.maker.state)), JSON.parse(JSON.stringify(h.maker.state)));
 });
 
-test('a store that will not load starts empty, as a first run', async () => {
-  const h = harness({ store: { load: () => Promise.reject(new Error('blocked')), save: async () => {} } });
-  await h.maker.start();
+/* A store whose reads fail `fails` times, then read what it holds; every write kept. */
+function flaky(fails: number, held: Saved) {
+  let reads = 0; const writes: Saved[] = [];
+  const store: MakerStore = {
+    load: async () => { if (reads++ < fails) throw new Error('read failed'); return structuredClone(held); },
+    save: async s => { writes.push(structuredClone(s)); held = structuredClone(s); }
+  };
+  return { store, writes, reads: () => reads };
+}
+const settle = () => new Promise(r => setTimeout(r));
+
+test('a store that can\'t be read is never written over: it says so, and reads again', async () => {
+  const f = flaky(1, { started: true, pets: [buddy({ id: 'a', name: 'Ann' }), buddy({ id: 'b', name: 'Bo' })] }), h = harness({ store: f.store });
+  await h.maker.start(); await settle();
   assert.strictEqual(h.maker.state.pets.length, 0);
-  assert.deepStrictEqual(h.toasts, []);
+  assert.deepStrictEqual(h.toasts, [UNREAD]);
+  /* edits meanwhile reach the world but not the store */
+  h.maker.toggleBubbles(); h.tick(SAVE_DELAY); await settle();
+  assert.strictEqual(f.writes.length, 0);
+  h.tick(READ_RETRY_MS[0]!); await settle(); await settle();
+  assert.deepStrictEqual(h.maker.state.pets.map(p => p.name), ['Ann', 'Bo']);
+  assert.strictEqual(h.maker.selected, 'a');
+  assert.strictEqual(f.writes.length, 1);
+  assert.deepStrictEqual(f.writes[0]!.pets!.map(p => p.name), ['Ann', 'Bo']);
+});
+
+test('a buddy made while the store couldn\'t be read is kept, after the ones it held', async () => {
+  const f = flaky(2, { started: true, pets: [buddy({ id: 'a', name: 'Ann' })] }), h = harness({ store: f.store });
+  await h.maker.start(); await settle();
+  await h.maker.addSample('pip');
+  h.tick(READ_RETRY_MS[0]!); await settle(); await settle();
+  assert.strictEqual(f.writes.length, 0);
+  h.tick(READ_RETRY_MS[1]!); await settle(); await settle();
+  assert.deepStrictEqual(h.maker.state.pets.map(p => p.name), ['Ann', 'pip']);
+  assert.deepStrictEqual(f.writes.at(-1)!.pets!.map(p => p.name), ['Ann', 'pip']);
+});
+
+test('a store that never reads is never written, and the Maker says it gave up', async () => {
+  const f = flaky(Infinity, { started: true, pets: [buddy()] }), h = harness({ store: f.store });
+  await h.maker.start(); await settle();
+  await h.maker.addSample('pip');
+  for (const ms of READ_RETRY_MS) { h.tick(ms); await settle(); await settle(); }
+  assert.strictEqual(f.reads(), 1 + READ_RETRY_MS.length);
+  assert.strictEqual(f.writes.length, 0);
+  assert.deepStrictEqual(h.toasts, [UNREAD, GAVE_UP]);
+  assert.deepStrictEqual(h.maker.state.pets.map(p => p.name), ['pip']);
 });
 
 test('a store that will not save warns once, and the world still follows', async () => {

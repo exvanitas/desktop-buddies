@@ -1,11 +1,11 @@
 /* The format 3 decode in a real browser: probe-avif.mjs builds this into a page and runs each case.
-   Our test animation, decoded by the browser's own ImageDecoder; vetting that refuses what it should;
-   the view drawing its frames on a canvas; the cache's budget. The same decode check runs in WebView2
+   Our test animation, decoded by the browser's own ImageDecoder; a decode that fails what it should;
+   one decode at a time; the view drawing its frames on a canvas, and saying which it couldn't; the
+   cache's budget. The same decode check runs in WebView2
    on the Windows runner, in shell-check/manager-probe.ts. */
 import type { Frame, Input, PetFrame } from '@buddies/engine';
 import { createView } from '@buddies/view';
-import { avifPictures, canDecodeAvif, createAvifCache, decodeAvif, vetAvif } from '@buddies/view/anim';
-import { avifHash, createGate, localGateStore, MARKER_KEY } from '@buddies/view/gate';
+import { avifPictures, canDecodeAvif, createAvifCache, createDecoder, decodeAvif } from '@buddies/view/anim';
 import { RAMP_COLOURS, checkRamp } from '@buddies/test-support/ramp';
 import { avif as built } from '../../../../packages/buddy-file/tests/avif-make';
 
@@ -16,6 +16,11 @@ const pet = (src: string): PetFrame => ({
   bubble: { text: '', hidden: true, pop: 0, below: false, tf: null, at: null }, tag: { text: '', hidden: true, tf: null }
 } as PetFrame);
 const frame = (src: string): Frame => ({ pets: [pet(src)], fx: [] });
+/* a whole decode, its pictures let go: whether it played, and why not */
+async function tries(bytes: Uint8Array, ms?: number, decode = decodeAvif) {
+  try { const all = await decode(bytes, ms); for (const b of all) b.close(); return { ok: true }; }
+  catch (e) { return { ok: false, why: e instanceof Error ? e.message : String(e) }; }
+}
 const until = async (f: () => boolean, ms = 3000) => { const t = performance.now(); while (!f() && performance.now() - t < ms) await new Promise(r => setTimeout(r, 10)); return f(); };
 
 export const CASES: Record<string, () => Promise<unknown>> = {
@@ -26,22 +31,16 @@ export const CASES: Record<string, () => Promise<unknown>> = {
     for (const p of pics) p.close();
     return { ...r, ms: Math.round(ms) };
   },
-  async vet_plays() { return vetAvif(await ramp()); },
-  /* the web Maker's gate in a real page: a first decode inside its marker, then passed; a marker left
-     (a page that died) turned off at the next start, and never decoded again */
-  async gate_local() {
+  async plays() { return tries(await ramp()); },
+  /* the page's decoder: three at once, run one at a time, a failure between them stopping nothing,
+     and nothing written to the page's storage */
+  async one_at_a_time() {
     localStorage.clear();
-    const store = localGateStore(localStorage), seen: (string | null)[] = [];
-    const gate = createGate(store, { decode: (async (b: Uint8Array, ms?: number) => { seen.push(localStorage.getItem(MARKER_KEY)); return decodeAvif(b, ms); }) as typeof decodeAvif });
-    const b = await ramp(), hash = await avifHash(b);
-    const pics = await gate.decode(b); pics.forEach(p => p.close());
-    const first = { marked: seen[0] === hash, cleared: localStorage.getItem(MARKER_KEY) === null, passed: (await store.sets()).passed.has(hash) };
-    /* a page that dies mid-decode leaves its marker; the next start turns those bytes off */
-    localStorage.clear(); localStorage.setItem(MARKER_KEY, hash);
-    const left = store.recover();
-    let refused = false;
-    try { await gate.decode(b); } catch (e) { refused = /turned off/.test(String(e)); }
-    return { first, left: left === hash, refused, failed: store.failed() };
+    let now = 0, most = 0;
+    const decode = createDecoder((async (b, ms, each, signal) => { most = Math.max(most, ++now); try { return await decodeAvif(b, ms, each, signal); } finally { now--; } }) as typeof decodeAvif);
+    const b = await ramp();
+    const r = await Promise.all([tries(b, undefined, decode), tries(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), undefined, decode), tries(b, undefined, decode)]);
+    return { most, played: r.map(x => x.ok), stored: localStorage.length };
   },
   /* the Maker's previews: each picture as a WebP data URL, which loads back as the same picture */
   async maker_pictures() {
@@ -49,16 +48,27 @@ export const CASES: Record<string, () => Promise<unknown>> = {
     const imgs = await Promise.all(urls.map(u => new Promise<HTMLImageElement>((ok, fail) => { const i = new Image(); i.onload = () => ok(i); i.onerror = fail; i.src = u; })));
     return { ...checkRamp(imgs, i => ({ width: (i as HTMLImageElement).naturalWidth, height: (i as HTMLImageElement).naturalHeight })), webp: urls.every(u => u.startsWith('data:image/webp;base64,')) };
   },
-  async vet_refuses() {
+  async refuses() {
     const b = await ramp();
     return {
-      cut: await vetAvif(b.subarray(0, b.length - 40)),
-      wide: await vetAvif(built({ width: 4096, height: 8, frames: 2 })),
-      lying: await vetAvif(built({ width: 64, height: 48, frames: 2 })), /* its boxes are right; its pictures are no AV1 at all */
-      png: await vetAvif(new Uint8Array([0x89, 0x50, 0x4e, 0x47]))
+      cut: await tries(b.subarray(0, b.length - 40)),
+      wide: await tries(built({ width: 4096, height: 8, frames: 2 })),
+      lying: await tries(built({ width: 64, height: 48, frames: 2 })), /* its boxes are right; its pictures are no AV1 at all */
+      png: await tries(new Uint8Array([0x89, 0x50, 0x4e, 0x47]))
     };
   },
-  async too_slow() { return vetAvif(await ramp(), undefined, 0); },
+  async too_slow() { return tries(await ramp(), 0); },
+  /* a pose the view can't draw: said once, by its name, and blank, not a wrong picture */
+  async view_fails() {
+    const root = document.createElement('div'); document.body.replaceChildren(root);
+    const input = { down() {}, move() {}, up() {}, enter() {}, leave() {}, pointer() {} } as unknown as Input;
+    const broken: string[] = [];
+    const view = createView({ root, input, viewport: { x: 0, y: 0, scale: 1, w: 800, h: 600 }, avif: async () => built({ width: 64, height: 48, frames: 2 }), broken: src => { broken.push(src); } });
+    view.apply(frame('bad.avif#0'));
+    await until(() => broken.length > 0);
+    view.apply(frame('bad.avif#1')); await new Promise(r => setTimeout(r, 50));
+    return { broken, picture: !!view.picture('bad.avif#0') };
+  },
   async view_draws() {
     const root = document.createElement('div'); document.body.replaceChildren(root);
     const input = { down() {}, move() {}, up() {}, enter() {}, leave() {}, pointer() {} } as unknown as Input;

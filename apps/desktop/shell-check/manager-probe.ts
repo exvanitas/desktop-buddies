@@ -49,11 +49,13 @@ const smallBuddy = async (character: string, name: string): Promise<string> => {
   return write(buddy);
 };
 
-/* fixtures/ramp.avif, and a buddy whose Walk is it: 8 pictures, shown first, last, then the fourth */
+/* fixtures/ramp.avif, and a buddy whose Stand and Walk are it (most poses fall back to Stand, so she
+   draws it whatever she does): 8 pictures, shown first, last, then the fourth */
 const rampBytes = () => Uint8Array.from(atob(RAMP_URL.slice(RAMP_URL.indexOf(',') + 1)), c => c.charCodeAt(0));
 function rampBuddy() {
   const bb = { x0: 0, y0: 0, x1: 1, y1: 1 }, still = `data:image/png;base64,${btoa(String.fromCharCode(...PNG_1PX))}`;
   const buddy: Buddy = { character: 'probe-ramp', name: 'Ramp', base: { src: still, bb }, poses: {
+    stand: { frames: [0, 7, 3].map(at => ({ src: '', at, bb })), fps: 8, anim: { src: `data:image/avif;base64,${RAMP_URL.slice(RAMP_URL.indexOf(',') + 1)}`, n: 8 } },
     walk: { frames: [0, 7, 3].map(at => ({ src: '', at, bb })), fps: 8, anim: { src: `data:image/avif;base64,${RAMP_URL.slice(RAMP_URL.indexOf(',') + 1)}`, n: 8 } }
   } };
   return write(buddy);
@@ -149,8 +151,8 @@ async function first() {
   check('shimeji_refused', !none[0]!.ok && none[0]!.failure.why === 'No shime1.png in that folder.', none);
 
   /* Format 3 in WebView2: our test animation decodes here with the page's own ImageDecoder, each
-     picture with its colour and its alpha. Then a buddy whose Walk is that AVIF, called out: an
-     overlay plays it once before the world gets it, and says so in the log, which smoke.ps1 reads. */
+     picture with its colour and its alpha. Then a buddy whose Stand and Walk are that AVIF, called
+     out: her overlay decodes it as she's drawn, and says so in the log, which smoke.ps1 reads. */
   const pics = await decodeAvif(rampBytes()).catch((e: unknown) => String(e));
   const decoded = typeof pics === 'string' ? { ok: false, error: pics } : checkRamp(pics);
   check('avif_decode', decoded.ok, decoded);

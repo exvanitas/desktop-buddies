@@ -33,7 +33,9 @@ function only(o: unknown, names: readonly string[], what: string): Fields {
 function num(v: unknown, lo: number, hi: number, what: string): number { if (typeof v !== 'number' || !Number.isFinite(v) || v < lo || v > hi) return bad(what + ' is out of range'); return v; }
 function str(v: unknown, max: number, what: string): string { if (typeof v !== 'string' || v.length > max) return bad(what + ' is not a short string'); return v; }
 function image(v: unknown, what: string): string { if (typeof v !== 'string' || v.length > LIMIT.image || !IMAGE.test(v)) return bad(what + ' is not an image'); return v; }
-function avif(v: unknown, what: string): string { if (typeof v !== 'string' || v.length > LIMIT.image || !AVIF.test(v)) return bad(what + ' is not an animated AVIF'); return v; }
+/* Base64 that atob takes: padded only to a whole group of 4, and never one letter over a group. */
+function decodes(v: string) { const b = v.slice(v.indexOf(',') + 1), pad = b.endsWith('='); return (!pad || b.length % 4 === 0) && b.replace(/=+$/, '').length % 4 !== 1; }
+function avif(v: unknown, what: string): string { if (typeof v !== 'string' || v.length > LIMIT.image || !AVIF.test(v) || !decodes(v)) return bad(what + ' is not an animated AVIF'); return v; }
 
 function bb(b: unknown, what: string): ContentBox {
   const f = only(b, ['x0', 'y0', 'x1', 'y1'], what);

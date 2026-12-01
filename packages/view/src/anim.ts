@@ -1,7 +1,8 @@
 /* Format 3 poses: an animated AVIF, decoded in this page's renderer with the browser's own decoder
-   (ImageDecoder, from WebCodecs), never anywhere else. The header walk goes first, so a decoder never
-   sees one that's too big; each picture is checked against it as it comes; and a decode has DECODE_MS
-   for the whole pose. */
+   (ImageDecoder, from WebCodecs), never anywhere else, as a PNG or WebP is by an <img>. The header walk
+   goes first, so a decoder never sees one that's too big; each picture is checked against it as it
+   comes; and a decode has DECODE_MS for the whole pose. A decode that fails, for any reason, leaves
+   that pose out for the run, where it's drawn: nothing about it is kept, so the next run tries again. */
 import { AvifProblem, avifHeader } from '@buddies/buddy-file';
 
 export const DECODE_MS = 2000;
@@ -51,10 +52,16 @@ export async function decodeAvif(bytes: Uint8Array, ms = DECODE_MS, each: (i: nu
   finally { clearTimeout(timer); decoder.close(); }
 }
 
-/* Does it play? Decodes the whole of it once and lets it go. `decode` is the page's gate (gate.ts). */
-export async function vetAvif(bytes: Uint8Array, decode: typeof decodeAvif = decodeAvif, ms = DECODE_MS): Promise<{ ok: boolean; why?: string }> {
-  try { const all = await decode(bytes, ms); for (const b of all) b.close(); return { ok: true }; }
-  catch (e) { return { ok: false, why: e instanceof Error ? e.message : String(e) }; }
+/* One decode at a time on a page, whoever asks: the view's cache, the Maker's previews. Each waits its
+   turn, then runs as decodeAvif does, whatever the one before it did. */
+export function createDecoder(decode: typeof decodeAvif = decodeAvif): typeof decodeAvif {
+  let turn: Promise<unknown> = Promise.resolve();
+  return (bytes, ms = DECODE_MS, each, signal) => {
+    const run = () => decode(bytes, ms, each, signal);
+    const p = turn.then(run, run);
+    turn = p.catch(() => {});
+    return p;
+  };
 }
 
 /* A format 3 frame as the engine draws it: its pose's AVIF, by the name the host gave it (ending in
@@ -76,7 +83,7 @@ export const CACHE_BYTES = 64 * 1024 * 1024;
 interface Entry { pics: ImageBitmap[]; size: number; used: number; state: 'queued' | 'decoding' | 'done'; stop: AbortController | null }
 export function createAvifCache(bytes: (key: string) => Promise<Uint8Array>, o: { budget?: number; note?: (line: string) => void; decode?: typeof decodeAvif; header?: (b: Uint8Array) => { width: number; height: number; frames: number }; failed?: (key: string) => void } = {}) {
   const budget = o.budget ?? CACHE_BYTES, note = o.note ?? (() => {}), decode = o.decode ?? decodeAvif, header = o.header ?? avifHeader;
-  const kept = new Map<string, Entry>(), heard = new Set<() => void>(), failed = new Set<string>();
+  const kept = new Map<string, Entry>(), heard = new Set<() => void>(), failed = new Set<string>(), seen = new Set<string>();
   let pinned = new Set<string>(), clock = 0, total = 0, busy = false;
   function drop(key: string, e: Entry) {
     for (const b of e.pics) b.close();
@@ -97,6 +104,7 @@ export function createAvifCache(bytes: (key: string) => Promise<Uint8Array>, o: 
     if (!queued) return;
     const [key, e] = queued;
     busy = true; e.state = 'decoding'; e.stop = new AbortController();
+    const t0 = performance.now();
     try {
       const b = await bytes(key);
       if (e.stop.signal.aborted) throw new Error('cancelled');
@@ -105,6 +113,8 @@ export function createAvifCache(bytes: (key: string) => Promise<Uint8Array>, o: 
       e.size = h.width * h.height * 4 * h.frames; total += e.size; evict();
       await decode(b, DECODE_MS, (i, pic) => { if (kept.get(key) !== e) { pic.close(); return; } e.pics[i] = pic; for (const f of heard) f(); }, e.stop.signal);
       e.state = 'done'; e.stop = null; evict();
+      /* said once per pose per page: that it plays here, and how long it took */
+      if (!seen.has(key)) { seen.add(key); note(`avif ${key} decoded: ${h.frames} pictures in ${Math.round(performance.now() - t0)} ms`); }
     } catch (err) {
       const why = err instanceof Error ? err.message : String(err);
       if (kept.get(key) === e) drop(key, e);
@@ -147,10 +157,9 @@ export function createAvifCache(bytes: (key: string) => Promise<Uint8Array>, o: 
 }
 export type AvifCache = ReturnType<typeof createAvifCache>;
 
-/* The Maker works on pictures, so an AVIF's pictures as pictures: WebP data URLs at quality 0.92, as
-   ordinary buddies' pictures are kept. A pose that's changed is saved as these, once, and a pose of 120
-   frames over 16 pictures stays well inside a file's limits; lossless PNGs repeated per frame might not.
-   A big pose may take a while, so it has longer than vetting's 2 s. */
+/* The Maker shows an AVIF's pictures as pictures: WebP data URLs at quality 0.92, as ordinary buddies'
+   pictures are kept. They're only shown: the Maker saves her AVIF as it came. A big pose may take a
+   while, and nothing is drawn meanwhile, so it has longer than playback's 2 s. */
 export const MAKER_WEBP = 0.92;
 export async function avifPictures(bytes: Uint8Array, decode: typeof decodeAvif = decodeAvif, ms = DECODE_MS * 5): Promise<string[]> {
   const pics = await decode(bytes, ms);

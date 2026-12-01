@@ -470,7 +470,7 @@ test('a buddy too big to come back in isn\'t exported: an image used many times 
 /* Format 3: her AVIF is one more file named by its bytes, written with her other new files before the
    manifest, whose write is the switch. A stop anywhere leaves one whole buddy; an AVIF written without
    its manifest is referenced by nothing, so nothing reads, serves or decodes it (the exe serves no .avif,
-   and vetting asks only about what a manifest names), and her next save deletes it. */
+   and an overlay reads only what a manifest names), and her next save deletes it. */
 const RAMP64 = fs.readFileSync(new URL('../../../packages/test-support/fixtures/ramp.avif', import.meta.url)).toString('base64');
 const PNG1 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGP4DwQACfsD/fteaysAAAAASUVORK5CYII=';
 const animated = (character: string, name: string) => JSON.stringify({ app: 'desktop-buddies', version: 3, buddy: { character, name, base: { src: PNG1, bb: box },
