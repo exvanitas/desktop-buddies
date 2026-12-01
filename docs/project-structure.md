@@ -19,6 +19,7 @@ apps/
   desktop/      Tauri shell, overlays, Manager, tray
   maker/        the Maker UI, for the web today and the desktop app later
 tools/
+  avif/         turns a buddy's poses into animated AVIF (format 3), in Python
   mcp/          the MCP server on the local API
   release/      the release workflow's checks and notices
   store/        the Store kit: the sample buddy for a release, and the screenshots

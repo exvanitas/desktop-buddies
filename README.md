@@ -22,6 +22,7 @@ The downloads aren't signed. Windows may say "Windows protected your PC": click 
 - **On the desktop,** one world spans all your monitors. Buddies walk on your windows and ride along when you move one. Drag them, throw them, and right-click one to give her a treat, have her chase your mouse, or call another copy.
 - **The Maker,** from New buddy in the Manager, makes a buddy from one picture or a full set of poses. Write what she says for each mood and moment, set how she sits on floors, walls and ceilings, and try her out on your screen. Pip, the sample, shows what a full set can do.
 - **Sharing:** a buddy is one `.buddy` file. Export her from the Manager, and Import adds one. Turn on Open .buddy files with Desktop Buddies in Settings, and a double-click on one adds her too.
+- **Smaller files:** a pose can be held as one animated AVIF instead of a picture per frame, which can make a buddy with many frames a third of the size or less. The app plays them but doesn't make them: [tools/avif](tools/avif) turns a `.buddy` file's poses into AVIF (Python, with Pillow 11.3 or later). Buddies with AVIF poses open in 1.0.1 and later.
 - **Shimeji:** drag a Shimeji folder onto the Manager, or use Import, Shimeji images, and pick every image in its `img` folder. Either way it's a new buddy.
 
 ## Known issues
