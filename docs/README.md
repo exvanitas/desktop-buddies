@@ -3,6 +3,8 @@
 | Doc | What it is | State |
 |---|---|---|
 | [install.md](install.md) | Installing, updating and removing, Windows' warnings, and where buddies are kept | Current |
+| [manager.md](manager.md) | Using the Manager: calling buddies out, adding them, and Settings | Current |
+| [maker.md](maker.md) | Using the Maker: one picture or a full set, lines, Shimeji, Make smaller, sharing | Current |
 | [project-structure.md](project-structure.md) | The layout, the rules, and where a change goes | Current |
 | [core-loops.md](core-loops.md) | The loops a buddy runs through | Reference |
 | [state-machine-design.md](state-machine-design.md) | How behaviours work as data | Built |

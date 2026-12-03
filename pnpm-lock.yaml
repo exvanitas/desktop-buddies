@@ -175,6 +175,21 @@ importers:
         specifier: workspace:*
         version: link:../engine
 
+  site:
+    dependencies:
+      '@buddies/buddy-file':
+        specifier: workspace:*
+        version: link:../packages/buddy-file
+      '@buddies/engine':
+        specifier: workspace:*
+        version: link:../packages/engine
+      '@buddies/terrain':
+        specifier: workspace:*
+        version: link:../packages/terrain
+      '@buddies/view':
+        specifier: workspace:*
+        version: link:../packages/view
+
 packages:
 
   '@esbuild/aix-ppc64@0.28.2':

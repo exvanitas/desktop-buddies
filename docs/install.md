@@ -3,6 +3,9 @@
 ## What you need
 Windows 10 or 11, 64-bit, with Microsoft Edge WebView2, which draws the app's windows. It comes with Windows 11 and most up-to-date Windows 10 PCs, and the installer downloads it from Microsoft if it's missing. If the zip version won't open on Windows 10, install the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) from Microsoft, then start it again.
 
+## Windows' warnings
+The installer and the zip aren't signed, so get them only from this project's [Releases](https://github.com/exvanitas/desktop-buddies/releases) page. Windows may say "Windows protected your PC": click More info, then Run anyway. If Smart App Control is on, Windows checks each unsigned version with Microsoft's cloud service and may block it outright, with no way past, and a new version can be blocked where an older one ran. Please don't turn Smart App Control off for this. winget installs the same unsigned installer, so it gets the same checks. [releases.md](releases.md) has the code signing policy.
+
 ## The installer
 `desktop-buddies-X.Y.Z-setup-x64.exe`, from [Releases](https://github.com/exvanitas/desktop-buddies/releases). It installs for you alone, with no admin prompt, into `%LOCALAPPDATA%\Desktop Buddies`, and adds Desktop Buddies to the Start menu.
 
@@ -20,16 +23,13 @@ Windows 10 or 11, 64-bit, with Microsoft Edge WebView2, which draws the app's wi
 Windows doesn't open `.buddy` files with Desktop Buddies until you say so: turn on Open .buddy files with Desktop Buddies in the Manager's Settings. Then a double-click on one imports her. It's set for your Windows account only, and turning it off removes it.
 
 ## winget
-Coming soon, once the package is in the winget catalogue:
+Not yet: the package is waiting on Microsoft's review for the winget catalogue. Once it's in:
 
 ```
 winget install --id exvanitas.DesktopBuddies -e
 ```
 
 It installs the same installer as above, and `winget upgrade` updates it.
-
-## Windows' warnings
-The installer and the zip aren't signed. Windows may say "Windows protected your PC": click More info, then Run anyway. If Smart App Control is on, Windows checks each unsigned version with Microsoft's cloud service and may block it outright, with no way past, and a new version can be blocked where an older one ran. Please don't turn Smart App Control off for this. winget installs the same unsigned installer, so it gets the same checks. [releases.md](releases.md) has the code signing policy.
 
 ## Your buddies and settings
 They're in `%APPDATA%\dev.exvanitas.desktop-buddies`. Removing the app leaves them there, unless you tick the uninstaller's box to delete them, and you can delete the folder yourself. Export and Import move buddies between PCs. [PRIVACY.md](../PRIVACY.md) has what's in the folder.

@@ -1,0 +1,16 @@
+{
+  "name": "@buddies/site",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "site": "node build.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@buddies/buddy-file": "workspace:*",
+    "@buddies/engine": "workspace:*",
+    "@buddies/terrain": "workspace:*",
+    "@buddies/view": "workspace:*"
+  }
+}

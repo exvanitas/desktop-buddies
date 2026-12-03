@@ -15,7 +15,8 @@
     "typecheck": "pnpm -r typecheck",
     "validate-buddy": "node packages/validate-buddy/bin/validate-buddy.mjs",
     "store:shots": "pnpm --filter @buddies/desktop build && node tools/store/screenshots.mjs",
-    "store:sample": "node tools/store/sample-buddy.mjs"
+    "store:sample": "node tools/store/sample-buddy.mjs",
+    "site": "node site/build.mjs"
   },
   "pnpm": { "onlyBuiltDependencies": ["esbuild"] },
   "devDependencies": {

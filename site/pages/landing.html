@@ -1,0 +1,49 @@
+<div class="stage" id="stage" data-buddy="{{rumiData}}" aria-hidden="true"></div>
+<main class="desk">
+  <article class="win hero" data-surface="hero">
+    <div class="tb"><span>Desktop Buddies</span></div>
+    <div class="wb hero-body">
+      <img class="logo" src="/logo.webp" width="608" height="416" alt="The Desktop Buddies logo: the mascot, a girl with white hair, a mouse pointer hair clip and an orange hoodie, leaning out through the broken screen of an old grey monitor.">
+      <div>
+        <h1>{{tagline}}</h1>
+        {{lede}}
+        {{cta}}
+        <p class="tip fine" id="tip" hidden>That's Rumi. Drag a window by its title bar and she rides along, or pick her up and throw her.</p>
+      </div>
+    </div>
+  </article>
+  <article class="win w-desktop shotwin" data-surface="desktop">
+    <div class="tb"><span>A desktop with three Rumis</span></div>
+    {{shot:desktop}}
+  </article>
+  <article class="win w-does" data-surface="does">
+    <div class="tb"><span>What buddies do</span></div>
+    <div class="wb">{{does}}</div>
+  </article>
+  <article class="win w-make" data-surface="make">
+    <div class="tb"><span>Make your own</span></div>
+    <div class="wb">{{make}}</div>
+  </article>
+  <article class="win w-maker shotwin" data-surface="maker">
+    <div class="tb"><span>The Maker</span></div>
+    {{shot:maker-light}}
+  </article>
+  <article class="win w-download" id="download" data-surface="download">
+    <div class="tb"><span>Download</span></div>
+    <div class="wb">{{download}}</div>
+  </article>
+  <article class="win w-rumi" data-surface="rumi">
+    <div class="tb"><span>Rumi.buddy</span></div>
+    <div class="wb rumi-row">{{pose:wave}}<div>{{rumi}}<p><button class="btn sm" type="button" id="call" hidden>Call another Rumi</button></p></div></div>
+    <p class="poses">{{pose:sit}}{{pose:dance}}{{pose:eat}}{{pose:sleep}}</p>
+  </article>
+  <article class="win w-manager shotwin" data-surface="manager">
+    <div class="tb"><span>The Manager</span></div>
+    {{shot:manager-light}}
+    <div class="wb">{{manager}}</div>
+  </article>
+  <article class="win w-about" data-surface="about">
+    <div class="tb"><span>About</span></div>
+    <div class="wb">{{privacy}}{{community}}{{credits}}{{licence}}</div>
+  </article>
+</main>

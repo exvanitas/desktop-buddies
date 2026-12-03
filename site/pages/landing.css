@@ -1,0 +1,32 @@
+/* The landing page: the page is a desktop, its sections are windows, the taskbar holds the links. On a wide
+   screen the windows drag by their title bars, and Rumi rides along, as she does on a real desktop.
+   Windows are placed by name, so the document order is the phone's reading order. */
+.desk { max-width: 1180px; margin: 0 auto; padding: 28px var(--gutter) 40px; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 44px 36px; align-items: start; }
+.win .shot { display: block; width: 100%; }
+.hero { grid-column: 1 / -1; grid-row: 1; }
+.hero-body { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 32px; align-items: center; padding: 26px 32px 22px; }
+.hero h1 { font-size: clamp(1.8rem, 1.2rem + 2.4vw, 3rem); }
+.hero .lede { font-size: 1.08rem; color: var(--ink-soft); }
+.w-does { grid-column: 1 / span 5; grid-row: 2; margin-top: 30px; }
+.w-desktop { grid-column: 6 / -1; grid-row: 2; }
+.w-maker { grid-column: 1 / span 7; grid-row: 3; }
+.w-make { grid-column: 8 / -1; grid-row: 3; }
+.w-download { grid-column: 1 / span 6; grid-row: 4; }
+.w-rumi { grid-column: 7 / -1; grid-row: 4; margin-top: 50px; }
+.w-manager { grid-column: 1 / span 6; grid-row: 5; }
+.w-about { grid-column: 7 / -1; grid-row: 5; margin-top: 30px; }
+.rumi-row { display: flex; gap: 16px; align-items: flex-start; }
+.rumi-row .pose { width: 96px; height: auto; flex: none; }
+/* a few more of her poses, standing on the window's bottom edge */
+.poses { display: flex; align-items: flex-end; justify-content: space-around; gap: 8px; margin: 0; padding: 4px 24px 0; border-top: 1px solid var(--window-edge); background: var(--window-bar); }
+.poses:empty { display: none; }
+.poses .pose { height: 92px; width: auto; max-width: 24%; object-fit: contain; object-position: bottom; }
+.credits { font-size: .92rem; }
+
+@media (max-width: 900px) {
+  .desk { grid-template-columns: minmax(0, 1fr); gap: 28px; padding-top: 18px; }
+  .desk > * { grid-column: 1 / -1 !important; grid-row: auto !important; margin-top: 0 !important; }
+  .hero-body { grid-template-columns: 1fr; padding: 18px 18px 14px; gap: 10px; }
+  .hero .logo { max-width: 170px; margin: 0 auto; }
+  .wb { padding: 16px 18px 10px; }
+}

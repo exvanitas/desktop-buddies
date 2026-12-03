@@ -1,0 +1,92 @@
+/* Buddies on the site's own pages, with the app's engine, terrain and view. The page's cards are the
+   windows: a buddy walks on them, climbs their sides, hangs under them and rides along as the page
+   scrolls, as she does on a desktop when a window moves. The layer they're drawn on is the screen.
+
+   Built by site/build.mjs into one classic script, `BuddyStage`. Nothing here reaches past the page's
+   own origin: the buddy's data and pictures come from the site, by the paths in her JSON. */
+import { createSim, type BuddyData, type Chatter } from '@buddies/engine';
+import { createTerrain, type Rectangle } from '@buddies/terrain';
+import { createView } from '@buddies/view';
+
+export interface StageOptions {
+  /* the layer buddies are drawn on, and the bounds of their world: fixed over the page, or a box in it */
+  root: HTMLElement;
+  /* the elements they treat as windows */
+  surfaces: string;
+  /* the buddy's JSON, made by the build from a .buddy file */
+  buddy: string;
+  copies?: number; max?: number;
+  /* her height in CSS pixels, before her own poses' scale; her file's own size when left out */
+  size?: number;
+  chatter?: Chatter; names?: boolean;
+}
+
+const PAGE = { x: 0, y: 0, scale: 1 };
+let made = 0;
+const uid = () => `site${++made}`;
+
+export async function start(o: StageOptions) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
+  const res = await fetch(o.buddy, { credentials: 'omit' });
+  if (!res.ok) return null;
+  const file = await res.json() as Omit<BuddyData, 'id'>;
+  const buddy = { ...file, ...(o.size ? { size: o.size } : {}) };
+  const root = o.root;
+
+  const rects = (): Rectangle[] => {
+    const r = root.getBoundingClientRect();
+    const list: Rectangle[] = [{ id: 'page', kind: 'screen', rect: { x: 0, y: 0, w: r.width, h: r.height }, z: 0, terrain: true, scale: 1 }];
+    root.ownerDocument.querySelectorAll<HTMLElement>(o.surfaces).forEach((el, i) => {
+      const b = el.getBoundingClientRect();
+      if (b.width < 1 || b.height < 1) return;
+      list.push({ id: el.dataset.surface || `s${i}`, kind: 'window', rect: { x: b.left - r.left, y: b.top - r.top, w: b.width, h: b.height }, z: i + 1, terrain: true, scale: 1 });
+    });
+    return list;
+  };
+  const sim = createSim({
+    terrain: createTerrain(rects()), random: Math.random, now: () => performance.now(),
+    after: (ms, f) => setTimeout(f, ms) as unknown as number, cancel: id => clearTimeout(id)
+  });
+  /* Format 3 poses: each AVIF is fetched from the site when she first needs it. One this browser can't
+     play is left out, and she does what she'd do without it (Safari can't decode animated AVIF yet). */
+  const broken = new Set<string>();
+  const view = createView({
+    root, input: sim.input, viewport: PAGE,
+    avif: async src => new Uint8Array(await (await fetch(src, { credentials: 'omit' })).arrayBuffer()),
+    broken: src => { broken.add(src); sync(); }
+  });
+  const playable = (b: BuddyData): BuddyData => !broken.size ? b
+    : { ...b, poses: Object.fromEntries(Object.entries(b.poses).filter(([, p]) => !p?.anim || !broken.has(p.anim.src))) };
+
+  /* The cards move as the page scrolls or reflows: their windows move with them, carrying whoever's on top. */
+  let queued = false;
+  const moved = () => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; sim.setRects(rects()); }); };
+  addEventListener('scroll', moved, { passive: true });
+  addEventListener('resize', moved);
+  new ResizeObserver(moved).observe(root.ownerDocument.body);
+  addEventListener('pointermove', e => {
+    const r = root.getBoundingClientRect();
+    sim.input.pointer(e.clientX - r.left, e.clientY - r.top);
+  }, { passive: true });
+
+  /* A box on the page stops when it's out of sight, and so does every world when the tab is hidden. */
+  let seen = true;
+  if (getComputedStyle(root).position !== 'fixed') new IntersectionObserver(([e]) => { seen = !!e?.isIntersecting; sim.world.paused = !seen; }).observe(root);
+  const frame = (now: number) => { sim.advance(now); if (seen) view.apply(sim.frame(PAGE)); requestAnimationFrame(frame); };
+  requestAnimationFrame(frame);
+
+  let pets: BuddyData[] = [];
+  const max = o.max ?? 4;
+  function sync() { sim.sync({ pets: pets.map(playable), chatter: o.chatter ?? 'low', names: o.names ?? false, bubbles: true }); }
+  const call = () => { if (pets.length >= max) return false; pets = [...pets, { ...buddy, id: uid() }]; sync(); return true; };
+  for (let i = 0; i < (o.copies ?? 1); i++) call();
+  return {
+    call,
+    count: () => pets.length,
+    max,
+    home() { pets = []; sync(); },
+    /* the page moved a card itself, as a dragged window */
+    moved,
+    act: (what: 'chase' | 'dance' | 'wave') => sim.actAll(what)
+  };
+}

@@ -1,0 +1,248 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { buildSite, colourKnobs, csp, docLink, DOCS, gaId, heldFrame, poseSlots, poseStills, unpackBuddy, withColours } from '../build.mjs';
+import { render, slug } from '../md.mjs';
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'site-test-'));
+afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
+const read = (dir, f) => fs.readFileSync(path.join(dir, f), 'utf8');
+const walk = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)]);
+
+describe('md', () => {
+  it('reads what the docs use', () => {
+    const html = render('# Title\n\nA **bold** and *soft* line with `code <b>` and [a link](x.md#y).\n\n- one\n- two\n  - under\n\n| A | B |\n|---|--:|\n| 1 | 2 |\n\n```\n<script>\n```\n');
+    expect(html).toContain('<h1 id="title">Title</h1>');
+    expect(html).toContain('<strong>bold</strong>');
+    expect(html).toContain('<em>soft</em>');
+    expect(html).toContain('<code>code &lt;b&gt;</code>');
+    expect(html).toContain('<a href="x.md#y">a link</a>');
+    expect(html).toMatch(/<li>two\n<ul>\n<li>under<\/li>/);
+    expect(html).toContain('<td class="right">2</td>');
+    expect(html).toContain('<pre><code>&lt;script&gt;</code></pre>');
+  });
+  it('never passes HTML through, in text or in a link', () => {
+    const html = render('<img src=x onerror=alert(1)> [x](javascript:alert(1)) [y]("><script>)');
+    expect(html).not.toMatch(/<img|<script/);
+    expect(html).toContain('&lt;img');
+    expect(html).not.toContain('javascript:');
+  });
+  it('makes GitHub anchors, numbered when repeated', () => {
+    expect(slug('Reply slots')).toBe('reply-slots');
+    expect(slug('`list`, `act` and `say`!')).toBe('list-act-and-say');
+    expect(render('## A\n## A')).toContain('id="a-1"');
+  });
+});
+
+describe('links in docs', () => {
+  it('go to the doc pages, the start, or GitHub', () => {
+    expect(docLink('docs/install.md', 'local-api.md#limits')).toBe('/docs/local-api/#limits');
+    expect(docLink('README.md', 'PRIVACY.md')).toBe('/docs/privacy/');
+    expect(docLink('docs/maker.md', '../PRIVACY.md')).toBe('/docs/privacy/');
+    expect(docLink('docs/local-api.md', '../tools/mcp/README.md')).toBe('https://github.com/exvanitas/desktop-buddies/blob/main/tools/mcp/README.md');
+    expect(docLink('docs/local-api.md', '../tools/mcp')).toBe('https://github.com/exvanitas/desktop-buddies/tree/main/tools/mcp');
+    expect(docLink('docs/install.md', 'https://example.com/a')).toBe('https://example.com/a');
+    expect(docLink('docs/install.md', '#here')).toBe('#here');
+  });
+  it('every doc on the site is in the repo', () => {
+    for (const d of DOCS) expect(fs.existsSync(path.join(import.meta.dirname, '..', '..', d.file)), d.file).toBe(true);
+  });
+});
+
+describe('policy', () => {
+  it('allows only the site itself without analytics', () => {
+    const p = csp();
+    expect(p).toContain("default-src 'none'");
+    expect(p).not.toMatch(/https:|unsafe|data:|blob:/);
+  });
+  it('adds Google only with an ID, and refuses anything else', () => {
+    expect(gaId('')).toBe('');
+    expect(gaId('G-ABC1234')).toBe('G-ABC1234');
+    expect(() => gaId('UA-1-1')).toThrow();
+    expect(() => gaId("G-1234567'; alert(1)")).toThrow();
+    expect(csp(['x'], true)).toContain('https://www.googletagmanager.com');
+  });
+});
+
+describe('the build', () => {
+  it('without art or analytics: every page, no request off the site, no dashes for pauses', async () => {
+    const out = path.join(tmp, 'plain');
+    const r = await buildSite({ out, version: '9.8.7', ga: '' });
+    expect(r.buddy).toBe(false);
+    const pages = walk(out).filter(f => f.endsWith('.html'));
+    expect(pages.length).toBe(4 + DOCS.length);
+    for (const f of pages) {
+      const html = fs.readFileSync(f, 'utf8');
+      expect(html, f).toContain('http-equiv="Content-Security-Policy"');
+      expect(html, f).not.toMatch(/<script>|googletagmanager|style="/);
+      expect(html, f).toContain('og:image');
+      expect(html, f).not.toMatch(/\u2014|\u2013/);
+      /* one look: the taskbar on every page, and no page asks for the reader's dark or light */
+      expect(html, f).toContain('<nav class="taskbar"');
+      expect(html, f).not.toMatch(/data-theme|data-palette/);
+    }
+    expect(read(out, 'base.css')).not.toMatch(/prefers-color-scheme/);
+    expect(read(out, 'index.html')).toContain('<meta name="theme-color" content="#ecb89a">');
+    /* the taskbar marks the docs as where you are on a docs page, and nothing on the landing page */
+    expect(read(out, 'docs/install/index.html').match(/<nav class="taskbar"[\s\S]*?<\/nav>/)[0].match(/aria-current/g)).toHaveLength(1);
+    expect(read(out, 'index.html').match(/<nav class="taskbar"[\s\S]*?<\/nav>/)[0]).not.toContain('aria-current');
+    const index = read(out, 'index.html');
+    expect(index).toContain('releases/download/v9.8.7/desktop-buddies-9.8.7-setup-x64.exe');
+    /* the privacy line matches the README's: nothing on its own, and the one download is on a click */
+    expect(index).toContain('sends nothing on its own. Its one download is an AVIF encoder, fetched only when you click Make smaller.');
+    expect(read(out, 'privacy/index.html')).toContain('fetched only when you click Make smaller');
+    /* Rumi is "by Eslezer"; "drawn by" is only for the logo, banner and tray icons */
+    expect(index).not.toMatch(/Rumi<\/b> is the mascot, drawn by/);
+    expect(index).not.toContain('stage.js');
+    expect(read(out, 'privacy/index.html')).toContain('no analytics');
+    expect(read(out, 'sitemap.xml')).toContain('<loc>https://buddies.exvanitas.ai/docs/local-api/</loc>');
+    expect(read(out, 'robots.txt')).toContain('Sitemap: https://buddies.exvanitas.ai/sitemap.xml');
+    expect(read(out, '.htaccess')).toContain('https://buddies.exvanitas.ai%{REQUEST_URI}');
+    for (const f of ['og.png', 'favicon.ico', 'favicon-32.png', 'apple-touch-icon.png', 'fonts/lexend.woff2', 'fonts/lexend-OFL.txt']) expect(fs.existsSync(path.join(out, f)), f).toBe(true);
+  });
+  it('with an ID: the analytics script by hash, the footer line and the privacy controls', async () => {
+    const out = path.join(tmp, 'ga');
+    await buildSite({ out, version: '1.0.1', ga: 'G-TEST1234' });
+    const index = read(out, 'index.html');
+    expect(index).toContain("'G-TEST1234'");
+    expect(index).toMatch(/script-src 'self' 'sha256-[^']+' https:\/\/www\.googletagmanager\.com/);
+    expect(index).toContain('counts visits with Google Analytics');
+    expect(read(out, 'privacy/index.html')).toContain('data-analytics="no"');
+  });
+  it('refuses an origin that is not https on a plain host', async () => {
+    await expect(buildSite({ out: path.join(tmp, 'x'), origin: 'http://example.com' })).rejects.toThrow();
+    await expect(buildSite({ out: path.join(tmp, 'x'), host: 'example.com/x' })).rejects.toThrow();
+    await expect(buildSite({ out: path.join(tmp, 'x'), host: 'example.com:8080' })).rejects.toThrow();
+  });
+  it('has one layout, and refuses a --layout', async () => {
+    await expect(buildSite({ out: path.join(tmp, 'x'), layout: 'b' })).rejects.toThrow(/one layout/);
+  });
+  it('follows its host: canonical links, og:url, the sitemap, robots.txt and the https redirect', async () => {
+    const out = path.join(tmp, 'host');
+    await buildSite({ out, host: 'desktopbuddies.exvanitas.ai', version: '1.0.1', ga: '' });
+    const other = /(?<![a-z])buddies\.exvanitas\.ai/;
+    for (const f of walk(out).filter(f => /\.(html|xml|txt)$|\.htaccess$/.test(f))) expect(fs.readFileSync(f, 'utf8'), f).not.toMatch(other);
+    const doc = read(out, 'docs/install/index.html');
+    expect(doc).toContain('<link rel="canonical" href="https://desktopbuddies.exvanitas.ai/docs/install/">');
+    expect(doc).toContain('<meta property="og:url" content="https://desktopbuddies.exvanitas.ai/docs/install/">');
+    expect(doc).toContain('<meta property="og:image" content="https://desktopbuddies.exvanitas.ai/og.png">');
+    /* the CSP names no host of its own, so it follows the page's */
+    expect(doc).toMatch(/script-src 'self';/);
+    expect(read(out, 'sitemap.xml')).toContain('<loc>https://desktopbuddies.exvanitas.ai/</loc>');
+    expect(read(out, 'robots.txt')).toContain('Sitemap: https://desktopbuddies.exvanitas.ai/sitemap.xml');
+    expect(read(out, '.htaccess')).toContain('RewriteRule ^ https://desktopbuddies.exvanitas.ai%{REQUEST_URI}');
+  });
+});
+
+describe('a buddy as the site\'s files', () => {
+  const png = 'data:image/png;base64,' + Buffer.from('fake png').toString('base64');
+  it('keeps each picture once, by hash, and leaves the prompt kit out', () => {
+    const dir = path.join(tmp, 'buddy');
+    const file = { app: 'desktop-buddies', version: 2, buddy: { name: 'T', kit: { appearance: 'x' }, base: { src: png, bb: {} }, poses: { walk: { frames: [{ src: png, bb: {} }, { src: png, bb: {} }] } } } };
+    const r = unpackBuddy(JSON.stringify(file), dir, '/buddy/t');
+    expect(r.pictures).toBe(1);
+    const json = JSON.parse(read(dir, 'buddy.json'));
+    expect(json.kit).toBeUndefined();
+    expect(json.base.src).toMatch(/^\/buddy\/t\/[0-9a-f]{16}\.png$/);
+    expect(json.poses.walk.frames[1].src).toBe(json.base.src);
+  });
+  it('refuses a file that is not a buddy, or a picture that is not an image', () => {
+    expect(() => unpackBuddy('{"app":"x"}', path.join(tmp, 'b2'), '/b')).toThrow();
+    const bad = { app: 'desktop-buddies', version: 2, buddy: { base: { src: 'data:image/svg+xml;base64,PHN2Zz4=' }, poses: {} } };
+    expect(() => unpackBuddy(JSON.stringify(bad), path.join(tmp, 'b3'), '/b')).toThrow();
+  });
+});
+
+describe('the colours', () => {
+  const css = fs.readFileSync(path.join(import.meta.dirname, '..', 'pages', 'base.css'), 'utf8');
+  it('are named at the top of base.css', () => {
+    const k = colourKnobs(css);
+    for (const n of ['wall', 'wall-lines', 'window', 'window-bar', 'window-edge', 'taskbar', 'accent', 'ink', 'link']) expect(k[n], n).toBeTruthy();
+    expect(k.wall).toBe('#ecb89a');
+  });
+  it('take other values for a review copy, and only colours', () => {
+    const out = withColours(css, { wall: '#f26c24', 'window-shadow': '20, 10, 5', taskbar: 'rgba(0, 0, 0, .8)' });
+    expect(colourKnobs(out)).toMatchObject({ wall: '#f26c24', 'window-shadow': '20, 10, 5', taskbar: 'rgba(0, 0, 0, .8)', window: '#fffaf2' });
+    expect(out.length - css.length).toBeLessThan(10);
+    expect(() => withColours(css, { walls: '#fff' })).toThrow(/no colour/);
+    expect(() => withColours(css, { wall: 'red; } body { display: none' })).toThrow(/not a colour/);
+    expect(() => withColours(css, { wall: 'url(https://x)' })).toThrow(/not a colour/);
+  });
+  it('reach the built CSS and the browser bar', async () => {
+    const out = path.join(tmp, 'wall');
+    await buildSite({ out, version: '1.0.1', ga: '', colours: { wall: '#f26c24' } });
+    expect(colourKnobs(read(out, 'base.css')).wall).toBe('#f26c24');
+    expect(read(out, 'docs/index.html')).toContain('<meta name="theme-color" content="#f26c24">');
+  });
+});
+
+describe('Rumi on the page, or not', () => {
+  const png = 'data:image/png;base64,' + Buffer.from('fake png').toString('base64');
+  const art = path.join(tmp, 'art');
+  fs.mkdirSync(art, { recursive: true });
+  fs.writeFileSync(path.join(art, 'rumi.buddy'), JSON.stringify({ app: 'desktop-buddies', version: 2, buddy: { name: 'Rumi', base: { src: png, bb: {} }, poses: { wave: { frames: [{ src: png, bb: {} }] } } } }));
+  it('with her: her picture in her window and the stage script', async () => {
+    const out = path.join(tmp, 'rumi');
+    const r = await buildSite({ out, art, version: '1.0.1', ga: '', noStage: true });
+    expect(r.buddy).toBe(true);
+    const index = read(out, 'index.html');
+    expect(index).toMatch(/<img class="pose pose-wave" src="\/buddy\/rumi\/[0-9a-f]{16}\.png" alt="Rumi waving"/);
+    expect(index).toContain('data-buddy="/buddy/rumi/buddy.json"');
+    expect(index).toContain('src="/stage.js"');
+  });
+  it('--no-rumi: no buddy, no pictures of her, and her download stays', async () => {
+    const out = path.join(tmp, 'no-rumi');
+    const r = await buildSite({ out, art, rumi: false, version: '1.0.1', ga: '' });
+    expect(r.buddy).toBe(false);
+    expect(fs.existsSync(path.join(out, 'buddy'))).toBe(false);
+    expect(fs.existsSync(path.join(out, 'stage.js'))).toBe(false);
+    const index = read(out, 'index.html');
+    expect(index).not.toMatch(/\/buddy\/|class="pose"|stage\.js|landing\.js|the one on this page/);
+    expect(index).toContain('data-buddy=""');
+    expect(index).toContain('releases/download/v1.0.1/Rumi.buddy');
+  });
+});
+
+describe('stills of her poses', () => {
+  const fixture = path.join(import.meta.dirname, 'fixtures', 'two.avif');
+  const setup = name => {
+    const dir = path.join(tmp, name);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.copyFileSync(fixture, path.join(dir, 'abc.avif'));
+    return {
+      dir,
+      buddy: { base: { src: '/b/base.webp' }, poses: {
+        wave: { frames: [{ at: 1, bb: { x0: 0.5, y0: 0, x1: 1, y1: 1 } }], anim: { src: '/b/abc.avif', n: 2 } },
+        run: { frames: [{ src: '/b/run.webp', bb: {} }] }
+      } }
+    };
+  };
+  it('picks the frame a pose holds, not the move into it', () => {
+    const at = list => heldFrame(list.map(n => ({ at: n }))).at;
+    expect(at([0, 1, 1, 1, 2, 3, 3, 0])).toBe(1);
+    expect(at([0, 1, 2, 3, 4])).toBe(2);
+    expect(heldFrame([{ src: 'a' }, { src: 'b' }, { src: 'b' }]).src).toBe('b');
+  });
+  it('reads the slots a page has', () => {
+    expect(poseSlots('<p>{{pose:wave}}{{pose:sit}}{{pose:wave}}{{rumi}}</p>')).toEqual(['wave', 'sit']);
+  });
+  it('uses a picture frame as it is, and leaves out a pose she lacks', () => {
+    const { dir, buddy } = setup('stills-plain');
+    expect(poseStills(buddy, ['run', 'sit', 'stand'], dir, '/b')).toEqual({ run: { src: '/b/run.webp' }, stand: { src: '/b/base.webp' } });
+  });
+  it('says how to fix it when this Python can\'t read AVIF', () => {
+    const { dir, buddy } = setup('stills-none');
+    expect(() => poseStills(buddy, ['wave'], dir, '/b', 'false')).toThrow(/Pillow 11\.3 or later, or build with --no-rumi/);
+  });
+  /* needs a Python with Pillow 11.3 or later: SITE_PYTHON */
+  it.skipIf(!process.env.SITE_PYTHON)('takes frame `at` out of an animated AVIF, cropped to her box', () => {
+    const { dir, buddy } = setup('stills-avif');
+    const st = poseStills(buddy, ['wave'], dir, '/b');
+    expect(st.wave).toMatchObject({ w: 10, h: 10 });
+    expect(st.wave.src).toMatch(/^\/b\/still-[0-9a-f]{16}\.webp$/);
+    const file = path.join(dir, path.basename(st.wave.src));
+    expect(fs.readFileSync(file).subarray(8, 12).toString()).toBe('WEBP');
+  });
+});
+

@@ -1,0 +1,106 @@
+/* ---------- the colours: each one a line, for the owner's pick ----------
+   The site is one look: a desktop in Mural's light (packages/peel/peel.css, the `warm` slot), a wallpaper
+   with windows on it and a taskbar. No words sit on the wallpaper itself, only in windows and the taskbar,
+   so the wall can take any colour. To try others without editing this file:
+     node site/build.mjs --wall '#f26c24' --colour window-bar=#fff1e0   (any name below, without its --) */
+:root {
+  --wall: #ecb89a;                        /* the wallpaper */
+  --wall-lines: rgba(255, 255, 255, .16); /* the wallpaper's grid */
+  --window: #fffaf2;                      /* a window */
+  --window-bar: #f8efe0;                  /* its title bar, and boxes inside it */
+  --window-edge: #cf9f80;                 /* lines inside a window */
+  --window-shadow: 95, 43, 12;            /* the windows' shadow and outline, as r, g, b */
+  --taskbar: rgba(33, 28, 61, .92);       /* the taskbar */
+  --taskbar-ink: #f8efe0;                 /* its words */
+  --accent: #f05704;                      /* Download, bullets, the doc you're on */
+  --accent-hover: #ff6a1a;
+  --ink: #211c3d;                         /* words, and the words on Download */
+  --ink-soft: #5a4237;                    /* small print */
+  --link: #7a3408;                        /* links: 5.1:1 on a window */
+}
+
+/* Light only: the page is a lit desktop, and the colours above are its one set. */
+:root {
+  color-scheme: light;
+  --display: DynaPuff, Lexend, system-ui, sans-serif;
+  --body: Lexend, system-ui, 'Segoe UI', sans-serif;
+  --gutter: max(16px, env(safe-area-inset-left, 0px));
+  --bar-h: 48px;
+  /* the buddies' name tags and the words drawn as an effect, as on a Mural desktop */
+  --tag: rgba(33, 28, 61, .74); --fx-ink: #e05a06; --from: #fde6d3; --from-ink: #8f3a06;
+}
+@font-face { font-family: DynaPuff; src: url(fonts/dynapuff.woff2) format('woff2'); font-weight: 400 700; font-display: swap; }
+@font-face { font-family: Lexend; src: url(fonts/lexend.woff2) format('woff2'); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: Nunito; src: url(fonts/nunito.woff2) format('woff2'); font-weight: 200 1000; font-display: swap; }
+
+* { box-sizing: border-box; }
+html { background: var(--wall); -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; padding-bottom: calc(var(--bar-h) + 8px); overflow-x: hidden;
+  font: 400 1rem/1.55 var(--body); color: var(--ink); -webkit-font-smoothing: antialiased;
+  background-color: var(--wall);
+  background-image: linear-gradient(var(--wall-lines) 2px, transparent 2px), linear-gradient(90deg, var(--wall-lines) 2px, transparent 2px);
+  background-size: 100% 34px, 34px 100%;
+}
+h1, h2, h3 { font-family: var(--display); font-weight: 600; line-height: 1.15; margin: 0 0 .5em; }
+p { margin: 0 0 .8em; }
+a { color: var(--link); text-underline-offset: .18em; }
+a:hover { color: var(--ink); }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; border-radius: 4px; }
+code { font: .9em/1.4 ui-monospace, 'Cascadia Mono', Consolas, monospace; background: var(--window-bar); padding: .08em .35em; border-radius: 5px; overflow-wrap: anywhere; }
+img { max-width: 100%; height: auto; }
+
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 20px; border: 0; border-radius: 12px; background: var(--window-bar); box-shadow: inset 0 0 0 1px var(--window-edge); color: var(--ink); font: 600 1rem/1 var(--body); text-decoration: none; cursor: pointer; white-space: nowrap; }
+.btn:hover { background: var(--wall); color: var(--ink); }
+.btn.go { background: var(--accent); box-shadow: none; }
+.btn.go:hover { background: var(--accent-hover); }
+.btn.sm { min-height: 34px; padding: 0 14px; font-size: .9rem; border-radius: 10px; }
+.cta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0 0 .6em; }
+.cta .alt { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; font-weight: 500; }
+.fine { font-size: .875rem; color: var(--ink-soft); }
+.winget code { font-size: .82rem; }
+.winget span { color: var(--ink-soft); font-size: .9rem; }
+.note { font-size: .9rem; color: var(--ink-soft); }
+
+/* ---------- windows: every page's words are in one ---------- */
+.win { position: relative; background: var(--window); border-radius: 12px; box-shadow: 0 16px 36px -12px rgba(var(--window-shadow), .45), 0 0 0 1px rgba(var(--window-shadow), .18); overflow: hidden; }
+.win.lift { z-index: 5; box-shadow: 0 26px 50px -14px rgba(var(--window-shadow), .55), 0 0 0 1px rgba(var(--window-shadow), .22); }
+.tb { display: flex; align-items: center; gap: 12px; height: 38px; padding: 0 14px; background: var(--window-bar); border-bottom: 1px solid var(--window-edge); font-size: .88rem; font-weight: 600; color: var(--ink-soft); user-select: none; }
+.tb span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* a window that drags (wide screens, with a mouse) shows a grip: the one mark on a title bar, and a true one */
+.draggable .tb { cursor: grab; touch-action: none; }
+.draggable .tb:active { cursor: grabbing; }
+.draggable .tb::after { content: ''; flex: none; width: 14px; height: 10px; opacity: .55; background: radial-gradient(circle, var(--ink-soft) 1.2px, transparent 1.6px) 0 0 / 5px 5px; }
+.wb { padding: 20px 24px 14px; }
+.wb ul { padding-left: 1.1em; margin: 0 0 1em; }
+.wb li { margin: .4em 0; } .wb li::marker { color: var(--accent); }
+
+/* ---------- the taskbar: the site's links, on every page ---------- */
+.taskbar { position: fixed; z-index: 40; left: 0; right: 0; bottom: 0; height: var(--bar-h); display: flex; align-items: center; gap: 4px; padding: 0 10px env(safe-area-inset-bottom, 0); background: var(--taskbar); backdrop-filter: blur(8px); transition: transform .2s ease; }
+.taskbar a { color: var(--taskbar-ink); text-decoration: none; font-weight: 500; font-size: .92rem; padding: 7px 12px; border-radius: 8px; }
+.taskbar a:hover { background: rgba(255, 255, 255, .12); color: var(--taskbar-ink); }
+.taskbar a[aria-current="page"] { box-shadow: inset 0 -2px 0 var(--accent); }
+.taskbar .start { display: flex; align-items: center; gap: 8px; padding: 4px 10px 4px 6px; font: 600 1rem/1 var(--display); }
+.taskbar .start img { image-rendering: pixelated; display: block; width: 28px; height: 28px; }
+.taskbar :focus-visible { outline-color: var(--taskbar-ink); }
+.tray { margin-left: auto; display: flex; align-items: center; gap: 10px; color: var(--taskbar-ink); font-size: .82rem; padding-right: 6px; }
+.tray img { image-rendering: pixelated; width: 16px; height: 16px; }
+
+/* ---------- the footer, a window of its own ---------- */
+.foot { max-width: 760px; margin: 8px auto 24px; padding: 14px 18px; text-align: center; font-size: .875rem; color: var(--ink-soft); background: var(--window); border-radius: 12px; box-shadow: 0 0 0 1px rgba(var(--window-shadow), .18); }
+.foot p { margin: .3em 0; }
+
+/* the layer buddies are drawn on: over the page, letting clicks through to it but on a buddy */
+.stage { position: fixed; inset: 0 0 var(--bar-h) 0; z-index: 30; pointer-events: none; overflow: hidden; }
+.db-bubble { color: #3b3340; font-family: Nunito, system-ui, sans-serif; }
+
+@media (max-width: 900px) {
+  .foot { margin: 8px var(--gutter) 24px; }
+  .foot a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; }
+  .taskbar .start span, .tray { display: none; }
+  .taskbar a { min-height: 44px; display: flex; align-items: center; }
+  .taskbar a:not(.start) { padding: 7px 8px; font-size: .85rem; }
+  /* on a phone the taskbar steps aside while you read down, and comes back when you scroll up */
+  .taskbar.away:not(:focus-within) { transform: translateY(100%); }
+}
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } .taskbar { transition: none; } }
