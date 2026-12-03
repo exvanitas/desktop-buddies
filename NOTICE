@@ -10,6 +10,8 @@ The original engine, vendored in apps/maker/tests/golden/original/ so the golden
 
 The Desktop Buddies logo, banner and tray icons are by Eslezer (https://github.com/Eslezer). Copyright (c) 2026 Eslezer. All rights reserved. Used with permission.
 
+Rumi, the mascot as a buddy, is by Eslezer (https://github.com/Eslezer). Copyright (c) 2026 Eslezer. All rights reserved. Used with permission. She comes as Rumi.buddy, a download beside the releases from 1.0.1, and isn't in this repository.
+
 In this repository, at half size, the logo and banner are docs/art/desktop-buddies-logo.png and docs/art/desktop-buddies-banner.png. The tray icons are in apps/desktop/public/: tray-24.png and tray-32.png as drawn, and tray-48.png and tray-64.png, the same at twice the size, pixel for pixel. tray-16.png and tray-20.png are smaller sizes based on the tray icons by Eslezer (https://github.com/Eslezer).
 
 Licence
