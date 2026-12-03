@@ -190,6 +190,8 @@ describe('Rumi on the page, or not', () => {
     expect(index).toMatch(/<img class="pose pose-wave" src="\/buddy\/rumi\/[0-9a-f]{16}\.png" alt="Rumi waving"/);
     expect(index).toContain('data-buddy="/buddy/rumi/buddy.json"');
     expect(index).toContain('src="/stage.js"');
+    /* the hero's top is the page's top: not ground, or she stands there half off the screen */
+    expect(index).toMatch(/<article class="win hero" data-surface="hero" data-cut="top">/);
   });
   it('--no-rumi: no buddy, no pictures of her, and her download stays', async () => {
     const out = path.join(tmp, 'no-rumi');

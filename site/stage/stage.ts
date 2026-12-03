@@ -22,6 +22,8 @@ export interface StageOptions {
 }
 
 const PAGE = { x: 0, y: 0, scale: 1 };
+type Edge = NonNullable<Rectangle['cut']>[number];
+const EDGES: Edge[] = ['top', 'bottom', 'left', 'right'];
 let made = 0;
 const uid = () => `site${++made}`;
 
@@ -39,7 +41,10 @@ export async function start(o: StageOptions) {
     root.ownerDocument.querySelectorAll<HTMLElement>(o.surfaces).forEach((el, i) => {
       const b = el.getBoundingClientRect();
       if (b.width < 1 || b.height < 1) return;
-      list.push({ id: el.dataset.surface || `s${i}`, kind: 'window', rect: { x: b.left - r.left, y: b.top - r.top, w: b.width, h: b.height }, z: i + 1, terrain: true, scale: 1 });
+      /* data-cut names edges that aren't ground, as the app's terrain cuts a window at a monitor's edge:
+         the hero's top is the page's top, so she'd stand there out of the way, half off the screen */
+      const cut = (el.dataset.cut || '').split(/\s+/).filter((e): e is Edge => EDGES.includes(e as Edge));
+      list.push({ id: el.dataset.surface || `s${i}`, kind: 'window', rect: { x: b.left - r.left, y: b.top - r.top, w: b.width, h: b.height }, z: i + 1, terrain: true, scale: 1, ...(cut.length ? { cut } : {}) });
     });
     return list;
   };
