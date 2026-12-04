@@ -1,8 +1,7 @@
 # Changelog
 
 ## Unreleased
-- **Getting up after Dizzy goes by the frame she ends on.** A buddy whose Dizzy ends with her lying down now gets up through Stand up, even when other Dizzy frames show her standing. Before, the whole pose's box was measured, so one standing frame made the pose count as standing and she popped straight up. A buddy whose frames all carry the pose's whole box gets up as before.
-- **Leaving a wall or the ceiling, her drawing doesn't jump.** The eased move off a wall or the ceiling, and round a corner, now starts from where the art of the frame she was on was drawn, not from the middle of her pose's whole box. Art whose frames sit in different parts of their box used to jump by the difference on the first frame.
+- **Getting up after Dizzy goes by the frame she ends on.** A buddy whose Dizzy ends with her lying down now gets up through Stand up, even when other Dizzy frames show her standing. Before, the whole pose's box was measured, so one standing frame made the pose count as standing and she popped straight up. Once a pose's time is up its last frame holds, so she no longer flashes upright for a frame first. A buddy whose frames all carry the pose's whole box gets up as before.
 
 ## 1.0.1 (2026-12-01)
 - **Smaller buddies, with animated poses.** A buddy file can now hold a pose as one animated AVIF picture instead of a picture per frame, which can make a buddy with many frames a third of the size or less. The app plays them as before, frame for frame. A buddy with an animated pose opens in this version and later; an older one says she was made with a newer Desktop Buddies. Every other buddy is saved exactly as before, so 1.0.0 still opens her. The Maker edits them as they are: their boxes, lift, speed, size and frame order, and pictures added beside the animated ones, with nothing re-encoded. A pose that can't be played is left out, and she does what she'd do without it.

@@ -105,10 +105,7 @@ export function createLook(world: WorldState, me: Character, P: PetState, { bubb
        included, from where she was last drawn. Each has its own part, so a turn isn't counted twice. */
     const flip = face === me.natural ? 1 : -1;
     handOn(A, `${entry} ${anim || ''}`, `${r.key} ${P.state === 'held'} ${cxU} ${oy} ${rot} ${k} ${P.placed}`, flip, dt);
-    /* The move eases the art of the frame she's on, so a change of pose carries her drawing across;
-       a file whose frames all carry the pose's whole box eases that box, as before. */
-    const fb = f.bb, fw = (fb.x1 - fb.x0) * Sz, fh = (fb.y1 - fb.y0) * Sz;
-    ({ ox, oyS, rot } = moving(ox, oyS, rot, A, { x: (fb.x0 + fb.x1) / 2 * Sz - cxU, y: (fb.y0 + fb.y1) / 2 * Sz - oy }, flip, { w: fw * Math.abs(A.sx) * k, h: fh * A.sy * k, k }));
+    ({ ox, oyS, rot } = moving(ox, oyS, rot, A, { x: (bb.x0 + bb.x1) / 2 * Sz - cxU, y: (bb.y0 + bb.y1) / 2 * Sz - oy }, flip, { w: cw * Math.abs(A.sx) * k, h: ch * A.sy * k, k }));
     drawn.px = Sz; drawn.size = Sz + 'px'; drawn.ox = ox; drawn.oy = oyS; drawn.cx = cxU; drawn.ay = oy;
     drawn.origin = `${cxU.toFixed(1)}px ${oy.toFixed(1)}px`;
     drawn.parts = { turn: rot, dx: A.dx, dy: A.dy, pivot: A.pivot, rot: A.rot, sx: A.sx * flip, sy: A.sy };
