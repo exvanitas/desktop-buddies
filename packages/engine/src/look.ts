@@ -32,8 +32,6 @@ export function createLook(world: WorldState, me: Character, P: PetState, { bubb
   const tag = { text: '', hidden: false, placed: false, x: 0, y: 0 };
   const geo = { cx: 0, cy: 0, ux: 0, uy: -1, ch: 0, cw: 0, top: 0, ext: 0 };
   const cache = new Map<string, Resolved>();
-  /* the pose the last render showed and that frame's own box */
-  let shown: { pose: string; bb: ContentBox } | null = null;
   const handOn = createHandOn();
 
   /* effect helpers (positions from last render geometry) */
@@ -71,7 +69,6 @@ export function createLook(world: WorldState, me: Character, P: PetState, { bubb
     else if (once) fi = Math.min(Math.floor(P.t * r.fps / 60), r.frames.length - 1);
     else fi = Math.floor(P.t * r.fps / 60) % r.frames.length;
     const f = r.frames[fi]!;
-    shown = { pose, bb: f.bb };
     /* a format 3 frame is its pose's AVIF and which picture: anim.ts in the view draws it */
     drawn.src = f.at === undefined || !r.anim ? f.src : `${r.anim}#${f.at}`;
     const Sz = me.size * r.scale, bb = r.bb;
@@ -201,15 +198,15 @@ export function createLook(world: WorldState, me: Character, P: PetState, { bubb
   return {
     geo, head, fx, fxSize, render, frame,
     /* the character changed: art and name start again */
-    refresh() { cache.clear(); shown = null; tag.text = me.data.name || ''; },
+    refresh() { cache.clear(); tag.text = me.data.name || ''; },
     center: () => ({ x: geo.cx, y: geo.cy, s: me.size, k: P.k }),
     /* Is what she shows for this pose, her own art or a fallback's, clearly lower than her standing art? The main image isn't.
        `end`: the pose is ending at this time of its art (60 Hz frames), so the frame it ends on is judged, the last one
-       before that time: a Dizzy that ends lying down gets up, however the ticks fall. Without it, the pose she's showing
-       is judged by the frame she's on. A file whose frames all carry the pose's whole box is judged as before either way. */
+       before that time: a Dizzy that ends lying down gets up, however the ticks fall. Without it, the pose's whole box;
+       a file whose frames all carry the pose's whole box is judged as before either way. */
     down(pose: string, end?: number) {
       const r = resolve(pose as PoseKey), n = r.frames.length;
-      const bb = end !== undefined ? r.frames[(Math.max(Math.ceil(end * r.fps / 60 - 1e-9), 1) - 1) % n]!.bb : shown && shown.pose === pose ? shown.bb : r.bb;
+      const bb = end === undefined ? r.bb : r.frames[(Math.max(Math.ceil(end * r.fps / 60 - 1e-9), 1) - 1) % n]!.bb;
       return !!r.key && (bb.y1 - bb.y0) * r.scale < DOWN * tall(resolve('stand'));
     }
   };

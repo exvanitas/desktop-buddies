@@ -72,6 +72,15 @@ test('the frame she ends on is the last of her last pass, wherever the ticks fal
   }
 });
 
+/* Only a pose that ends is judged by its last frame. Asked to sit while Stand shows a frame at 85% of
+   her full height, she is standing, so she sits down. */
+test('a request made mid-pose judges the pose by its whole box', () => {
+  const { w, pet } = onFloor({ stand: art('stand', [1, .85]), sit: art('sit', [.6]), sit_down: art('sitdown', [.9, .6]) });
+  assert.ok(w.until(() => pet.P.state === 'idle' && !pet.P.clip && Math.floor(pet.P.t * 6 / 60) % 2 === 1, 600), 'Stand shows its low frame');
+  pet.act('sit');
+  assert.strictEqual(pet.P.clip?.pose, 'sit_down');
+});
+
 test('a file whose frames all carry the pose\'s whole box: one tall frame makes the pose tall, as before', () => {
   const whole = (name: string, hs: number[]) => { const a = art(name, hs), top = 1 - Math.max(...hs); for (const f of a.frames) f.bb.y0 = top; return a; };
   assert.strictEqual(getsUp({ stand: art('stand', [.9]), dizzy: whole('dizzy', [.5, .9, .5]), stand_up: UP }), null);
