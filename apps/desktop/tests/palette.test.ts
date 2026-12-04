@@ -234,7 +234,7 @@ test('an empty settings.json, as a cut-off write can leave, is damaged: kept asi
 });
 
 test('readSettings keeps each field that reads, drops one that doesn\'t, and says damaged when the file or who\'s out makes no sense', () => {
-  assert.deepStrictEqual(readSettings(JSON.stringify({ out: ['a'], walk: 'no', names: false, noSeed: false })), { s: { out: ['a'], noSeed: false, names: false, exclude: [], api: false, apiApps: [], quiet: [] }, damaged: false });
+  assert.deepStrictEqual(readSettings(JSON.stringify({ out: ['a'], walk: 'no', names: false, noSeed: false })), { s: { out: ['a'], noSeed: false, names: false, exclude: [], api: false, apiApps: [], apiBound: [], quiet: [] }, damaged: false });
   assert.deepStrictEqual(readSettings(JSON.stringify({ out: 5, talk: false })).damaged, true);
   for (const body of ['[]', 'null', '', '{']) assert.deepStrictEqual(readSettings(body), { s: {}, damaged: true }, body);
 });

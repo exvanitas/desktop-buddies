@@ -96,6 +96,8 @@
 .apps .setting span, .api-apps .setting > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* an allowed app's switches and the buddies bound to it, under its name */
 .api-app { display: grid; gap: 2px; }
+/* An allowed app's switches and buddies make the list long: the panel scrolls it, not a box of its own. */
+.api-apps:has(.api-app) { max-height: none; overflow: visible; }
 .api-app-more { display: grid; gap: 2px; padding-left: 10px; margin-bottom: 4px; border-left: 2px solid var(--edge); font-size: 12.5px; }
 .api-app-more .setting.bound { gap: 6px; }
 .api-app-more .setting.bound > span { flex: 1; }

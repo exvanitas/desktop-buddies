@@ -2,6 +2,8 @@
 
 Other apps and local AI agents on this PC can ask buddies to do harmless things: list them, make one wave, or show a line in her bubble. It's off until the person turns it on, each app is asked about once, and nothing is reachable from outside the PC. This is the first slice, on the frozen exe, with no exe change. The plan is `roadmap-plan.md`, section 1.
 
+[Version 2](#version-2), phase A, adds more on the same road: an app asks for a buddy to drive, the person binds one to it in the Manager, and the app can play her poses, hold her in one under a lease, put up lines it can replace in place, and read what happens to her from an events file. Version 1 requests work unchanged.
+
 Code: `apps/desktop/src/local-api.ts` decides each request, `api-replies.ts` writes replies, and `hub-core.ts` wires them in. `tools/mcp` is an MCP server on top.
 
 ## How a request travels
@@ -103,10 +105,120 @@ Paths or files, import, export or delete, settings, autostart or the exclude lis
 - `apps/desktop/shell-check/store-package.ps1` installs the Store package with a test identity and drives one request through the MCP server with no `--exe` or `--data`, so the pair is the server's own pick.
 - Last, two requests for each of the 64 slots: each ends up holding its newest reply, and nothing else is in the folder.
 
+## Version 2
+
+Phase A, on today's exe, by the same road: a request is `desktop-buddies.exe --api "<one JSON request>"`, its reply lands in a [reply slot](#reply-slots) exactly as version 1's do, and each app's events land in a file of its own that it polls. Everything that decides lives in `apps/desktop/src/api2/` and knows nothing of launches or files: `schema.ts` checks a request, `limits.ts`, `bindings.ts`, `leases.ts` and `events.ts` are the units, `core.ts` decides, and `road-a.ts` is this road. Phase B, with the next exe, sends the same JSON over a WebSocket on 127.0.0.1 and adds the actions that need real caller identity; only the road changes.
+
+The switch, consent, pause and the three apps waiting at once are version 1's: an app is allowed once, whichever version it first asks in.
+
+### Request
+Strict JSON, as in version 1: one object, at most 2048 bytes as UTF-8, `v` is `2`, `id` and `app` follow version 1's rules, and each action takes exactly the keys below, plus any it may. Anything else is refused.
+
+| `do` | Keys | Does |
+|---|---|---|
+| `hello` | none | The version, phase A, what this app may ask for now, its bindings, where its events are, and the poses an app may ask for |
+| `list` | none | Every buddy as version 1 lists her. For the app's own bound buddies, also `bound`, her `label`, `poses` (which of the poses below she has her own art for, never one she'd borrow) and `where`: each copy that's out, what she's doing, and her box in physical pixels on the virtual desktop, with the number of the monitor she's on |
+| `bind` | `label`, and `buddy` if it would like one | Asks the person for a buddy to drive under this label. The Manager asks them to pick or confirm one. The answer comes as an event, `bound` or `bind-declined` |
+| `unbind` | `buddy` | Gives her back |
+| `pose` | `buddy`, `pose` | Plays the pose once, through the behaviour that shows it, on every copy. Only on a buddy bound to the app, and only with her own art. On any other buddy, `wave` only, as version 1's `act` |
+| `hold` | `buddy`, `pose`, and `lease` if not 60 | Holds every copy of her in the pose, looping, for `lease` seconds (5 to 60). Her own wandering stops; a click still gets her usual reaction, then she goes back to the pose. Any request of the app's naming her renews the lease; holding the same pose again only renews it. The lease running out ends it |
+| `release` | `buddy` | Ends the app's hold now: she goes back to her own life |
+| `say` | `buddy`, `text`, and `bubble` and `seconds` if wanted | One line on her first copy, cleaned and checked as version 1's. `bubble`: an id, 1 to 32 of `a-z 0-9 _ -`; a later line with the same id from the same app, while the first is still up, replaces it in place and doesn't count as a new line. `seconds`: 2 to 15. Works on any buddy who's out, bound or not |
+| `clear` | `buddy`, and `bubble` if only that one | Takes the app's own line off her bubble, if it's still up. `cleared` says if it was |
+
+`label` is shown to the person: 1 to 40 letters, marks or digits in any script, with `.`, `_` and `-`, single spaces between words, and nothing invisible or that changes the text's direction.
+
+Poses an app may ask for: `wave`, `happy`, `shy`, `cry`, `angry`, `dizzy`, `eat`, `dance`, `sing`, `sit`, `sleep`, `think`, `tired`, `excited`, `laugh`, `surprised`, `face_away`, `tap_screen`, `stare`, `signature`. Nothing that moves her across the screen, puts her on a wall, or is only a moment between two others.
+
+```
+{"v":2,"id":"6f1c2e4a-0d1b-4c55-9a1e-3f0b7c2d9e10","app":"Familiar","do":"hold","buddy":"colive0seed","pose":"think","lease":30}
+```
+
+### Reply
+Version 1's slots and rules. A version 2 reply has `v: 2`:
+```
+{"v":2,"id":"…","ok":true,"api":2,"phase":"a","can":["hello","list","bind","unbind","pose","hold","release","say","clear"],"bindings":[{"buddy":"colive0seed","label":"Antares"}],"events":"api/events/66616d696c696172.json","poses":["wave","happy",…]}
+{"v":2,"id":"…","ok":true,"asked":true}
+{"v":2,"id":"…","ok":true,"lease":30}
+{"v":2,"id":"…","ok":false,"error":"bound-elsewhere","message":"She's bound to another app."}
+```
+A reply holds only these keys, at any depth: `v`, `id`, `ok`, `error`, `message`, `api`, `phase`, `can`, `bindings`, `events`, `poses`, `buddies`, `bound`, `asked`, `lease`, `cleared`, `name`, `out`, `copies`, `label`, `buddy`, `where`, `copy`, `doing`, `monitor`, `x`, `y`, `w`, `h`. Never another app's name, a path, a window or its title. A test checks every reply against this list (`REPLY_KEYS` in `schema.ts`).
+
+A version 2 launch that starts the app gets `not-running` as `v: 2`.
+
+### Errors
+Version 1's, and these:
+
+| `error` | When |
+|---|---|
+| `not-bound` | She isn't bound to this app, and the action needs her to be |
+| `bound-elsewhere` | She's bound to another app. It never says which |
+| `too-many` | The app has 12 buddies bound to it already |
+| `talk-off` | The person turned this app's lines and waves off |
+| `bind-off` | The person turned this app's asking for buddies off |
+| `declined` | The person said Not now to that label this run |
+| `busy` | Three bind questions are waiting already |
+| `cant-do` | She has no art of her own for that pose |
+
+### Events
+Each app's events are in `api/events/<name>.json` in the data folder, where `<name>` is the app's name in lower case, as UTF-8, in hex: `Familiar` is `66616d696c696172`. `hello` says the path. The file is written whole, like a reply, and holds the last 256:
+
+```
+{"v":2,"run":"k3j9x0q2","first":1,"last":3,"events":[{"n":1,"t":1764800000000,"e":"app-started"},{"n":2,"t":1764800001000,"e":"bound","buddy":"colive0seed","label":"Antares"},{"n":3,"t":1764800002500,"e":"clicked","buddy":"colive0seed","copy":0}]}
+```
+
+`n` counts from 1 for each app. `run` is new every time Desktop Buddies starts, and numbering starts again with it. `first` and `last` are the numbers kept, so a reader can tell if it missed some. `t` is the time, in milliseconds since 1970. Poll every 300 to 500 ms.
+
+| `e` | Goes to | When, and what else it has |
+|---|---|---|
+| `clicked`, `double-clicked` | her app | The person clicks a copy (`copy`). Two clicks on one copy within 400 ms are two `clicked` and one `double-clicked`. She still reacts to each click as she always has |
+| `picked-up`, `thrown`, `landed` | her app | The person drags her, lets go, and where she came down: `landed` has `where` |
+| `sent-home`, `called-out` | her app | The person sends her home or calls her out |
+| `hold-ended` | the app that held her | `why`: `lease` ran out, the `person` took over, or the app `released` her |
+| `bound`, `unbound`, `bind-declined` | that app | The person bound her (`buddy`, `label`), took her away or moved her to another app, or said Not now (`label`) |
+| `library-changed` | her app | She was renamed (`name`) or deleted (`removed`) |
+| `hidden`, `shown`, `paused`, `resumed` | every app listening | Hide all, Pause, from the tray or the Manager |
+| `app-started`, `app-quitting` | every app listening | Desktop Buddies started, or is quitting |
+
+An app listening is one bound to a buddy, or one that sent a version 2 request this run, that the person allowed, with its events on. Nothing else is ever in an event: never a window, a title, a path, or another app's name. A test checks every key (`EVENT_KEYS` in `events.ts`).
+
+### The person always wins
+- A bind is always the person's: an app asks, and the Manager asks them to pick or confirm a buddy for the label, or say Not now. Picking a buddy bound to another app moves her: that app loses her and is told. Nothing binds without a click in the Manager.
+- Picking her up, sending her home, Hide all and Pause each end any hold on her at once, and the app hears `hold-ended` with `why: person`. Unbinding her, removing the app or turning the API off end its holds too.
+- One app per buddy. An app sees only its own bindings and events.
+- In Settings, under each allowed app: Lines and waves (`say`, `clear` and a wave on any buddy, version 1's `act` and `say` too), Hears clicks and changes (its events), Asks for buddies (`bind`), and each buddy bound to it, with her badge and Unbind. All on until the person turns them off. Remove ends the app's holds, drops its bindings and deletes its events file.
+- The "From <app>" badge is always on, but on a buddy bound to that app the person can turn it off.
+- Bindings are kept in `settings.json` as `apiBound`, by app name, so an app finds its buddies again after either side restarts.
+
+### Limits
+- Each bound buddy: 30 requests a minute, or her even part of her app's share when that's less (below), and an app's lines on any one buddy, 4 new lines a minute.
+- Each app: 30 requests a minute for every buddy bound to it, plus one: 30 with none, 60 with one, up to 390 with 12. At most 12 bindings.
+- Everyone together: 180 version 2 requests a minute, counted at the door, whoever they say they're from. When several apps are busy, each gets an equal part of that, split evenly across its buddies, so one busy app can't starve the rest.
+- The whole screen: 24 new lines a minute.
+- Free: holding the same pose again, once every 10 seconds per hold, and a line replaced in place, which costs a request but no line.
+- New bind questions: 3 waiting at once, and 3 new ones from one app in ten minutes, since each brings the Manager forward. Asking again for a label that's waiting brings nothing forward.
+- Version 1's limits stay as they were, for version 1 requests, and are counted apart: the two together are at most 240 launches of the exe a minute.
+
+### What phase A doesn't protect
+Phase A can't tell who's asking. Anything said here is a courtesy, not security:
+- **Any program on this PC, running as the person, can use any app's name,** including one the person allowed. It can drive that app's buddies, end its holds, read its events file, and ask for buddies in its name. That's why phase A offers only what's visible and over in seconds, and a bind always needs the person.
+- **Any program running as the person can read every events file and every reply.** They're in the person's own data folder, so other Windows users can't. What's in them is listed above: buddy ids and names, labels, poses, positions on screen, and what the person did to a buddy.
+- **A program can keep a buddy in a pose** for as long as it keeps renewing, 60 seconds at a time. The person ends it by picking her up, sending her home, hiding or pausing, Unbind, or Remove.
+- **Lines are text,** checked as version 1's: no links, no markup, 120 characters at most, under the app's badge unless the person turned it off for their own app's buddy.
+- **Nothing here moves a buddy, calls one out, sends one home, hides one, or changes the library or settings:** only the person's answers in the Manager do. Those wait for phase B.
+
+### Checked
+- `tests/api2-schema.test.ts`: every action's keys, every refusal of a request's shape, labels, and a fuzz.
+- `tests/api2-units.test.ts`: the lease clock, the limits with their fair share, events' numbering and trimming, and bindings.
+- `tests/api2-hub.test.ts`: the real hub on the fake exe, by second launches: bind through the Manager, poses, holds and leases, the person winning, events to the right app only, the badge, clear, limits, Remove, version 1 alongside, and every reply's keys.
+- `packages/engine/tests/hold.test.ts`: the engine's hold, a click coming back to it, a pick-up ending it, and lines by bubble id.
+- `apps/desktop/shell-check/api-e2e.ps1` drives version 2 on GitHub's Windows runner too: a bind through the Manager's own buttons, a hold seen in what the overlay draws, the lease running out, events read back in order, and a second app refused.
+
 ## With the next exe
-- A localhost-only HTTP endpoint on 127.0.0.1, on a random port written to the data folder, with a per-install token on every request, a Host header check and no CORS, so web pages can't call it.
-- A WebSocket for events: clicked, thrown, landed.
+Phase B of version 2 (docs and plan in the final exe's design):
+- A WebSocket on 127.0.0.1, on one of five fixed ports, refusing any browser Origin and any other Windows user, with the calling program named and pairing tokens pinned to it, so web pages can't call it and an app's name means something.
+- Events pushed down each app's own connection; a closed connection ends its holds.
+- Then, behind that identity: calling a buddy out and sending her home, hiding and showing one, moving her, an item in her right-click menu, and her profile, if offered.
 - A built-in `--mcp` stdio mode, so no script is needed.
-- Caller identity of some kind, before anything less harmless is offered.
 
 That's batched with the rest of the next exe's list, and needs a new Smart App Control verdict.

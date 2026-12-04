@@ -84,6 +84,34 @@ test('the probe says Not now, and Remove in Settings asks again', async () => {
   assert.deepStrictEqual((st.detail as { hub: { asking: string[] } }).hub.asking, [], 'off forgets who was waiting');
 });
 
+test('version 2: the probe answers a bind question with her picked, turns an app\'s switch, and unbinds her', async () => {
+  const { s, run, settings } = await onManager();
+  await run({ do: 'on', on: true });
+  await s.ask({ do: 'list' }, 'E2E Check');
+  await run({ do: 'answer', app: 'E2E Check', allow: true });
+  const v2 = (body: object) => s.launch(JSON.stringify({ v: 2, id: `probe-v2-${Math.random().toString(36).slice(2, 10)}`, app: 'E2E Check', ...body }));
+  await v2({ do: 'bind', label: 'Antares' });
+  await v2({ do: 'bind', label: 'Vega' });
+  assert.strictEqual(s.state.api.binds.length, 2);
+  const look = await run({ do: 'answer', app: 'E2E Check', allow: true });
+  assert.ok(!look.ok, 'a bind question is never taken for the app\'s own');
+  const no = await run({ do: 'bind', app: 'E2E Check', label: 'Vega', buddy: null });
+  assert.ok(no.ok, ascii(no.detail));
+  const yes = await run({ do: 'bind', app: 'E2E Check', label: 'Antares', buddy: SAMPLE_ID });
+  assert.ok(yes.ok, ascii(yes.detail));
+  assert.deepStrictEqual((settings() as { apiBound?: unknown }).apiBound, [{ app: 'E2E Check', label: 'Antares', buddy: SAMPLE_ID }]);
+  const missing = await run({ do: 'bind', app: 'E2E Check', label: 'Antares', buddy: SAMPLE_ID });
+  assert.ok(!missing.ok && /no bind question/.test(ascii(missing.detail)));
+  const scope = await run({ do: 'scope', app: 'E2E Check', scope: 'events', on: false });
+  assert.ok(scope.ok, ascii(scope.detail));
+  assert.strictEqual(s.state.api.apps[0]!.events, false);
+  const back = await run({ do: 'scope', app: 'E2E Check', scope: 'events', on: true });
+  assert.ok(back.ok, ascii(back.detail));
+  const un = await run({ do: 'unbind', buddy: SAMPLE_ID });
+  assert.ok(un.ok, ascii(un.detail));
+  assert.deepStrictEqual(s.state.api.bindings, []);
+});
+
 test('the probe turns Open .buddy files on and off by its switch in Settings, and says the library\'s names', async () => {
   const { s, run } = await onManager();
   const on = await run({ do: 'files', on: true });

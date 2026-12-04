@@ -1083,14 +1083,9 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     if (started) sendPets();
   }
 
-  /* Apps listening hear that it's going, if the exe gives the time to write it. */
-  async function quitting() {
-    core.quitting();
-    if (!newer()) return;
-    await shell.quitWait().catch(() => {});
-    await Promise.race([road.settled, wait(1000)]);
-    await shell.quitReady().catch(() => {});
-  }
+  /* Apps listening hear that it's going, if the exe's grace gives the time to write it. The hub doesn't
+     hold the quit for it: quit_wait and quit_ready are the Maker's, for saves. */
+  function quitting() { core.quitting(); }
 
   async function showManager() { wantManager = true; await readAutostart(); await readFiles(); await catchUp(); }
   /* Packaged only: what Windows says now, in case the person changed it in Windows Settings. */
@@ -1193,7 +1188,7 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
 
       stocked = await stock();
       if (restored) core.started();
-      await shell.on('quitting', () => { void quitting(); });
+      await shell.on('quitting', quitting);
       autostart = await shell.autostart();
       await readFiles();
       system(await shell.system());

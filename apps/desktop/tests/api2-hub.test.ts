@@ -423,10 +423,11 @@ test('version 1 carries on beside it, unchanged, and a cold start answers each i
   }
 });
 
-test('app-quitting goes to every app listening, and the exe waits for it on API 2', async () => {
+test('app-quitting goes to every app listening, and the hub never holds the quit for it', async () => {
   const s = await on();
   await bind(s);
   await s.exe.shell.quit();
   await s.done(); await new Promise(r => setTimeout(r, 10)); await s.done();
   assert.deepStrictEqual(said(s).at(-1), 'app-quitting');
+  assert.ok(!s.exe.calls.some(c => c.cmd === 'quit_wait' || c.cmd === 'quit_ready'));
 });

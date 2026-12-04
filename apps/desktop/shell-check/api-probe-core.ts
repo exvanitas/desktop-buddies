@@ -1,7 +1,7 @@
 /* What the local API's end-to-end run reads and clicks, kept apart from the page so a test can run it
    on the real Manager view and the real bubble. api-probe.ts wires it to the app; api-e2e.ps1 drives. */
-import type { HubState } from '../src/manager-api';
-import { SETTING, askWords } from '../src/manager/asking';
+import type { HubState, Scope } from '../src/manager-api';
+import { SCOPES, SETTING, askWords, bindWords } from '../src/manager/asking';
 import { FILES_SWITCH } from '../src/manager/settings';
 
 /* UTF-8 bytes as hex: what the driver compares, byte for byte. */
@@ -17,7 +17,9 @@ export function buttonIn(scope: ParentNode | null | undefined, name: string): HT
 }
 /* What the shown buttons in `scope` are called, for a failure. */
 export const buttonsIn = (scope: ParentNode | null | undefined) => scope ? [...scope.querySelectorAll('button')].filter(shown).map(b => b.textContent?.trim() || b.getAttribute('aria-label') || '?') : [];
-const askFor = (root: ParentNode, app: string) => [...root.querySelectorAll('.ask')].find(e => e.getAttribute('data-app') === app) ?? null;
+const askFor = (root: ParentNode, app: string) => [...root.querySelectorAll('.ask:not(.bind)')].find(e => e.getAttribute('data-app') === app) ?? null;
+/* A bind question, by its app and label. */
+const bindFor = (root: ParentNode, app: string, label: string) => [...root.querySelectorAll('.ask.bind')].find(e => e.getAttribute('data-app') === app && e.getAttribute('data-label') === label) ?? null;
 
 /* One thing the driver asks the Manager to do, as the person would: by its own buttons. */
 export type Task =
@@ -31,6 +33,11 @@ export type Task =
   | { n: number; do: 'look'; app: string }
   | { n: number; do: 'forget'; app: string }
   | { n: number; do: 'answer'; app: string; allow: boolean }
+  /* Version 2: a bind question answered by its own select and buttons (`buddy` null: Not now), a
+     buddy unbound in Settings, and an app's switch there. */
+  | { n: number; do: 'bind'; app: string; label: string; buddy: string | null }
+  | { n: number; do: 'unbind'; buddy: string }
+  | { n: number; do: 'scope'; app: string; scope: Scope; on: boolean }
   | { n: number; do: 'state' };
 export interface Done { ok: boolean; detail: unknown }
 export interface ManagerIO {
@@ -42,7 +49,7 @@ export interface ManagerIO {
 
 /* What the hub says about what a task touches. Apps' names are the driver's own, all plain ASCII;
    buddies' names come from files, and ascii() escapes them in the log. */
-const facts = (s: HubState | null) => s ? { on: s.api.on, paused: s.paused, hidden: s.hidden, asking: s.api.asking, apps: s.api.apps, files: s.files, names: s.buddies.map(b => b.name),
+const facts = (s: HubState | null) => s ? { on: s.api.on, paused: s.paused, hidden: s.hidden, asking: s.api.asking, apps: s.api.apps, binds: s.api.binds, bindings: s.api.bindings, files: s.files, names: s.buddies.map(b => b.name),
   showNames: s.names, talk: s.talk, quiet: s.buddies.filter(b => !b.talks).map(b => b.id) } : null;
 
 export async function perform(t: Task, io: ManagerIO): Promise<Done> {
@@ -118,6 +125,38 @@ export async function perform(t: Task, io: ManagerIO): Promise<Done> {
     if (!b) return { ok: false, detail: { why: 'no question for that app, or no button', buttons: buttonsIn(ask), hub: facts(now) } };
     b.click();
     return done(s => s.api.apps.some(a => a.name === t.app && a.allow === t.allow) && !s.api.asking.includes(t.app));
+  }
+  if (t.do === 'bind') {
+    const ask = bindFor(root, t.app, t.label);
+    if (!ask) return { ok: false, detail: { why: 'no bind question for that app and label', hub: facts(now) } };
+    const words = ask.querySelector('b')?.textContent ?? null;
+    if (words !== bindWords(t.app, t.label)) return { ok: false, detail: { words, hub: facts(now) } };
+    if (t.buddy !== null) {
+      const pick = ask.querySelector<HTMLSelectElement>('select.bind-pick');
+      if (!pick || ![...pick.options].some(o => o.value === t.buddy)) return { ok: false, detail: { why: 'she isn\'t offered', offered: pick ? [...pick.options].map(o => o.value) : null, hub: facts(now) } };
+      pick.value = t.buddy;
+      pick.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    const b = buttonIn(ask, t.buddy === null ? 'Not now' : 'Bind');
+    if (!b) return { ok: false, detail: { why: 'no button', buttons: buttonsIn(ask), hub: facts(now) } };
+    b.click();
+    const gone = (s: HubState) => !s.api.binds.some(a => a.app === t.app && a.label === t.label);
+    return done(s => gone(s) && (t.buddy === null || s.api.bindings.some(x => x.app === t.app && x.label === t.label && x.buddy === t.buddy)));
+  }
+  if (t.do === 'unbind') {
+    const name = now.buddies.find(b => b.id === t.buddy)?.name ?? t.buddy;
+    const c = await inSettings(p => buttonIn(p, `Unbind ${name}`), `Unbind for ${name}`);
+    if (!c.clicked) return { ok: false, detail: c.why };
+    return done(s => !s.api.bindings.some(x => x.buddy === t.buddy));
+  }
+  if (t.do === 'scope') {
+    const app = now.api.apps.find(a => a.name === t.app);
+    if (!app) return { ok: false, detail: { why: 'no such app', hub: facts(now) } };
+    if ((app[t.scope] !== false) === t.on) return { ok: true, detail: { already: true, hub: facts(now) } };
+    const words = SCOPES.find(x => x.scope === t.scope)!.words;
+    const c = await inSettings(p => buttonIn(p, `${words} for ${t.app}`), `${words} for ${t.app}`);
+    if (!c.clicked) return { ok: false, detail: c.why };
+    return done(s => s.api.apps.some(a => a.name === t.app && (a[t.scope] !== false) === t.on));
   }
   const c = await inSettings(p => buttonIn(p, `Remove ${t.app}`), `Remove for ${t.app}`);
   if (!c.clicked) return { ok: false, detail: c.why };
