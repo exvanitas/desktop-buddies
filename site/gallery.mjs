@@ -8,9 +8,9 @@ import { DISCORD } from './content.mjs';
 import { esc } from './md.mjs';
 
 const REPO = 'https://github.com/exvanitas/desktop-buddies';
-/* Where an artist writes to have their art taken down: an email address. Empty until there is one, and
-   then each buddy's page names it beside the report link. */
-export const TAKEDOWN = '';
+/* Where an artist writes to have their art taken down: an email address. The gallery and each buddy's
+   page name it beside the report link; empty, they show the report link alone. */
+export const TAKEDOWN = 'severian@exvanitas.ai';
 
 /* The licences a buddy can have. `note` is what the licence lets you do, in a line. */
 export const LICENCES = {
@@ -77,12 +77,13 @@ function card(b) {
 </article></li>`;
 }
 
-const SHARE = `<article class="win g-share" id="share" data-surface="share">
+const takedownLine = () => TAKEDOWN ? ` Your art here without your say? Write to <a href="mailto:${esc(TAKEDOWN)}">${esc(TAKEDOWN)}</a>.` : '';
+const SHARE = () => `<article class="win g-share" id="share" data-surface="share">
   <div class="tb"><span>Share your own</span></div>
   <div class="wb">
     <p>Made a buddy? Show her in <a href="${DISCORD}">the Discord</a>, in #desktop-buddies: export her from the Manager and post the file.</p>
     <p>The gallery is picked by hand for now. If you drew her and you'd like her here, say so in the Discord. A buddy gets in when the art is yours, or its artist has said yes.</p>
-    <p class="fine">Something here that shouldn't be? Every buddy's page has a report link.</p>
+    <p class="fine">Something here that shouldn't be? Every buddy's page has a report link.${takedownLine()}</p>
   </div>
 </article>`;
 
@@ -106,7 +107,7 @@ export function galleryIndex(list) {
   </div>
 </article>
 ${cards}
-${SHARE}
+${SHARE()}
 </main>`
   };
 }

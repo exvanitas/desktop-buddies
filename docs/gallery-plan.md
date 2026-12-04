@@ -10,7 +10,7 @@ The gallery is a page of the Desktop Buddies site, at `buddies.exvanitas.ai/gall
 - **Art that isn't the uploader's:** needs the artist's yes, where a reviewer can see it. At launch the project holds it; with submissions, the artist approves the pull request from their own account, or the record links a public post where they say yes. Not taken: fan art of characters someone else owns, Shimeji packs shared on without their artist's yes, and explicit art.
 - **Art made with image generators:** allowed, under the same rules.
 - **Sharing your own, at launch:** no upload. The gallery's "Share your own" points to the Discord, and the project picks who gets in.
-- **Reports:** a report link on every buddy's page. A takedown email address, once there is one, goes beside it (`TAKEDOWN` in `site/gallery.mjs`).
+- **Reports and takedowns:** a report link on every buddy's page, and beside it the takedown address, [severian@exvanitas.ai](mailto:severian@exvanitas.ai) (`TAKEDOWN` in `site/gallery.mjs`).
 
 The rest of this page is the plan for when submissions open.
 

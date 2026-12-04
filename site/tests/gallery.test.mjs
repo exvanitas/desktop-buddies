@@ -61,9 +61,12 @@ describe('the records', () => {
 
 describe('the takedown address', () => {
   const b = { ...record(), version: 2, poses: 18, data: '/buddy/olive/buddy.json', download: '/gallery/olive/Olive.buddy', still: null, stills: [] };
-  it('is one constant, empty until there is one: then her page has the report link alone', () => {
-    expect(TAKEDOWN).toBe('');
-    const body = buddyPage(b, 'https://example.com/report').body;
+  it('is one constant, shown on her page as a plain mailto link', () => {
+    expect(TAKEDOWN).toBe('severian@exvanitas.ai');
+    expect(buddyPage(b, 'https://example.com/report').body).toContain('Write to <a href="mailto:severian@exvanitas.ai">severian@exvanitas.ai</a>, and she comes down while we look.');
+  });
+  it('left empty, her page has the report link alone', () => {
+    const body = buddyPage(b, 'https://example.com/report', '').body;
     expect(body).toContain('<a href="https://example.com/report">Report her</a>, and she comes down while we look.');
     expect(body).not.toContain('mailto:');
   });
@@ -99,6 +102,8 @@ describe('the gallery in the build', () => {
     expect(page).toContain('https://github.com/exvanitas/desktop-buddies/issues/new?title=Gallery%20report%3A%20Olive%20(olive)');
     expect(page).toContain('<link rel="canonical" href="https://buddies.exvanitas.ai/gallery/olive/">');
     expect(page).not.toContain('Permission');
+    /* the takedown address, as a plain mailto link, on the gallery and on her page */
+    for (const html of [index, page]) expect(html).toContain('<a href="mailto:severian@exvanitas.ai">severian@exvanitas.ai</a>');
     for (const f of ['gallery/index.html', 'gallery/olive/index.html']) {
       const html = read(out, f);
       expect(html, f).toContain('http-equiv="Content-Security-Policy"');
