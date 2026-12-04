@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { artFolder, buildSite, emitted, fileRules, publishBuddy } from '../build.mjs';
+import { artFolder, buildSite, emitted, fileRules, publishBuddy, staging } from '../build.mjs';
 import { band, tallest } from '../stage/surfaces.ts';
 import { PYTHON, withAvif, withPictures } from './python.mjs';
 
@@ -195,6 +195,25 @@ describe('a failed build leaves the last one', () => {
     expect(read(out, 'index.html')).toContain('desktop-buddies-1.0.2-setup-x64.exe');
     expect(read(out, 'index.html')).not.toContain('desktop-buddies-1.0.1-setup-x64.exe');
     expect(fs.statSync(out).mode & 0o777).toBe(0o755);
+  });
+  it('puts the old site back when the new one can\'t be moved in, and leaves nothing beside it', () => {
+    const parent = fs.mkdtempSync(path.join(tmp, 'swap-fail-')), out = path.join(parent, 'site');
+    fs.mkdirSync(out);
+    fs.writeFileSync(path.join(out, 'index.html'), 'old');
+    let calls = 0;
+    const st = staging(out, (from, to) => {
+      calls++;
+      /* the second rename, the new build into place, fails */
+      if (calls === 2) throw Object.assign(new Error('EXDEV: injected'), { code: 'EXDEV' });
+      fs.renameSync(from, to);
+    });
+    fs.writeFileSync(path.join(st.dir, 'index.html'), 'new');
+    expect(() => st.done()).toThrow(/injected/);
+    expect(calls).toBe(3);
+    expect(fs.readFileSync(path.join(out, 'index.html'), 'utf8')).toBe('old');
+    expect(fs.readdirSync(parent).filter(f => f.startsWith('.site-old-'))).toEqual([]);
+    st.failed();
+    expect(fs.readdirSync(parent)).toEqual(['site']);
   });
   it('refuses an --out that is a link', async () => {
     const real = path.join(tmp, 'real-out');

@@ -1,6 +1,6 @@
-/* The gallery in headless Chromium: build the site with the repo's sample buddy as its one gallery buddy,
-   serve it, press "Let her out", and see her come out onto the page, with no page error and no request
-   off the site. Needs a Python with Pillow (SITE_PYTHON) for the build, and an installed Chromium: set
+/* The site in headless Chromium, built with the real stage script: the repo's sample buddy twice, as a
+   gallery buddy and as Rumi. On /gallery/, press "Let her out" and see her come out onto the page; on the
+   landing page, see Rumi come out by herself. No page error and no request off the site. Needs a Python with Pillow (SITE_PYTHON) for the build, and an installed Chromium: set
    CHROME_PATH, or it looks in Playwright's cache. Run: pnpm test:site-browser */
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -26,11 +26,14 @@ let server, browser, failed = false;
 try {
   const sample = fs.readFileSync(path.join(REPO, 'packages/test-support/fixtures/sample.json'));
   fs.mkdirSync(path.join(tmp, 'art/gallery'), { recursive: true });
+  const rumi = (f => { f.buddy.name = 'Rumi'; return Buffer.from(JSON.stringify(f)); })(JSON.parse(sample.toString('utf8')));
   fs.writeFileSync(path.join(tmp, 'art/gallery/olive.buddy'), sample);
-  const gallery = [{
-    slug: 'olive', name: 'Olive', file: 'gallery/olive.buddy', bytes: sample.length, sha256: createHash('sha256').update(sample).digest('hex'),
+  fs.writeFileSync(path.join(tmp, 'art/rumi.buddy'), rumi);
+  const record = (slug, name, file, bytes) => ({
+    slug, name, file, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'),
     artist: { name: 'Someone' }, licence: 'cc-by-4.0', artNotMine: false, about: 'A test buddy.', pose: 'wave', added: '2026-12-05'
-  }];
+  });
+  const gallery = [record('olive', 'Olive', 'gallery/olive.buddy', sample), record('rumi', 'Rumi', 'rumi.buddy', rumi)];
   const { out } = await buildSite({ out: path.join(tmp, 'site'), art: path.join(tmp, 'art'), version: '1.0.1', ga: '', gallery });
 
   server = http.createServer((q, a) => {
@@ -51,9 +54,15 @@ try {
   const page = await ctx.newPage();
   page.on('pageerror', e => errors.push(`pageerror ${e.message}`));
   page.on('console', m => { if (m.type() === 'error') errors.push(`console ${m.text()}`); });
+  /* the landing page: Rumi comes out by herself */
+  await page.goto(`${origin}/`, { waitUntil: 'networkidle' });
+  await page.locator('.db-pet').first().waitFor({ state: 'visible', timeout: 15000 });
+  const landed = await page.locator('.db-pet').count();
+  if (errors.length) throw new Error(errors.join('\n'));
+
   await page.goto(`${origin}/gallery/`, { waitUntil: 'networkidle' });
   if (await page.locator('.db-pet').count()) throw new Error('a buddy was out before anyone asked');
-  const call = page.locator('button[data-call]', { hasText: 'Let her out' });
+  const call = page.locator('button[data-call="/gallery/olive/art/buddy.json"]');
   await call.waitFor({ state: 'visible', timeout: 15000 }).catch(e => { throw new Error(`${e.message.split('\n')[0]}\n${errors.join('\n')}`); });
   await call.click();
   await page.locator('.db-pet').first().waitFor({ state: 'visible', timeout: 15000 });
@@ -64,7 +73,7 @@ try {
   await home.click();
   await page.waitForFunction(() => !document.querySelector('.db-pet'), null, { timeout: 15000 });
   if (errors.length) throw new Error(errors.join('\n'));
-  console.log(`gallery: Let her out brought Olive out (${Math.round(box.width)} x ${Math.round(box.height)}), Send them home took her back, no errors`);
+  console.log(`landing: Rumi came out by herself (${landed} on the page); gallery: Let her out brought Olive out (${Math.round(box.width)} x ${Math.round(box.height)}), Send them home took her back, no errors`);
 } catch (e) {
   failed = true;
   console.error(`gallery browser test failed: ${e instanceof Error ? e.message : e}`);

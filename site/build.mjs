@@ -492,8 +492,10 @@ export function claimer() {
 
 /* The folder the site is built into: `.<name>-new-…` beside --out, swapped in for --out only once the
    whole build has worked, so a failed build leaves the last one as it was. --out's parent is resolved
-   once, and --out must be a folder of its own, not a link. */
-function staging(target) {
+   once, and --out must be a folder of its own, not a link. If the new build can't be moved in once the
+   old one has been moved aside, the old one goes back, so the live site is never left empty. `rename` is
+   fs.renameSync, swapped in tests to fail a step. */
+export function staging(target, rename = fs.renameSync) {
   fs.mkdirSync(path.dirname(target), { recursive: true });
   const parent = fs.realpathSync(path.dirname(target)), name = path.basename(target), final = path.join(parent, name);
   const st = fs.lstatSync(final, { throwIfNoEntry: false });
@@ -503,10 +505,16 @@ function staging(target) {
   return {
     dir, final,
     done() {
-      if (!fs.existsSync(final)) return fs.renameSync(dir, final);
-      const old = fs.mkdtempSync(path.join(parent, `.${name}-old-`));
-      fs.renameSync(final, path.join(old, name));
-      fs.renameSync(dir, final);
+      if (!fs.existsSync(final)) return rename(dir, final);
+      const old = fs.mkdtempSync(path.join(parent, `.${name}-old-`)), aside = path.join(old, name);
+      try { rename(final, aside); }
+      catch (e) { fs.rmSync(old, { recursive: true, force: true }); throw e; }
+      try { rename(dir, final); }
+      catch (e) {
+        rename(aside, final);
+        fs.rmSync(old, { recursive: true, force: true });
+        throw e;
+      }
       fs.rmSync(old, { recursive: true, force: true });
     },
     failed() { fs.rmSync(dir, { recursive: true, force: true }); }
