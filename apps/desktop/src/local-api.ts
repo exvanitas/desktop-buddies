@@ -164,6 +164,8 @@ export interface ApiHost {
   paused(): boolean;
   hidden(): boolean;
   consent(app: string): Consent;
+  /* The person can turn an allowed app's lines and waves off, and back on, in Settings. */
+  talks?(app: string): boolean;
   /* Ask the person about a new app: asked, or busy with too many waiting, or full with as many
      answers as are kept. */
   ask(app: string): 'asked' | 'busy' | 'full';
@@ -192,6 +194,7 @@ export function createLocalApi(host: ApiHost) {
     const key = app.toLowerCase();
     if (!rate.take('app ' + key, LIMITS.perApp)) return reply(id, 'rate-limited');
     if (req.do === 'list') return done(id, host.buddies());
+    if (host.talks && !host.talks(app)) return reply(id, 'not-allowed');
     const b = host.buddies().find(x => x.id === req.buddy);
     if (!b) return reply(id, 'no-buddy');
     if (!b.out) return reply(id, 'not-out');

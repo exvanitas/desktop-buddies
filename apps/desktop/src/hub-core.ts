@@ -2,15 +2,19 @@
    overlays, the library and the Manager's window. The exe reports facts, the Manager sends
    commands, and this decides what to do with them. It knows nothing of pages or workers: the Shell,
    `send` and the wire come in, so tests can drive it. */
-import { EXTENSION, newCharacter, read, saveName, write, type Buddy, type PoseKey } from '@buddies/buddy-file';
+import { EXTENSION, hasArt, newCharacter, read, saveName, write, type Buddy, type PoseKey } from '@buddies/buddy-file';
 import { canDo, type BuddyData } from '@buddies/engine';
 import { badFile, broke, changedSinceDelete, changedSinceImport, gone, keptAsNew, lastEditLost, notDeleted, notExported, notOpened, notReadBack, notReady, notSaved, notSet, notStored, startupInWindows, notWritten, reason, saveOpen, tooMany, tooManyWaiting, askGone, type Failure, type Problem } from './failures';
-import type { Area, Message } from './host';
+import type { Area, FromWorld, Message } from './host';
+import { bindingsIn, bindingsOut, createBindings, type Binding } from './api2/bindings';
+import { copyOf, createCore, type HubBuddy } from './api2/core';
+import { createEvents } from './api2/events';
+import { createRoadA, notRunning2 } from './api2/road-a';
+import { API_POSES, versionOf, type Where } from './api2/schema';
 import { createBuddyMenu } from './buddy-menu';
 import { createLibrary, type Prepared, type Shelved } from './library';
-import { createReplies } from './api-replies';
 import { API_ACTIONS, LIMITS, apiArg, createLocalApi, notRunning, validApp, type ApiAction } from './local-api';
-import { PLAYS, type Answer, type ApiApp, type BuddyRow, type Command, type Exported, type HubState, type Imported, type MakerOpened, type MakerSaved, type Said } from './manager-api';
+import { PLAYS, type Answer, type ApiApp, type Scope, type BuddyRow, type Command, type Exported, type HubState, type Imported, type MakerOpened, type MakerSaved, type Said } from './manager-api';
 import { createMakerWindows } from './maker-window';
 import { createManagerWindow } from './manager-window';
 import { overlayRect } from './overlay-rect';
@@ -33,8 +37,8 @@ export interface HubIO {
   /* the exe's tracker unless told otherwise */
   windows?: WindowSource;
   /* The clock the local API's limits go by, monotonic, and a plain wait, for a deadline that
-     can't hang on the exe. */
-  now?: () => number; wait?: (ms: number) => Promise<void>;
+     can't hang on the exe. `wall`: the time version 2's events carry, as Date.now. */
+  now?: () => number; wait?: (ms: number) => Promise<void>; wall?: () => number;
   /* The theme a page of this app saved, whatever it says, or null if none ever did. Read once, as the
      hub starts, before any window of this run can write there; only a first run of a version with
      palettes uses it. */
@@ -54,7 +58,7 @@ const MAX_FAILURES = 20;
    ask, and apiApps the person's answer for each app that has. names and talk: Show names and
    Buddies talk, only there when false. quiet: the buddies muted one by one, by id. look: the palette
    and dark or light, which a run before palettes didn't write. */
-interface Settings { out?: string[]; noSeed?: boolean; walk?: boolean; exclude?: string[]; api?: boolean; apiApps?: ApiApp[]; names?: boolean; talk?: boolean; quiet?: string[]; look?: Look }
+interface Settings { out?: string[]; noSeed?: boolean; walk?: boolean; exclude?: string[]; api?: boolean; apiApps?: ApiApp[]; apiBound?: Binding[]; names?: boolean; talk?: boolean; quiet?: string[]; look?: Look }
 /* What settings.json said about the look, as the hub read it: no file at all, which may be a fresh
    install or a 1.0.0 one that never wrote it; a file, damaged or not, with no look in it, which is an
    install from before palettes; or a look. */
@@ -105,19 +109,20 @@ export function readSettings(body: string): { s: Settings; damaged: boolean } {
   return {
     s: {
       ...(outOk ? { out: r.out as string[] } : {}), ...flag('noSeed'), ...flag('walk'), ...flag('names'), ...flag('talk'),
-      exclude: Array.isArray(r.exclude) ? r.exclude.filter(a => typeof a === 'string').map(a => a.toLowerCase()) : [], api: r.api === true, apiApps: apiAppsIn(r.apiApps),
+      exclude: Array.isArray(r.exclude) ? r.exclude.filter(a => typeof a === 'string').map(a => a.toLowerCase()) : [], api: r.api === true, apiApps: apiAppsIn(r.apiApps), apiBound: bindingsIn(r.apiBound),
       quiet: Array.isArray(r.quiet) ? [...new Set(r.quiet.filter(id => typeof id === 'string'))] : [], ...(look ? { look } : {})
     },
     damaged: r.out !== undefined && !outOk
   };
 }
-/* Each app once, by its name in any case, with a real answer. */
+/* Each app once, by its name in any case, with a real answer. A switch is kept only when it's off. */
 function apiAppsIn(list: unknown): ApiApp[] {
   if (!Array.isArray(list)) return [];
   const seen = new Set<string>(), out: ApiApp[] = [];
   for (const a of list as Partial<ApiApp>[]) {
     if (!a || typeof a !== 'object' || !validApp(a.name) || typeof a.allow !== 'boolean' || seen.has(a.name.toLowerCase())) continue;
-    seen.add(a.name.toLowerCase()); out.push({ name: a.name, allow: a.allow });
+    seen.add(a.name.toLowerCase());
+    out.push({ name: a.name, allow: a.allow, ...(a.talk === false ? { talk: false } : {}), ...(a.events === false ? { events: false } : {}), ...(a.bind === false ? { bind: false } : {}) });
   }
   return out.slice(0, MAX_API_APPS);
 }
@@ -138,7 +143,7 @@ const kindOf = (e: unknown) => /^registry error \d+$/.exec(reason(e))?.[0] ?? 'o
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 const byName = (a: Shelved, b: Shelved) => a.name.localeCompare(b.name) || (a.id < b.id ? -1 : 1);
 
-export function createHub({ shell, send, seed, after, wire, menuWire, windows = exeWindows(shell), now = () => performance.now(), wait = sleep, pageTheme = () => null, firstLook = startLook }: HubIO) {
+export function createHub({ shell, send, seed, after, wire, menuWire, windows = exeWindows(shell), now = () => performance.now(), wait = sleep, wall = () => Date.now(), pageTheme = () => null, firstLook = startLook }: HubIO) {
   /* Before any window of this run is open, so none can have written over what 1.0.0's pages saved. */
   const savedPage = pageTheme();
   const note = (line: string) => { shell.log(line).catch(() => {}); }; /* a log that can't be written has nowhere to say so */
@@ -261,8 +266,12 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     return { id: b.id, name: b.name, image: b.buddy.base.src, status: n ? 'out' : 'home', copies: n, can: PLAYS.filter(a => canDo(b.buddy, a)), rev: revisions.of(b.id), talks: !quiet.includes(b.id) };
   });
   const replacing = () => waiting.map(q => ({ ask: q.ask, id: q.id, name: shelf.find(b => b.id === q.id)?.name ?? q.was ?? q.called, called: q.called, file: q.file.name }));
-  const state = (): HubState => ({ ready: stocked, buddies: rows(), hidden, paused, autostart, packaged, files, walk, exclude, apps, names, talk, maker: true, failures, api: { on: apiOn, apps: apiApps, asking }, replacing: replacing(), look });
-  const publish = () => wire.post({ k: 'state', state: state() });
+  const state = (): HubState => ({ ready: stocked, buddies: rows(), hidden, paused, autostart, packaged, files, walk, exclude, apps, names, talk, maker: true, failures, api: { on: apiOn, apps: apiApps, asking, bindings: bindings.list, binds: bindings.asks }, replacing: replacing(), look });
+  /* Everyone hears, and version 2's apps hear what the person changed. */
+  const publish = () => {
+    wire.post({ k: 'state', state: state() });
+    if (restored) core.observe({ paused, hidden, out: new Map(shelf.map(b => [b.id, roster.count(b.id)])), names: new Map(shelf.map(b => [b.id, b.name])) });
+  };
   /* Her row from a copy's world id. With --buddies every copy is the first buddy. */
   const rowOf = (copy: string) => rows().find(r => r.id === (copies !== null ? shelf[0]?.id : copy.split('~')[0])) ?? null;
   const buddyMenu = createBuddyMenu({ shell, post: m => (menuWire ?? wire).post(m), note, after, row: rowOf, maker: () => true, monitors: () => screensNow,
@@ -291,7 +300,7 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     catch (e) { note(`tray icon failed: ${icon.file}: ${reason(e)}`); }
   }
   async function saveSettings() {
-    await shell.dataWrite(SETTINGS, JSON.stringify({ out: roster.list(), ...(noSeed ? { noSeed } : {}), ...(walk ? {} : { walk }), ...(exclude.length ? { exclude } : {}), ...(apiOn ? { api: true } : {}), ...(apiApps.length ? { apiApps } : {}), ...(names ? {} : { names }), ...(talk ? {} : { talk }), ...(quiet.length ? { quiet } : {}), ...(look ? { look } : {}) } satisfies Settings));
+    await shell.dataWrite(SETTINGS, JSON.stringify({ out: roster.list(), ...(noSeed ? { noSeed } : {}), ...(walk ? {} : { walk }), ...(exclude.length ? { exclude } : {}), ...(apiOn ? { api: true } : {}), ...(apiApps.length ? { apiApps } : {}), ...(bindings.list.length ? { apiBound: bindingsOut(bindings.list) as Binding[] } : {}), ...(names ? {} : { names }), ...(talk ? {} : { talk }), ...(quiet.length ? { quiet } : {}), ...(look ? { look } : {}) } satisfies Settings));
     unsaved = false;
   }
   /* No file is a first run, and nothing else is. A read says nothing structured about why it failed,
@@ -413,6 +422,7 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     if (!restored) await attempt(loadSettings().then(r => {
       const s = r.s;
       settings = s; if (look === null) lookFrom = r.look; noSeed ||= !!s.noSeed || r.damaged; walk = s.walk !== false; exclude = s.exclude ?? []; apiOn = !!s.api; apiApps = s.apiApps ?? [];
+      bindings = createBindings(s.apiBound ?? []); core = makeCore();
       names = s.names !== false; talk = s.talk !== false; quiet = s.quiet ?? []; sendLook();
     }));
     await attempt((async () => {
@@ -799,30 +809,66 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
      allow, and nothing they send changes a buddy, the library or settings. An app's name is
      whatever it says, so it's matched in any case, and the answer goes by the name first asked. */
   const same = (a: string) => (b: string) => a.toLowerCase() === b.toLowerCase();
+  const appOf = (app: string) => apiApps.find(x => same(app)(x.name));
+  const consent = (app: string) => { const a = appOf(app); return a ? a.allow ? 'allow' as const : 'deny' as const : undefined; };
   const api = createLocalApi({
     now, note,
     on: () => apiOn, ready: () => restored && stocked, paused: () => paused, hidden: () => hidden,
-    consent: app => { const a = apiApps.find(x => same(app)(x.name)); return a ? a.allow ? 'allow' : 'deny' : undefined; },
+    consent, talks: app => appOf(app)?.talk !== false,
     /* Nothing kept is ever dropped to make room: at capacity, nobody new is asked. */
-    ask(app) {
-      if (asking.some(same(app))) return 'asked';
-      if (apiApps.length + asking.length >= MAX_API_APPS) return 'full';
-      if (asking.length >= LIMITS.asking) return 'busy';
-      asking = [...asking, app];
-      publish();
-      void later(showManager, 'showing the Manager');
-      return 'asked';
-    },
+    ask: app => askApp(app),
     buddies: () => shelf.map(b => ({ id: b.id, name: b.name, out: roster.count(b.id) > 0, copies: roster.count(b.id), can: API_ACTIONS.filter(a => canDo(b.buddy, a)) })),
     act: (id: string, a: ApiAction) => actOn(id, a),
     say: (id, text, app) => { if (roster.count(id)) send({ k: 'say', id: copyId(id, 0), text, from: app }); }
   });
-  const replies = createReplies({ shell, note });
-  /* Never throws, and never opens the Manager unless there's an app to ask about. */
-  function apiLaunch(raw: string) {
-    try { const r = api.handle(raw); if (r) void replies.write(r); }
-    catch (e) { note(`api: hub error ${e}`); }
+  /* Version 2: bindings the person confirmed, poses, holds, lines with a bubble id, and events back.
+     Its own limits; consent, the switch and pause are version 1's. */
+  const askApp = (app: string) => {
+    if (asking.some(same(app))) return 'asked' as const;
+    if (apiApps.length + asking.length >= MAX_API_APPS) return 'full' as const;
+    if (asking.length >= LIMITS.asking) return 'busy' as const;
+    asking = [...asking, app];
+    publish();
+    void later(showManager, 'showing the Manager');
+    return 'asked' as const;
+  };
+  /* Where copies are, from the world, which answers on its own time: half a second, or none. */
+  let whereAsked = 0;
+  const whereWaiting = new Map<number, (list: Extract<FromWorld, { k: 'where' }>['list']) => void>();
+  function where(ids: string[]): Promise<Map<string, Where[]>> {
+    const n = ++whereAsked, copies = ids.flatMap(copiesOf);
+    const heard = new Promise<Extract<FromWorld, { k: 'where' }>['list']>(r => whereWaiting.set(n, r));
+    send({ k: 'where', n, ids: copies });
+    return Promise.race([heard, wait(500).then(() => [])]).then(list => {
+      whereWaiting.delete(n);
+      const out = new Map<string, Where[]>();
+      for (const s of list) { const { buddy, copy } = copyOf(s.id); out.set(buddy, [...out.get(buddy) ?? [], { copy, doing: s.doing, monitor: s.monitor, x: s.x, y: s.y, w: s.w, h: s.h }]); }
+      return out;
+    });
   }
+  const road = createRoadA({ shell, note, v1: raw => api.handle(raw), v2: raw => core.handle(raw) });
+  const events = createEvents({ wall, run: randomStart().toString(36), changed: (app, file) => road.events(app, file) });
+  let bindings = createBindings();
+  const makeCore = () => createCore({
+    now, note, after, on: () => apiOn, ready: () => restored && stocked, paused: () => paused, hidden: () => hidden, consent, ask: askApp,
+    scopes: app => { const a = appOf(app); return { talk: a?.talk !== false, events: a?.events !== false, bind: a?.bind !== false }; },
+    buddies: () => shelf.map((b): HubBuddy => { const own = shown(b.buddy); return { id: b.id, name: b.name, copies: roster.count(b.id), poses: API_POSES.filter(p => hasArt(own, p)), wave: canDo(own, 'wave') }; }),
+    play: (id, behaviour) => actOn(id, behaviour),
+    hold: (id, pose) => { for (const copy of copiesOf(id)) send({ k: 'hold', id: copy, pose }); },
+    say: (id, text, app, o) => { if (roster.count(id)) send({ k: 'say', id: copyId(id, 0), text, from: app, o }); },
+    unsay: (id, app, key) => { if (roster.count(id)) send({ k: 'unsay', id: copyId(id, 0), from: app, ...(key !== undefined ? { key } : {}) }); },
+    where,
+    asked: () => { publish(); void later(showManager, 'showing the Manager'); },
+    saved: () => { unsaved = true; publish(); void later(catchUp, 'saving the bindings'); }
+  }, bindings, events);
+  let core = makeCore();
+  /* What the world tells the hub. */
+  function fromWorld(m: FromWorld) {
+    if (m.k === 'heard') core.heard(m.id, m.what, m.where && { copy: copyOf(m.id).copy, ...m.where });
+    else if (m.k === 'where') whereWaiting.get(m.n)?.(m.list);
+  }
+  /* Never throws, and never opens the Manager unless there's an app or a bind to ask about. */
+  const apiLaunch = (raw: string) => road.launch(raw);
 
   /* What the Manager can ask for. The tray's items come through here too, except Bring everyone here,
      which any page on the channel could otherwise send. */
@@ -862,6 +908,7 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
       for (const copy of roster.clear(id)) send({ k: 'dismiss', id: copy });
       revisions.changed(id);
       shelf = shelf.filter(x => x.id !== id);
+      core.removed(id);
       if (quiet.includes(id)) { quiet = quiet.filter(x => x !== id); sendLook(); }
       forget(unread.get(id));
       unread.delete(id);
@@ -939,7 +986,7 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     api: ({ on }) => whenRestored(async () => {
       if (on === apiOn) return OK;
       apiOn = on;
-      if (!on) asking = [];
+      if (!on) { asking = []; core.off(); }
       return outChanged();
     }),
     /* Only an app that's waiting can be answered, and by the name it asked with. */
@@ -950,10 +997,31 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
       apiApps = [...apiApps.filter(a => !same(name)(a.name)), { name, allow }];
       return outChanged();
     }),
+    /* Its holds and questions end, its bindings go, and so does its events file. */
     'api-forget': ({ app }) => whenRestored(async () => {
+      core.forget(app, true);
+      events.clear(app);
+      road.forget(app);
       apiApps = apiApps.filter(a => !same(app)(a.name));
       return outChanged();
     }),
+    /* Off ends what that switch covered, at once: talk off takes nothing back that's showing, and ends
+       nothing else; bind off ends the app's questions. */
+    'api-scope': ({ app, scope, on }) => whenRestored(async () => {
+      const a = appOf(app);
+      if (!a || !(['talk', 'events', 'bind'] as Scope[]).includes(scope)) return OK;
+      const { [scope]: _, ...rest } = a;
+      apiApps = apiApps.map(x => x === a ? on ? rest : { ...rest, [scope]: false } : x);
+      if (!on && scope === 'bind') core.forget(app, false);
+      return outChanged();
+    }),
+    'api-bind': ({ app, label, buddy }) => whenRestored(async () => {
+      if (buddy !== null && !shelf.some(b => b.id === buddy)) return refuse(gone(buddy));
+      core.answer(app, label, buddy);
+      return outChanged();
+    }),
+    'api-unbind': ({ buddy }) => whenRestored(async () => { core.unbind(buddy); return outChanged(); }),
+    'api-badge': ({ buddy, on }) => whenRestored(async () => { core.badge(buddy, on); return outChanged(); }),
     maker: ({ id }) => openMaker(id),
     'maker-open': ({ id }) => makerOpen(id),
     'maker-save': makerSave,
@@ -1013,6 +1081,15 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     broken.add(m.src);
     note(`avif ${m.src} left out for this run: an overlay couldn't draw it`);
     if (started) sendPets();
+  }
+
+  /* Apps listening hear that it's going, if the exe gives the time to write it. */
+  async function quitting() {
+    core.quitting();
+    if (!newer()) return;
+    await shell.quitWait().catch(() => {});
+    await Promise.race([road.settled, wait(1000)]);
+    await shell.quitReady().catch(() => {});
   }
 
   async function showManager() { wantManager = true; await readAutostart(); await readFiles(); await catchUp(); }
@@ -1085,8 +1162,8 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     /* Another app asked, and nothing was running to answer: say so and go, with nothing opened,
        read, seeded or called out. */
     if (o.api !== null) {
-      const r = notRunning(o.api);
-      const work = (r ? replies.write(r) : Promise.resolve()).catch(e => note(`api: hub error ${e}`));
+      const r = versionOf(o.api) === 2 ? notRunning2(o.api) : notRunning(o.api);
+      const work = (r ? road.replies.write(r) : Promise.resolve()).catch(e => note(`api: hub error ${e}`));
       const late = await Promise.race([work.then(() => false), wait(COLD_MS).then(() => true)]);
       note(`api: started by a request, so not running${r ? '' : ', no reply'}${late ? ', and it ran out of time' : ''}`);
       await shell.quit();
@@ -1115,6 +1192,8 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
       });
 
       stocked = await stock();
+      if (restored) core.started();
+      await shell.on('quitting', () => { void quitting(); });
       autostart = await shell.autostart();
       await readFiles();
       system(await shell.system());
@@ -1131,5 +1210,5 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     });
   }
 
-  return { start, get settled() { return queue; } };
+  return { start, world: fromWorld, get settled() { return queue; } };
 }

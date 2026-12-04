@@ -16,7 +16,7 @@ import { SAMPLE, SAMPLE_ID, allowed, errorOf, lasting, manifest, managerOpens, m
 
 test('off by default: a request is refused, and no Manager opens', async () => {
   const s = await setup();
-  assert.deepStrictEqual(s.state.api, { on: false, apps: [], asking: [] });
+  assert.deepStrictEqual(s.state.api, { on: false, apps: [], asking: [], bindings: [], binds: [] });
   const r = await s.ask({ do: 'list' });
   assert.deepStrictEqual(r, { v: 1, id: 'request-1', ok: false, error: 'off', message: MESSAGES.off });
   assert.strictEqual(managerOpens(s.exe), 0);
@@ -89,7 +89,7 @@ test('answers survive a restart, and a damaged list costs only itself', async ()
     await e.shell.dataWrite('library/pip/buddy.json', manifest('pip', 'Pip'));
     await e.shell.dataWrite('settings.json', JSON.stringify({ out: ['pip'], api: true, apiApps: [{ name: 'Good', allow: true }, { name: 'bad/name', allow: true }, { name: 'Two', allow: 'yes' }, 7, { name: 'good', allow: false }] }));
   });
-  assert.deepStrictEqual(s.state.api, { on: true, apps: [{ name: 'Good', allow: true }], asking: [] });
+  assert.deepStrictEqual(s.state.api, { on: true, apps: [{ name: 'Good', allow: true }], asking: [], bindings: [], binds: [] });
   assert.deepStrictEqual(s.state.buddies.map(b => b.status), ['out']);
 });
 
@@ -180,7 +180,9 @@ test('every refusal of a request\'s shape', async () => {
     [JSON.stringify({ ...ok, id: 'CON' }), 'no reply'],
     [JSON.stringify({ ...ok, id: 12345678 }), 'no reply'],
     [JSON.stringify({ ...ok, extra: 1 }), 'bad-request'],
-    [JSON.stringify({ ...ok, v: 2 }), 'bad-request'],
+    /* v 2 is version 2's: tests/api2-hub.test.ts */
+    [JSON.stringify({ ...ok, v: 3 }), 'bad-request'],
+    [JSON.stringify({ ...ok, v: '2' }), 'bad-request'],
     [JSON.stringify({ v: 1, id: ok.id, do: 'list' }), 'bad-request'],
     [JSON.stringify({ ...ok, app: '' }), 'bad-request'],
     [JSON.stringify({ ...ok, app: 'x'.repeat(LIMITS.app + 1) }), 'bad-request'],

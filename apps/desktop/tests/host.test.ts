@@ -798,3 +798,36 @@ test('an act for a buddy whose id is all is hers alone; everyone has its own mes
   d.send(d.hub, { k: 'act-all', a: 'sit' });
   assert.deepStrictEqual([one.P.state, other.P.state], ['sit', 'sit']);
 });
+
+/* The local API, version 2: the world holds a copy in a pose, says where copies are, and tells
+   whoever started it what the person did, with where she came down after a throw. */
+test('version 2: hold and let go, where each copy is, and what the person did, told to the hub', () => {
+  const clock = { t: 0 }, told: unknown[] = [];
+  const host = createHost({
+    random: mulberry32(5), now: () => clock.t, note: () => {}, tell: m => told.push(JSON.parse(JSON.stringify(m))),
+    after: () => 0, cancel() {}, every: () => () => {}
+  });
+  const hub: Port = { postMessage() {} };
+  host.connect(hub);
+  host.message(hub, { k: 'start', all: AREAS, pets: [{ ...BUDDY('b0'), poses: { think: { frames: [{ src: 'data:image/png;base64,T', bb: { x0: 0, y0: 0, x1: 1, y1: 1 } }] } } }] });
+  const pet = host.sim!.pets.get('b0')!;
+  for (let i = 0; i < 400; i++) { clock.t += 16; host.sim!.advance(clock.t); }
+  assert.strictEqual(pet.P.surf, 'floor');
+  host.message(hub, { k: 'hold', id: 'b0', pose: 'think' });
+  for (let i = 0; i < 30; i++) { clock.t += 16; host.sim!.advance(clock.t); }
+  host.message(hub, { k: 'where', n: 7, ids: ['b0', 'nobody'] });
+  const w = told.pop() as { k: string; n: number; list: { id: string; doing: string; monitor: number; w: number }[] };
+  assert.strictEqual(w.k, 'where'); assert.strictEqual(w.n, 7);
+  assert.deepStrictEqual(w.list.map(x => [x.id, x.doing, x.monitor]), [['b0', 'holding', 0]], 'only copies that are there');
+  assert.ok(w.list[0]!.w > 0);
+  host.message(hub, { k: 'hold', id: 'b0', pose: null });
+  assert.notStrictEqual(pet.P.state, 'posed');
+  /* picked up, thrown, down */
+  host.message(hub, { k: 'down', id: 'b0', x: pet.P.x, y: pet.P.y - 50, from: 0 });
+  host.message(hub, { k: 'cursor', x: pet.P.x + 200, y: 300, down: true });
+  host.message(hub, { k: 'cursor', x: pet.P.x + 220, y: 300, down: false });
+  for (let i = 0; i < 400; i++) { clock.t += 16; host.sim!.advance(clock.t); }
+  const heard = told.filter((m): m is { k: 'heard'; what: string; where?: { monitor: number } } => (m as { k: string }).k === 'heard');
+  assert.deepStrictEqual(heard.map(m => m.what), ['picked-up', 'thrown', 'landed']);
+  assert.strictEqual(heard[2]!.where!.monitor, 0, 'where she came down');
+});
