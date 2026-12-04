@@ -277,3 +277,22 @@ export function sampled(): Sampled[] {
   }
   return out;
 }
+
+/* The runs the one-monitor stepping-past test draws: every snug room at every size still; moving,
+   every tight corner at 512 px pushed toward the screen's edge and drifting at random, and at the
+   other sizes a random drift on a third of them, drawn, so each placement (tight beside, above or
+   below, or both) has its share. */
+export const SNUG = [.9, .95, 1, 1.02];
+export function oneRuns(): { c: Corner; move?: { by: Pt; after: number; ticks: number } }[] {
+  const draw = mulberry32(17), out: { c: Corner; move?: { by: Pt; after: number; ticks: number } }[] = [];
+  const roomy = (c: Corner) => c.gap >= 5 * c.size && c.above >= 5 * c.size && c.below >= 5 * c.size;
+  for (const c of corners({ both: true, rooms: SNUG })) if (!roomy(c)) out.push({ c });
+  const tight = [...corners({ both: true }), ...corners({ both: true, rooms: SNUG })].filter(c => !roomy(c));
+  tight.forEach(c => {
+    const toward = c.way === 'side-under' || c.way === 'under-side' ? { x: 0, y: 2 } : { x: 0, y: -2 }, edge = draw() < .5 ? { x: c.side === 'right' ? 2 : -2, y: 0 } : toward;
+    const drift = () => ({ by: { x: Math.round(draw() * 12 - 6) / 2, y: Math.round(draw() * 12 - 6) / 2 }, after: Math.floor(draw() * 12), ticks: 5 + Math.floor(draw() * 25) });
+    if (c.size === 512) { out.push({ c, move: { by: edge, after: 0, ticks: 10 } }); out.push({ c, move: drift() }); }
+    else if (draw() < 1 / 3) out.push({ c, move: drift() });
+  });
+  return out;
+}

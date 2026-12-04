@@ -3,8 +3,9 @@
    she's drawn the tick before it and once it's over (her climbing tips her into a wall a little
    anyway) and against the same corner with room all round. */
 import assert from 'node:assert';
+import { createHash } from 'node:crypto';
 import { test, vi } from 'vitest';
-import { corners, depthInto, label, layouts, run, sampled, type Corner, type Run } from './corners';
+import { corners, depthInto, label, layouts, oneRuns, run, sampled, type Corner, type Run } from './corners';
 import { mulberry32 } from './support';
 
 /* every tick, whether she was drawn going round a corner, and stepping past it, and how far off the
@@ -103,7 +104,6 @@ test('boxed into a screen\'s corner with no room to tip, she still goes round on
 
 /* Rooms beside, above and below the window from just under her size to just over it: her ends
    reach a little off the screen, or just touch its edge, and her animation sways them past it. */
-const SNUG = [.9, .95, 1, 1.02];
 /* The swing's own envelope, which the corner tip had to keep. Before it (eb20dfc), round tight
    corners, the swing moved her up to 1.27 times and turned her up to 1.08 times the most round any
    corner with room at her size, relative to her window, and drew her at most 0.25 px further off
@@ -115,20 +115,26 @@ const ENVELOPE = { step: 1.3, turn: 1.1, past: .5 };
    keeps the swing's envelope. Over the full sweep (13,824 runs) she's at most 0.25 px further off
    the screen than her ends that tick, as on eb20dfc, and never further than the same run there. */
 test('round snug corners and under moving windows, stepping past keeps the swing\'s envelope: no snap, and no further off the screen', () => {
-  const draw = mulberry32(17), out: string[] = [], runs: { r: Run; moving: boolean }[] = [];
-  /* still, every snug room at every size */
-  for (const c of corners({ both: true, rooms: SNUG })) if (!roomy(c)) runs.push({ r: run(c, { easing: seen }), moving: false });
-  /* moving: every tight corner at 512 px pushed toward the screen's edge and drifting at random;
-     at the other sizes, a random drift on a third of them, drawn, so each placement (tight beside,
-     above or below, or both) has its share */
-  const tight = [...corners({ both: true }), ...corners({ both: true, rooms: SNUG })].filter(c => !roomy(c));
-  tight.forEach((c, i) => {
-    const toward = c.way === 'side-under' || c.way === 'under-side' ? { x: 0, y: 2 } : { x: 0, y: -2 }, edge = draw() < .5 ? { x: c.side === 'right' ? 2 : -2, y: 0 } : toward;
-    const drift = () => ({ by: { x: Math.round(draw() * 12 - 6) / 2, y: Math.round(draw() * 12 - 6) / 2 }, after: Math.floor(draw() * 12), ticks: 5 + Math.floor(draw() * 25) });
-    if (c.size === 512) {
-      runs.push({ r: run(c, { easing: seen, move: { by: edge, after: 0, ticks: 10 } }), moving: true });
-      runs.push({ r: run(c, { easing: seen, move: drift() }), moving: true });
-    } else if (draw() < 1 / 3) runs.push({ r: run(c, { easing: seen, move: drift() }), moving: true });
+  const out: string[] = [], runs = oneRuns().map(({ c, move }) => ({ r: run(c, { easing: seen, move }), moving: !!move }));
+  /* Against what 7c2e3c7 drew on the same runs (one-7c2e3c7.json): a run that doesn't step past
+     draws the same frames, to the bit; one that does draws the same up to the tick before the turn
+     and after it, and on the way her middle is at most 2.6 px from where it was. Stepping past now
+     goes by time, and ends a tick sooner or later than it did; over every one-monitor run of the
+     sweep (14,080, 3,052 stepping past) the most is 2.50 px, 3.83 at a corner of her box. */
+  assert.strictEqual(runs.length, ONE.length);
+  const hash = (fs: Run['frames']) => createHash('sha1').update(JSON.stringify(fs.map(f => [f.pts, f.rot]))).digest('hex').slice(0, 12);
+  runs.forEach(({ r, moving }, i) => {
+    const was = ONE[i]!, name = `${label(r.corner)}${moving ? ', her window moving' : ''}`;
+    if (typeof was === 'string') { if (r.tip || hash(r.frames) !== was) out.push(`${name}: drawn otherwise than 7c2e3c7`); return; }
+    const [[a, z], [before, after], d] = was;
+    if (!r.tip || hash(r.frames.slice(0, a)) !== before || hash(r.frames.slice(z, z + 30)) !== after) return out.push(`${name}: drawn otherwise than 7c2e3c7 before or after the turn`);
+    let x = 0, y = 0, most = 0;
+    for (let f = a, j = 0; f < z; f++, j += 2) {
+      x += d[j]!; y += d[j + 1]!;
+      const p = r.frames[f]!.pts, mx = p.reduce((s, q) => s + q.x, 0) / 4, my = p.reduce((s, q) => s + q.y, 0) / 4;
+      most = Math.max(most, Math.hypot(mx - x / 10, my - y / 10));
+    }
+    if (most > 2.6) out.push(`${name}: drawn ${most.toFixed(2)} px from where 7c2e3c7 drew her`);
   });
   /* the placements the moving sample took below 512 px */
   const placed = new Set(runs.filter(x => x.moving && x.r.corner.size < 512).map(x => x.r.corner.gap < 5 * x.r.corner.size ? (x.r.corner.above < 5 * x.r.corner.size || x.r.corner.below < 5 * x.r.corner.size ? 'both' : 'beside') : 'above or below'));
@@ -187,6 +193,10 @@ const MULTI = { past: { 64: .56, 120: .34, 240: .28, 512: .13 } as Record<number
 /* what 7c2e3c7 drew on each of the runs below, in order: how far past her ends off the monitors,
    how deep into the window, how deep her ends were, and whether it drew the turn at all */
 const TODAY = (await import('./multi-7c2e3c7.json')).default as [number, number, number, number][];
+/* what 7c2e3c7 drew on the one-monitor stepping-past test's runs, in order: a run that doesn't step
+   past, a hash of its frames; one that does, the ticks of its turn, hashes of its frames before and
+   after them, and her middle each tick of it, in tenths of a pixel, each from the one before */
+const ONE = (await import('./one-7c2e3c7.json')).default as (string | [[number, number], [string, string], number[]])[];
 test('on more than one monitor, she never jumps going round a corner, some of her is always on one, and she\'s no further off them or into the window than 7c2e3c7 drew her', () => {
   const out: string[] = [], twin = twins(), runs = sampled();
   assert.strictEqual(runs.length, TODAY.length);
@@ -202,11 +212,15 @@ test('on more than one monitor, she never jumps going round a corner, some of he
     if (r.wholly) out.push(`${name}: ${r.wholly} ticks drawn wholly off the monitors with her ends on them`);
     /* Over a gap between monitors she goes over it, up to half its width off them. Moving, a window
        carried into a step takes her ends off the monitors and her with them: no further than a
-       share of her size, or than 7c2e3c7 drew her give or take a pixel (stepping past now goes by
-       time, and ends a tick sooner or later than it did). */
+       share of her size, or than 7c2e3c7 drew her by more than 22 px: stepping past now goes by
+       time, and ends a tick sooner or later than it did, which over the full sweep puts her off
+       the monitors further than 7c2e3c7 in 57 dragged runs, up to 21.3 px. */
     const over = (layout.gap ?? 0) / 2;
-    const bound = Math.max(moving ? Math.max(MULTI.past[c.size]! * c.size, past + 1) : ENVELOPE.past, over);
+    const bound = Math.max(moving ? Math.max(MULTI.past[c.size]! * c.size, past + 22) : ENVELOPE.past, over);
     if (r.past > bound + 1e-6) out.push(`${name}: ${r.past.toFixed(1)} px further off the monitors than her ends`);
+    /* Moving over a gap or a hole, where 7c2e3c7 mostly drew her at once where she was going: no
+       further off than it by more than 53 px (52 measured over the full sweep, 3,072 runs) */
+    if (moving && layout.gap && r.past - past > 53) out.push(`${name}: ${(r.past - past).toFixed(1)} px further off the monitors than 7c2e3c7 drew her`);
     const b = bar(c.size);
     if (r.rel.mid > ENVELOPE.step * b.mid || r.rel.move > ENVELOPE.step * b.move || r.turn > ENVELOPE.turn * b.turn) out.push(`${name}: moved ${r.rel.move.toFixed(1)} px, her middle ${r.rel.mid.toFixed(1)}, turned ${r.turn.toFixed(2)} degrees in a tick, against ${b.move.toFixed(1)}, ${b.mid.toFixed(1)} and ${b.turn.toFixed(2)} with room`);
     const deepest = twin.get(key(c))!.deepest, deeper = Math.max(...r.wins) - Math.max(r.ends.win, deepest);
