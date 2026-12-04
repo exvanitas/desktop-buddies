@@ -10,7 +10,7 @@ import type { Tools } from './tools';
 import type { Voice } from './voice';
 import type { WorldState } from './world';
 
-export interface Actor extends RunnerActor, Tools, Omit<Body, 'moves' | 'place'>, Pick<Look, 'fx' | 'fxSize' | 'head' | 'geo'>, Pick<Voice, 'say' | 'line'> {
+export interface Actor extends RunnerActor, Tools, Omit<Body, 'moves' | 'place'>, Pick<Look, 'fx' | 'fxSize' | 'head' | 'geo'>, Pick<Voice, 'line'> {
   P: PetState; world: WorldState; pace: Pace; terrain: Terrain;
   size(): number;
   signature(): Signature | undefined;

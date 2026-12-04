@@ -3,12 +3,15 @@
 import type { Rectangle, Terrain } from '@buddies/terrain';
 import { assertBook } from './check';
 import { lively, type Pace } from './pace';
-import { createPet, type Pet } from './create-pet';
+import { createPet, type Pet, type Told } from './create-pet';
+import type { AppLine } from './voice';
 import type { Frame, Input, Particle, ParticleFrame, ParticleKind, ParticleOptions, SyncState, Viewport, WorldState } from './world';
 
 export interface SimOptions {
   terrain: Terrain; pace?: Pace; random: () => number; now: () => number;
   after: (ms: number, f: () => void) => number; cancel: (id: number) => void;
+  /* told what the person does to a buddy: create-pet.ts Told */
+  heard?: (id: string, what: Told) => void;
 }
 export type Sim = ReturnType<typeof createSim>;
 
@@ -20,7 +23,7 @@ export function createSim(opt: SimOptions) {
   const terrain = opt.terrain;
   let fxId = 0;
   const world: WorldState = {
-    terrain, bubbles: true, names: true, chatter: 'normal', talk: true, quiet: new Set<string>(), mouse: { x: -1e4, y: -1e4, still: 0 }, fx: [], random, now: opt.now, after: opt.after, cancel: opt.cancel, pace, tick: 0, planned: -1,
+    terrain, bubbles: true, names: true, chatter: 'normal', talk: true, quiet: new Set<string>(), mouse: { x: -1e4, y: -1e4, still: 0 }, fx: [], random, now: opt.now, after: opt.after, cancel: opt.cancel, pace, tick: 0, planned: -1, heard: opt.heard,
     /* particles */
     spawn(kind: ParticleKind, x: number, y: number, o?: ParticleOptions) {
       const size = (o && o.size) || 20;
@@ -106,7 +109,11 @@ export function createSim(opt: SimOptions) {
     act(id: string, a: string) { pets.get(id)?.act(a); },
     actAll(a: string) { pets.forEach(p => p.act(a)); },
     /* A line in her bubble, marked as from the app that asked. */
-    say(id: string, text: string, from: string) { pets.get(id)?.say(text, from); },
+    say(id: string, text: string, from: string, o?: AppLine) { pets.get(id)?.say(text, from, o); },
+    /* That app's line taken away, or only the one with this bubble id. */
+    unsay(id: string, from: string, key?: string) { return pets.get(id)?.unsay(from, key) ?? false; },
+    /* Another app holds her in a pose, or lets go with null. */
+    hold(id: string, pose: string | null) { pets.get(id)?.hold(pose); },
     /* to the screen under a point, dropping in near its top at its x */
     bring(id: string, at: { x: number; y: number }) { pets.get(id)?.bring(at); },
     /* a burst of stars where a buddy is (used when it's dismissed) */

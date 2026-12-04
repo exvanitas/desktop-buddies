@@ -32,15 +32,21 @@ export function bubbleSize(text: string, from = '') {
   return { w, lines: lines.length, badge: !!from };
 }
 
+/* How another app's line is shown. `key`: its bubble id, so a later line with the same one from the
+   same app replaces it in place, with no new pop. `ms`: how long it stays. `badge`: false hides the
+   "From <app>" badge, which only the person can turn off, on a buddy bound to that app. */
+export interface AppLine { key?: string; ms?: number; badge?: boolean }
+
 export function createVoice(world: WorldState, me: Character, P: PetState, { pick }: Tools) {
-  /* `from`: the app that asked for this line, which the bubble shows. Its own lines have none. */
-  const bubble = { text: '', from: '', hidden: true, pop: 0, below: false, placed: false, x: 0, y: 0, up: 0, down: 0, her: 0, mid: 0 };
+  /* `from`: the badge the bubble shows, an app's name or none. `app`: the app whose line it is, badge
+     or not, and `key` its bubble id. Her own lines have neither. */
+  const bubble = { text: '', from: '', app: '', key: '', hidden: true, pop: 0, below: false, placed: false, x: 0, y: 0, up: 0, down: 0, her: 0, mid: 0 };
   let timer = 0;
   return {
     bubble,
     /* this buddy's own lines if it has them, else the defaults */
     line(key: string) { const k = key as Situation, own = me.data.lines && me.data.lines[k]; return pick(own && own.length ? own : LINES[k] || ['']); },
-    say(t: string, from = '') {
+    say(t: string, from = '', o: AppLine = {}) {
       if (!world.bubbles || !t) return;
       /* Muted, she keeps her own lines to herself. One another app sent is the person's choice for that app. */
       if (!from && (!world.talk || world.quiet.has(me.data.id))) return;
@@ -48,12 +54,21 @@ export function createVoice(world: WorldState, me: Character, P: PetState, { pic
          for its few seconds. One of her own meanwhile (a hello as a wave starts, a line as she lands)
          is skipped, not kept for later, and doesn't touch its time. A newer app's line still takes
          its place. */
-      if (!from && bubble.from && !bubble.hidden) return;
-      bubble.text = t; bubble.from = from; bubble.hidden = false; bubble.pop++;
-      /* A line from an app can be long, so it stays long enough to read. */
-      const ms = from ? Math.max(world.pace.bubbleMs, APP_LINE_MS + t.length * 40) : world.pace.bubbleMs;
+      if (!from && bubble.app && !bubble.hidden) return;
+      const inPlace = !!from && !!o.key && !bubble.hidden && bubble.app === from && bubble.key === o.key;
+      bubble.text = t; bubble.app = from; bubble.key = from ? o.key ?? '' : ''; bubble.from = from && o.badge !== false ? from : '';
+      bubble.hidden = false;
+      if (!inPlace) bubble.pop++;
+      /* A line from an app can be long, so it stays long enough to read, unless the app said how long. */
+      const ms = from ? o.ms ?? Math.max(world.pace.bubbleMs, APP_LINE_MS + t.length * 40) : world.pace.bubbleMs;
       world.cancel(timer); timer = world.after(ms, () => { bubble.hidden = true; });
       P.lastSay = world.now();
+    },
+    /* An app takes its line away: only its own, and with a key, only that one. */
+    unsay(from: string, key = '') {
+      if (bubble.hidden || !from || bubble.app !== from || (key && bubble.key !== key)) return false;
+      world.cancel(timer); bubble.hidden = true;
+      return true;
     }
   };
 }

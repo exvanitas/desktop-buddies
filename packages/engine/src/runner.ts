@@ -98,6 +98,8 @@ export interface Actor {
   loop(pose: string): number;
   /* Is her own art for this pose clearly lower than her standing art? Without art of its own, yes. */
   down(pose: string): boolean;
+  /* Another app holds her in a pose: going idle, or picking what's next on the floor, goes back to it. */
+  holding?(): boolean;
   /* how the pace table is read */
   duration(name: string): number | [number, number];
   weight(name: string): number;
@@ -122,6 +124,9 @@ export function passEnd(dur: number, pass: number) {
   const end = Math.ceil(dur / pass - 1e-9) * pass;
   return end - dur > PASS_WAIT ? dur : end;
 }
+
+/* The behaviour a held buddy keeps coming back to. */
+export const HOLD = 'posed';
 
 export function createRunner<A extends Actor>(book: Book, parts: Parts<A>, actor: A) {
   const P = actor.P;
@@ -150,6 +155,7 @@ export function createRunner<A extends Actor>(book: Book, parts: Parts<A>, actor
   /* the pose a clip that just ended showed, while it hands on */
   let leaving: string | null = null;
   function go(name: string, arg?: Arg) {
+    if (name === 'idle' && actor.holding?.() && has(book.behaviours, HOLD)) name = HOLD;
     const b = book.behaviours[name]!, step = b.main;
     /* what she showed until now, standing or not */
     const from = b.enter ? leaving ?? (has(book.behaviours, P.state) ? pose() : null) : null;
@@ -228,6 +234,7 @@ export function createRunner<A extends Actor>(book: Book, parts: Parts<A>, actor
   }
   /* A weighted choice of what's next, from the table for one surface kind. */
   function pick(place: Place) {
+    if (place === 'floor' && actor.holding?.() && has(book.behaviours, HOLD)) return go(HOLD);
     const table = (book.picks[place] || []).flatMap(e => {
       const weight = actor.weight(e.weight || e.to);
       return weight && available(e.to) && (!e.when || holds(e.when)) ? [{ e, weight }] : [];

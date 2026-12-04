@@ -25,6 +25,9 @@ export interface PetState extends Playing {
   crumbT: number; clicks: number[]; impact: number; still: number;
   /* the hand holding her shook her hard since the last tick */
   shaken: boolean;
+  /* A pose another app holds her in, by its key, while its lease lasts: her own wandering stops, and
+     whatever she does meanwhile comes back to it. The person picking her up ends it. */
+  hold: string | null;
   /* a move the body or hands made at once, for the look to draw over a few ticks at its next drawing */
   ease: Ease | null;
   /* How many times she's been put somewhere rather than moved there: called or brought, found lost, dropped
@@ -41,7 +44,7 @@ export function createState({ between }: Tools): PetState {
   const P: PetState = {
     x: 0, y: 0, on: null, k: 1, home: '', pierce: false, bound: null, aim: null, spot: null, vx: 0, vy: 0, dir: 1, state: 'air', t: 0, dur: 0, arg: null,
     thrown: false, catches: false, hard: false, sp: between(.9, 1.12), chatT: between(300, 900), awake: 0,
-    swing: 0, swv: 0, hx: 0, hy: 0, roll: 0, rollBy: NaN, next: null, cool: 0, shyDone: false, hover: false, lastSay: 0, crumbT: 0, clicks: [], impact: 0, still: 0, shaken: false, ease: null, placed: 0, clip: null,
+    swing: 0, swv: 0, hx: 0, hy: 0, roll: 0, rollBy: NaN, next: null, cool: 0, shyDone: false, hover: false, lastSay: 0, crumbT: 0, clicks: [], impact: 0, still: 0, shaken: false, hold: null, ease: null, placed: 0, clip: null,
     /* the pose family a surface asks for: left and right mean which way it faces, not which side of a screen it is */
     get surf() { const s = P.on && P.on.surface; return !s ? 'air' : s.kind !== 'wall' ? s.kind : s.normal.x > 0 ? 'left' : 'right'; }
   };

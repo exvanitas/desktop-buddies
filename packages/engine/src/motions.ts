@@ -60,6 +60,10 @@ export const MOTIONS: Record<string, Motion<Actor>> = {
       if (Math.abs(dx) < bw * .5 && m.y < ground - bh * 1.4 && m.y > c.zone().y && c.random() < .02 * dt) { c.jump(-Math.min(17 * k, Math.sqrt(2 * GRAV * k * (ground - m.y)) + k), 0); P.next = 'chase'; }
     }
   },
+  /* The pose another app holds her in, while it does: runner.ts HOLD. */
+  posed: {
+    pose(c) { return c.P.hold ?? 'stand'; }
+  },
   watch: {
     tick(c) { const dx = c.world.mouse.x - c.P.x; if (dx) c.P.dir = Math.sign(dx); }
   },
