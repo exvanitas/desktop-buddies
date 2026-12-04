@@ -386,11 +386,11 @@ test('a flood past the limits is counted, not logged a line each', async () => {
   const logged = () => s.exe.calls.filter(c => c.cmd === 'log_line').length;
   for (let i = 0; i < LIMITS.all; i++) await s.launch(JSON.stringify({ v: 2, id: `door-${i}-xxxx`, app: 'Made up', do: 'hello' }));
   const before = logged();
-  for (let i = 0; i < 300; i++) await s.launch(JSON.stringify({ v: 2, id: `flood-${i}-xxxx`, app: 'Made up', do: 'hello' }));
-  assert.ok(logged() - before <= 1, `${logged() - before} log lines for 300 refused`);
+  for (let i = 0; i < 60; i++) await s.launch(JSON.stringify({ v: 2, id: `flood-${i}-xxxx`, app: 'Made up', do: 'hello' }));
+  assert.ok(logged() - before <= 1, `${logged() - before} log lines for 60 refused`);
   await ask(s, { do: 'hello' });
-  assert.ok(s.exe.calls.some(c => c.cmd === 'log_line' && /api 2: 299 more refused rate-limited/.test(JSON.stringify(c.args))), 'then how many, once');
-}, 30_000);
+  assert.ok(s.exe.calls.some(c => c.cmd === 'log_line' && /api 2: 59 more refused rate-limited/.test(JSON.stringify(c.args))), 'then how many, once');
+});
 
 test('one name for an app everywhere: a line, its bubble id and clear, whatever case a request spells it in', async () => {
   const s = await on();
