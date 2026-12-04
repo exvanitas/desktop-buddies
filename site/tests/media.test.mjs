@@ -118,6 +118,31 @@ describe('the build checks what the worker wrote before anything names it', () =
     expect(b).not.toBe(a);
     for (const [dir, src] of [['names-a', a], ['names-b', b]]) expect(path.basename(src).slice(0, 16)).toBe(sha(fs.readFileSync(path.join(tmp, dir, path.basename(src)))).slice(0, 16));
   });
+  withAvif('an animation carries no time it was written, so the same frames are the same bytes any second', async () => {
+    const r = await fileRules();
+    const one = { app: 'desktop-buddies', version: 3, buddy: { name: 'T', base: { src: JSON.parse(SAMPLE.toString('utf8')).buddy.base.src }, poses: { wave: { frames: [{ at: 0 }, { at: 1 }], anim: { src: 'data:image/avif;base64,' + AVIF_FIXTURE.toString('base64'), n: 2 } } } } };
+    const src = publishBuddy(JSON.stringify(one), path.join(tmp, 'times'), '/x', r).buddy.poses.wave.anim.src;
+    const d = fs.readFileSync(path.join(tmp, 'times', path.basename(src)));
+    /* every mvhd, tkhd and mdhd: creation and modification times, 0 */
+    const times = [];
+    const walk = (s, e) => {
+      while (s + 8 <= e) {
+        let size = d.readUInt32BE(s), h = 8;
+        const kind = d.toString('latin1', s + 4, s + 8);
+        if (size === 1) { size = Number(d.readBigUInt64BE(s + 8)); h = 16; } else if (size === 0) size = e - s;
+        if (['moov', 'trak', 'mdia'].includes(kind)) walk(s + h, s + size);
+        if (['mvhd', 'tkhd', 'mdhd'].includes(kind)) {
+          const n = d[s + h] === 1 ? 8 : 4;
+          times.push([kind, d.subarray(s + h + 4, s + h + 4 + 2 * n).every(x => x === 0)]);
+        }
+        s += size;
+      }
+    };
+    walk(0, d.length);
+    expect(times.map(t => t[0])).toContain('mvhd');
+    expect(times.filter(t => t[0] === 'tkhd').length).toBeGreaterThan(0);
+    expect(times.filter(t => !t[1])).toEqual([]);
+  });
 });
 
 describe('reencode.py decodes what the app plays, as the app plays it', () => {

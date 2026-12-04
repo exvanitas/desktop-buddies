@@ -27,7 +27,7 @@ doesn't hold the pictures it says, stops it. The build also kills it after its w
 Pillow with WebP is enough for pictures; an animated AVIF needs Pillow 11.3 or later. Exits 3, saying so,
 when this Python can't read what it's given, and 4 when it runs out of its memory budget.
 """
-import json, resource, sys, warnings
+import json, resource, struct, sys, warnings
 
 
 def limit(limits):
@@ -56,6 +56,38 @@ def main():
         AvifImagePlugin.DEFAULT_MAX_THREADS = int(limits['threads'])
 
     made = set()
+
+    def steady(path):
+        """libavif stamps an animation with the time it was written (creation and modification times in
+        mvhd, and in each track's tkhd and mdhd), so the same frames made a second later are other bytes,
+        and another name on the site. Those times are set to 0 ("not given"), so the same frames always
+        make the same file."""
+        with open(path, 'r+b') as f:
+            d = bytearray(f.read())
+
+            def walk(s, e):
+                while s + 8 <= e:
+                    size, kind = struct.unpack('>I4s', d[s:s + 8])
+                    h = 8
+                    if size == 1:
+                        size, h = struct.unpack('>Q', d[s + 8:s + 16])[0], 16
+                    elif size == 0:
+                        size = e - s
+                    if size < h or s + size > e:
+                        raise ValueError(f'{path}: a box that runs past its parent')
+                    if kind in (b'moov', b'trak', b'mdia'):
+                        walk(s + h, s + size)
+                    elif kind in (b'mvhd', b'tkhd', b'mdhd'):
+                        n = 8 if d[s + h] == 1 else 4
+                        at = s + h + 4
+                        if at + 2 * n > s + size:
+                            raise ValueError(f'{path}: a {kind.decode()} too short for its times')
+                        d[at:at + 2 * n] = bytes(2 * n)
+                    s += size
+
+            walk(0, len(d))
+            f.seek(0)
+            f.write(d)
 
     def fits(im, what):
         w, h = im.size
@@ -101,6 +133,7 @@ def main():
             first = pics[keep[0]]
             first.save(job['out'], 'AVIF', save_all=True, append_images=[pics[a] for a in keep[1:]],
                        duration=[times[a] for a in keep], quality=int(job['quality']), speed=int(job['speed']))
+            steady(job['out'])
             made.add(job['out'])
             for a, out in job.get('held', []):
                 if a not in pics:
