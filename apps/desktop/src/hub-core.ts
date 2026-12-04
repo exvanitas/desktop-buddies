@@ -193,6 +193,11 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
   /* Settings changed (`dirty` counts each change) and how far the last finished write got (`clean`):
      a write that was already out when something changed doesn't count it as saved. */
   let dirty = 0, clean = 0;
+  /* Who's waiting for the changes made so far to be on disk. */
+  const durable: { gen: number; done: () => void }[] = [];
+  /* Resolves once a settings write holding every change up to `gen` has finished: what a binding change
+     waits for before it's said to be done, so a quit can't lose one that was. */
+  const settled = (gen = dirty) => clean >= gen ? Promise.resolve() : new Promise<void>(r => { durable.push({ gen, done: r }); });
   /* The tray icon goes by the newest monitor list, numbered as each one arrived, so one the exe sent
      before its answer at start-up can't replay after it. Its last try is kept apart from the menu:
      a menu retry never sends it again, and one that failed is tried again only at another scale. */
@@ -307,6 +312,7 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     const upTo = dirty;
     await shell.dataWrite(SETTINGS, JSON.stringify({ out: roster.list(), ...(noSeed ? { noSeed } : {}), ...(walk ? {} : { walk }), ...(exclude.length ? { exclude } : {}), ...(apiOn ? { api: true } : {}), ...(apiApps.length ? { apiApps } : {}), ...(bindings.list.length ? { apiBound: bindingsOut(bindings.list) as Binding[] } : {}), ...(names ? {} : { names }), ...(talk ? {} : { talk }), ...(quiet.length ? { quiet } : {}), ...(look ? { look } : {}) } satisfies Settings));
     clean = Math.max(clean, upTo);
+    for (const w of durable.filter(x => x.gen <= clean)) { durable.splice(durable.indexOf(w), 1); w.done(); }
   }
   /* No file is a first run, and nothing else is. A read says nothing structured about why it failed,
      so the listing decides, and either one failing throws, to be tried again. A file that reads but
@@ -885,7 +891,7 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     unsay: (id, app, key) => { if (roster.count(id)) send({ k: 'unsay', id: copyId(id, 0), from: app, ...(key !== undefined ? { key } : {}) }); },
     where,
     asked: () => { publish(); void later(showManager, 'showing the Manager'); },
-    saved: () => { dirty++; publish(); void later(catchUp, 'saving the bindings'); }
+    saved: () => { const gen = ++dirty; publish(); void later(catchUp, 'saving the bindings'); return settled(gen); }
   }, bindings, events);
   let core = makeCore();
   /* What the world tells the hub. */
@@ -1077,6 +1083,8 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     finally { saving = false; }
   }
 
+  /* The person's answers about apps and bindings. */
+  const DURABLE = new Set<Command['k']>(['api-answer', 'api-bind', 'api-unbind', 'api-forget', 'api-scope', 'api']);
   /* Whoever asked may have gone by the time it's done, and the work finishes regardless. */
   async function answer(id: string, c: Command) {
     /* An import's name is a file's, and stays out. */
@@ -1088,6 +1096,9 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
       : c.k === 'import' ? Promise.resolve(admit(c, () => run(c)))
       : queued(() => run(c), c.k);
     const done = await work.catch((e: unknown) => { note(`hub error ${e}`); return refuse(broke(c.k)); }).finally(() => t?.end());
+    /* Who's allowed and who's bound to whom is shown done only once it's on disk, so a quit can't lose
+       what the person saw done. Waited for here, off the queue, which the write itself goes through. */
+    if (DURABLE.has(c.k) && done.ok) await settled();
     open.delete(id);
     wire.post({ k: 'done', id, answer: done });
   }

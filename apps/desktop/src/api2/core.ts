@@ -54,8 +54,9 @@ export interface CoreHost {
   nonce(): string;
   /* A bind question is waiting: show the Manager. */
   asked(): void;
-  /* The bindings changed: keep them, and tell every window. */
-  saved(): void;
+  /* The bindings changed: keep them, and tell every window. Resolves once they're on disk, so nothing
+     is said to be done before a quit can't lose it. */
+  saved(): Promise<void>;
   /* An app's events are gone, or every app's: its file goes. */
   cleared(app?: string): void;
 }
@@ -188,7 +189,8 @@ export function createCore(host: CoreHost, bindings: Bindings, events: Events) {
     const cost = { app, bound: mine.length, ...(bound ? { buddy: bound.buddy } : {}), ...(line?.fresh && req.do === 'say' ? { line: req.buddy } : {}) };
     if (!free) { const r = limits.check(cost); if (r) return no(r); }
     const r = act(req, app, scopes, mine.length, bound, line);
-    if (r instanceof Promise) return r;
+    /* list, or an unbind waiting for the disk: either is done as far as limits go. */
+    if (r instanceof Promise) { if (!free) limits.charge(cost); return r; }
     if (r.ok && !free) limits.charge(cost);
     /* Any request of the holding app on her that's done renews its lease. */
     if (buddy !== undefined && r.ok) leases.renew(app, buddy);
@@ -222,8 +224,8 @@ export function createCore(host: CoreHost, bindings: Bindings, events: Events) {
     const lease = leases.get(b.id);
     if (req.do === 'unbind') {
       if (!bound) return no('not-bound');
-      unbind(b.id);
-      return done(id);
+      /* She's free at once; the app hears ok once that's on disk. */
+      return unbind(b.id).then(() => done(id));
     }
     if (req.do === 'clear') {
       if (!scopes.talk) return no('talk-off');
@@ -295,11 +297,11 @@ export function createCore(host: CoreHost, bindings: Bindings, events: Events) {
   }
 
   /* She's free again, whoever freed her: her app hears, and what it had going on her ends. */
-  function unbind(buddy: string) {
+  function unbind(buddy: string): Promise<void> {
     const b = bindings.unbind(buddy);
-    if (!b) return;
+    if (!b) return Promise.resolve();
     lost(b);
-    host.saved();
+    return host.saved();
   }
   function lost(b: Binding) {
     const l = leases.get(b.buddy);
@@ -374,19 +376,19 @@ export function createCore(host: CoreHost, bindings: Bindings, events: Events) {
     removed(buddy: string) {
       const b = bindings.owner(buddy);
       if (b) tell(b.app, { e: 'library-changed', buddy, removed: true });
-      unbind(buddy);
+      void unbind(buddy);
       lines.delete(buddy);
     },
     /* The library as it is when Desktop Buddies starts: a binding to a buddy who isn't in it goes, so
        one deleted just before a stop can't come back with a buddy imported later under her id. */
     prune(known: Set<string>) {
       const gone = bindings.keep(known);
-      for (const b of gone) tell(b.app, { e: 'unbound', buddy: b.buddy, label: b.label });
-      if (gone.length) host.saved();
+      /* told once it's on disk */
+      if (gone.length) void host.saved().then(() => { for (const b of gone) tell(b.app, { e: 'unbound', buddy: b.buddy, label: b.label }); });
       return gone.length;
     },
     /* A buddy new to the library under this id: nothing bound before can drive her. */
-    arrived(buddy: string) { if (bindings.owner(buddy)) unbind(buddy); },
+    arrived(buddy: string) { if (bindings.owner(buddy)) void unbind(buddy); },
     /* Her art changed: a hold in a pose she has no art of her own for any more ends. */
     art() {
       const all = host.buddies();

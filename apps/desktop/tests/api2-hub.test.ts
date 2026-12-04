@@ -9,6 +9,7 @@ import { REPLIES, replyPath } from '../src/api-replies';
 import { EVENT_KEYS, eventsPath, type EventsFile } from '../src/api2/events';
 import { LIMITS, MESSAGES, REPLY_KEYS, type Reply2 } from '../src/api2/schema';
 import type { Message } from '../src/host';
+import type { Command } from '../src/manager-api';
 import { text } from '../src/shell';
 import { SAMPLE, SAMPLE_ID, box, errorOf, lasting, manifest, managerOpens, setup, type Run } from './api-harness';
 
@@ -519,21 +520,59 @@ test('quitting: nothing more is written to any app\'s events, so nothing can hol
 
 /* Round 1 of review: each of these failed before its fix. */
 
-test('an unbind while a settings write is out still reaches the disk, without another change to carry it', async () => {
+/* Desktop Buddies started again on what's on disk now: a quit at this moment. */
+async function restarted(s: Run) {
+  const files = [...s.exe.files];
+  const r = await setup({}, async e => { for (const [p, b] of files) await e.shell.dataWrite(p, b); });
+  await new Promise(x => setTimeout(x, 5)); await r.done();
+  return r;
+}
+
+test('an app\'s unbind is ok only once it\'s on disk, so a quit right after can\'t bring her binding back', async () => {
   const s = await on();
   await bind(s);
   const go = s.exe.hold('data_write');
-  void s.command({ k: 'walk', on: false }); /* any change, whose write waits */
+  void s.command({ k: 'walk', on: false }); /* any change, whose write waits, without the unbind in it */
   await new Promise(r => setTimeout(r, 5));
   assert.strictEqual(s.exe.calls.at(-1)!.path, 'settings.json', 'the write out is the settings');
-  assert.ok(JSON.parse(text(s.exe.files.get('settings.json')!)).apiBound, 'bound, on disk');
-  /* the unbind, answered while the write is still out */
   s.exe.emit('second-launch', { args: ['--api', JSON.stringify({ v: 2, id: 'unbind-in-flight', app: 'Familiar', do: 'unbind', buddy: OLIVE })] });
   await new Promise(r => setTimeout(r, 20));
-  assert.strictEqual(reply(s, 'unbind-in-flight')?.ok, true, 'answered at once');
+  assert.strictEqual(reply(s, 'unbind-in-flight'), undefined, 'not ok while it isn\'t on disk');
+  assert.deepStrictEqual(s.state.api.bindings, [], 'though she\'s free at once');
   go();
-  await s.done(); await new Promise(r => setTimeout(r, 5)); await s.done();
-  assert.strictEqual(JSON.parse(text(s.exe.files.get('settings.json')!)).apiBound, undefined, 'the unbind is on disk');
+  for (let i = 0; i < 10 && !reply(s, 'unbind-in-flight'); i++) { await new Promise(r => setTimeout(r, 2)); await s.done(); }
+  assert.strictEqual(reply(s, 'unbind-in-flight')?.ok, true);
+  await s.exe.shell.quit();
+  const again = await restarted(s);
+  assert.deepStrictEqual(again.state.api.bindings, [], 'gone after the restart');
+});
+
+test('the Manager shows Unbind, Allow and Remove done only once they\'re on disk', async () => {
+  const s = await on(['Familiar', 'Other']);
+  await bind(s);
+  for (const cmd of [{ k: 'api-unbind', buddy: OLIVE }, { k: 'api-forget', app: 'Other' }] as Command[]) {
+    const go = s.exe.hold('data_write', ((b: Uint8Array) => text(b).includes('"out"')) as never);
+    let answered = false;
+    const a = s.command(cmd).then(x => { answered = true; return x; });
+    await new Promise(r => setTimeout(r, 20));
+    assert.strictEqual(answered, false, `${cmd.k} not done while its write is out`);
+    go();
+    assert.ok((await a).ok);
+    await s.exe.shell.quit();
+    const again = await restarted(s);
+    assert.deepStrictEqual(again.state.api.bindings, []);
+    if (cmd.k === 'api-forget') assert.ok(!again.state.api.apps.some(x => x.name === 'Other'));
+  }
+  /* Allow: a new app's answer */
+  await s.launch({ v: 1, id: 'allow-late-xx', app: 'Third', do: 'list' });
+  const go = s.exe.hold('data_write', ((b: Uint8Array) => text(b).includes('"out"')) as never);
+  let answered = false;
+  const a = s.command({ k: 'api-answer', app: 'Third', allow: true }).then(x => { answered = true; return x; });
+  await new Promise(r => setTimeout(r, 20));
+  assert.strictEqual(answered, false);
+  go();
+  assert.ok((await a).ok);
+  assert.ok((await restarted(s)).state.api.apps.some(x => x.name === 'Third' && x.allow));
 });
 
 test('a stale Bind click can\'t answer the question asked again since: answers name their own question', async () => {

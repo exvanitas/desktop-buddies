@@ -206,7 +206,7 @@ function coreOn(cancel: boolean) {
     after: (ms, f) => { const t = { at: clock.t + ms, f, off: false }; timers.push(t); return cancel ? () => { t.off = true; } : undefined; },
     on: () => true, ready: () => true, paused: () => false, hidden: () => false, consent: () => 'allow', name: a => a, ask: () => 'asked',
     scopes: () => ({ talk: true, events: true, bind: true }), buddies: () => buddies,
-    play() {}, hold() {}, drop() {}, say() {}, unsay() {}, where: async () => new Map(), nonce: () => 'b1', asked() {}, saved() {}, cleared() {}
+    play() {}, hold() {}, drop() {}, say() {}, unsay() {}, where: async () => new Map(), nonce: () => 'b1', asked() {}, saved: async () => {}, cleared() {}
   };
   const core = createCore(host, bindings, events);
   let n = 0;
