@@ -372,3 +372,12 @@ test('another buddy meets her on the edge where she is drawn, not where she stoo
     assert.ok(most < 8, `seed ${seed}: moved ${most.toFixed(1)} px in one frame at most`);
   }
 });
+
+test('the window widened under her, she gets up drawn standing where she is, not inside it', () => {
+  const { w, pet } = perched();
+  w.sim.setRects([screen('s', 0, 0, 1600, 900), windowRect('w', 500, 400, 700, 300)]);
+  w.frame();
+  assert.notStrictEqual(pet.P.state, 'perch');
+  const f = pet.frame(VP);
+  assert.ok(f.box.t + f.box.oy <= 400 + .5, 'nothing of her below the top');
+});
