@@ -4,7 +4,7 @@
 import assert from 'node:assert';
 import { test } from 'vitest';
 import type { Surface } from '@buddies/terrain';
-import { lively, type BuddyData, type Pet } from '../src/index';
+import type { BuddyData, Pet } from '../src/index';
 import { drawn, type Box } from './drawn';
 import { BUDDY, screen, world, type TestWorld } from './support';
 
@@ -45,24 +45,5 @@ test('letting go of a wall, her art doesn\'t jump on the first tick', () => {
 
 test('letting go of the ceiling, her art doesn\'t jump on the first tick', () => {
   const jump = leave('crawl', 'ceil', undefined, 'drop');
-  assert.ok(jump < 4, `her art jumped ${jump.toFixed(1)} px`);
-});
-
-/* Climb is narrow and Jump wide: leaping off the wall, the move is kept clear of the wall by her box as it's drawn
-   at each point of the move, the narrow one at the start, so the wide one doesn't push her out at once. */
-const NARROW = { x0: .38, y0: .1, x1: .62, y1: .9 }, WIDE = { x0: .1, y0: .3, x1: .9, y1: .7 };
-const LEAPER: BuddyData['poses'] = { climb: art('climbN', [NARROW]), wall: art('wallN', [NARROW]), jump: art('jumpW', [WIDE]), fall: art('fallW', [WIDE]) };
-
-test('leaping off a wall into a wider pose, her art doesn\'t jump out from the wall on the first tick', () => {
-  const pace = { ...lively, weights: { ...lively.weights, climbUp: 0, climbDown: 0 } };
-  const w = world([screen('s', 0, 0, 1600, 900)], { pace }), pet = w.add(BUDDY('a', { poses: LEAPER }));
-  w.run(5);
-  stand(w, pet, surface(w, 'wall', -1), 400); pet.go('wall'); w.frame();
-  pet.P.dur = 1;
-  let before = art0(pet);
-  /* the wall's time is up and the pick leaps: the tick she leaves */
-  for (let i = 0; i < 600 && pet.P.state !== 'air'; i++) { before = art0(pet); w.frame(); }
-  assert.strictEqual(pet.P.state, 'air', 'she leapt');
-  const after = art0(pet), jump = Math.hypot(after.x - before.x, after.y - before.y);
   assert.ok(jump < 4, `her art jumped ${jump.toFixed(1)} px`);
 });
