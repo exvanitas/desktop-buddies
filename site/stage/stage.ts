@@ -48,14 +48,22 @@ export async function start(o: StageOptions) {
   /* the tallest buddy out, as drawn: a window top within her height of the page's top isn't ground */
   let reach = buddy ? tallest(buddy) : o.size ?? 150;
   const fixed = getComputedStyle(root).position === 'fixed';
+  /* the windows someone stands on now: they keep their tops, so a rider rides on as the page scrolls */
+  let live: ReturnType<typeof createSim> | null = null;
+  const riding = () => {
+    const on = new Set<string>();
+    for (const p of live?.pets.values() ?? []) { const s = p.here(); if (s && s.kind === 'floor') on.add(s.owner); }
+    return on;
+  };
   const rects = () => surfaceRects(
     [...root.ownerDocument.querySelectorAll<HTMLElement>(o.surfaces)].map(el => ({ id: el.dataset.surface, box: el.getBoundingClientRect(), cut: el.dataset.cut, ground: el.dataset.ground })),
-    { root: root.getBoundingClientRect(), fixed, scrollY, reach }
+    { root: root.getBoundingClientRect(), reach, riding: riding() }
   );
   const sim = createSim({
     terrain: createTerrain(rects()), random: Math.random, now: () => performance.now(),
     after: (ms, f) => setTimeout(f, ms) as unknown as number, cancel: id => clearTimeout(id)
   });
+  live = sim;
   /* Format 3 poses: each AVIF is fetched from the site when she first needs it. One this browser can't
      play is left out, and she does what she'd do without it (Safari can't decode animated AVIF yet). */
   const broken = new Set<string>();

@@ -9,19 +9,19 @@
    --host     the host the site is served from, at its root (buddies.exvanitas.ai by default): canonical
               links, og:url, the sitemap, robots.txt and the .htaccess's https redirect follow it. The
               meta CSP names only 'self', so it follows too. (--origin https://host is the same.)
-   --art      art that isn't in the repo, read at build time and never committed: `rumi.buddy` (the
-              buddy on the pages, format 2 or 3) and `shots/*.webp` (the app's screenshots). Each is
-              optional; the page leaves out what's missing. The gallery's buddies are there too, at the
-              paths their records in gallery/buddies.json name: a record whose file is missing is left
-              out, and a file that isn't the bytes its record pins (size and SHA-256) stops the build.
+   --art      art that isn't in the repo, read at build time and never committed: the gallery's buddies,
+              at the paths their records in gallery/buddies.json name, and `shots/*.webp` (the app's
+              screenshots). Each is optional; the pages leave out what's missing. A file that isn't the
+              bytes its record pins (size and SHA-256) stops the build. The landing page's Rumi is the
+              gallery's `rumi`, from the same checked file.
    --no-rumi  leave Rumi off the pages even when --art has her: no buddy on the page, no pictures of
               her poses, and no card for her in the gallery. The Rumi.buddy download link stays.
    --wall, --colour   try other colours for a review copy: any of the names at the top of pages/base.css
               (--wall is --colour wall=...). The repo's own values are the default.
    --out      site/dist by default
    --version  the release the download links point at; the repo's package.json by default
-   SITE_PYTHON=...   a Python with Pillow 11.3 or later (python3 by default), to make stills of her poses
-                     when they're animated AVIF (format 3): pose-stills.py.
+   SITE_PYTHON=...   a Python with Pillow (python3 by default) for reencode.py, which makes every picture
+                     the pages show of a buddy; Pillow 11.3 or later for a buddy with animated AVIF poses.
    SITE_GA_ID=G-...  set by the deploy, never committed: adds Google Analytics with site-analytics.js
                      (European time zones are asked first), the footer line and the privacy page's
                      controls. Unset, the site makes no request off its own origin.
@@ -32,6 +32,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { content, footer, links } from './content.mjs';
@@ -196,9 +197,11 @@ ${taskbar(o, page.here)}
 `;
 }
 
-/* ---------- Rumi, and any buddy file, as the site's files ---------- */
+/* ---------- a buddy as the site's pictures ---------- */
 
 const MIME = { 'image/webp': '.webp', 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/avif': '.avif' };
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+
 /* The reader's own rules, from packages/buddy-file and packages/validate-buddy, so the app, the
    validator, the build and the stage hold a buddy to one set of caps: LIMIT (what the reader takes),
    CAPS (what the validator checks), avifHeader (the walk in front of every AVIF decoder), validate. */
@@ -207,7 +210,7 @@ export function fileRules() {
   rules ||= (async () => {
     const { load } = await import(path.join(REPO, 'packages/validate-buddy/bin/bundle.mjs'));
     const [bf, vb] = await Promise.all([load(path.join(REPO, 'packages/buddy-file/src/index.ts')), load(path.join(REPO, 'packages/validate-buddy/src/index.ts'))]);
-    return { avifHeader: bf.avifHeader, AvifProblem: bf.AvifProblem, CAPS: bf.CAPS, LIMIT: bf.LIMIT, validate: vb.validate };
+    return { avifHeader: bf.avifHeader, CAPS: bf.CAPS, LIMIT: bf.LIMIT, validate: vb.validate };
   })();
   return rules;
 }
@@ -218,45 +221,139 @@ export function checkBuddy(r, bytes, what) {
   if (!report.ok) throw new Error(`${what} fails the buddy checks: ${report.problems.slice(0, 3).map(p => `${p.where ? p.where + ': ' : ''}${p.message}`).join('; ')}`);
 }
 
-/* Each picture once, named by its hash, in `dir` (served at `at`); her JSON points at them. Only pictures
-   in a known type are taken, and the prompt kit is left out. Every picture is held to the reader's cap
-   for one image, and every pose's animation to the AVIF walk a page does before it decodes: the size,
-   the picture count it says, the pixel budget. All of it is checked before anything is written. */
-export function unpackBuddy(text, dir, at, r) {
-  if (!r) throw new Error('unpackBuddy needs the reader\'s rules: await fileRules()');
+/* The poses a page shows, by its {{pose:key}} slots. */
+export const poseSlots = html => [...new Set([...html.matchAll(/\{\{pose:([\w-]+)\}\}/g)].map(m => m[1]))];
+
+/* The frame that best stands for a pose: the picture it shows most often (a held pose repeats it), and of
+   pictures shown as often, the one nearest the middle. A first frame is often the move into the pose. */
+export function heldFrame(frames) {
+  const key = f => f.at ?? f.src, count = new Map();
+  for (const f of frames) count.set(key(f), (count.get(key(f)) || 0) + 1);
+  const mid = (frames.length - 1) / 2;
+  let best = 0;
+  frames.forEach((f, i) => {
+    const b = frames[best], c = count.get(key(f)), cb = count.get(key(b));
+    if (c > cb || (c === cb && Math.abs(i - mid) < Math.abs(best - mid))) best = i;
+  });
+  return frames[best];
+}
+
+/* The budget for remaking one buddy's pictures: wall and CPU seconds, and address space. */
+export const REENCODE = { seconds: 120, memory: 3 * 1024 ** 3 };
+
+/* A checked buddy's pictures, made again by us for the pages: every picture the browser will load comes
+   from reencode.py, which decodes her file's pictures within a time and memory budget and writes them
+   as WebP. Her file's own picture bytes are never served; the file itself is only the download.
+
+   Before anything is decoded, each picture is held to the reader's cap for one image and each pose's
+   animated AVIF to the app's header walk (avifHeader), with the picture count the pose says. A pose
+   kept as an animated AVIF comes out as a picture per frame it uses, so the stage only ever loads WebP,
+   and plays on any browser. `stills` are the poses the pages show as still pictures: each pose's held
+   frame, cropped to her box when it came from an AVIF; 'stand' falls back to her main image.
+
+   Writes her pictures and buddy.json into `dir`, served at `at`. Returns { buddy, stills, pictures }. */
+export function publishBuddy(text, dir, at, r, o = {}) {
+  if (!r) throw new Error('publishBuddy needs the reader\'s rules: await fileRules()');
   if (text.length > r.CAPS.file) throw new Error(`a buddy file over ${r.CAPS.file} bytes`);
   const file = JSON.parse(text);
   if (file?.app !== 'desktop-buddies' || ![1, 2, 3].includes(file.version) || !file.buddy) throw new Error('not a Desktop Buddies file this build knows');
   const { kit, ...b } = file.buddy;
-  const seen = new Map(), files = new Map();
-  let bytes = 0;
-  const put = (src, where, pictures) => {
+
+  /* every distinct picture, checked, by its source */
+  const raw = new Map();
+  const take = (src, where, pictures) => {
     if (typeof src !== 'string' || src.length > r.LIMIT.image) throw new Error(`${where}: a picture bigger than ${r.LIMIT.image} bytes, the most one image may be`);
     const m = /^data:([a-z/]+);base64,([A-Za-z0-9+/=]+)$/.exec(src);
     if (!m || !MIME[m[1]]) throw new Error(`${where}: a picture that isn't a known image: ${src.slice(0, 40)}`);
-    if (seen.has(src)) return seen.get(src);
+    if (raw.has(src)) return raw.get(src);
     const buf = Buffer.from(m[2], 'base64');
     if (pictures !== undefined) {
+      if (m[1] !== 'image/avif') throw new Error(`${where}: an animation that isn't an AVIF`);
       let h;
       try { h = r.avifHeader(new Uint8Array(buf.buffer, buf.byteOffset, buf.length)); }
       catch (e) { throw new Error(`${where}: not an animated AVIF the app can play: ${e instanceof Error ? e.message : e}`); }
       if (h.frames !== pictures) throw new Error(`${where}: says ${pictures} pictures but holds ${h.frames}`);
     }
-    const name = createHash('sha256').update(buf).digest('hex').slice(0, 16) + MIME[m[1]];
-    files.set(name, buf); bytes += buf.length;
-    const url = `${at}/${name}`; seen.set(src, url); return url;
+    const e = { key: sha256(buf).slice(0, 16), ext: MIME[m[1]], buf, pictures, at: new Set() };
+    raw.set(src, e);
+    return e;
   };
-  b.base = { ...b.base, src: put(b.base?.src, 'main image') };
-  for (const [k, p] of Object.entries(b.poses || {})) {
-    b.poses[k] = { ...p, frames: p.frames.map((f, i) => f.src === undefined || f.at !== undefined ? f : { ...f, src: put(f.src, `${k} frame ${i + 1}`) }), ...(p.anim ? { anim: { ...p.anim, src: put(p.anim.src, `${k} animation`, p.anim.n) } } : {}) };
+  const base = take(b.base?.src, 'main image');
+  const poses = Object.entries(b.poses || {}).map(([k, p]) => {
+    const anim = p.anim ? take(p.anim.src, `${k} animation`, p.anim.n) : null;
+    const frames = p.frames.map((f, i) => {
+      if (f.at !== undefined) {
+        if (!anim || !Number.isInteger(f.at) || f.at < 0 || f.at >= p.anim.n) throw new Error(`${k} frame ${i + 1}: picture ${f.at} of an animation it doesn't have`);
+        anim.at.add(f.at);
+        return { f, pic: anim };
+      }
+      return { f, pic: take(f.src, `${k} frame ${i + 1}`) };
+    });
+    return { k, p, frames };
+  });
+  const name = (pic, at) => `${pic.key}${at === undefined ? '' : `-${at}`}.webp`;
+
+  /* the stills: each asked-for pose's held frame */
+  const stills = {}, stillJobs = [];
+  for (const key of o.stills || []) {
+    const pose = poses.find(x => x.k === key);
+    let from, bb;
+    if (pose && pose.frames.length) {
+      const held = heldFrame(pose.p.frames), x = pose.frames[pose.p.frames.indexOf(held)];
+      from = name(x.pic, held.at); bb = held.at !== undefined ? held.bb : null;
+    } else if (key === 'stand') from = name(base);
+    else continue;
+    const out = `still-${sha256(JSON.stringify([from, bb])).slice(0, 16)}.webp`;
+    stills[key] = { file: out };
+    if (!stillJobs.some(j => j.file === out)) stillJobs.push({ file: out, from, bb });
   }
-  fs.mkdirSync(dir, { recursive: true });
-  for (const [name, buf] of files) fs.writeFileSync(path.join(dir, name), buf);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'buddy-raw-'));
+  let sizes;
+  try {
+    const jobs = [];
+    for (const e of raw.values()) {
+      const input = path.join(tmp, e.key + e.ext);
+      fs.writeFileSync(input, e.buf);
+      if (e.pictures === undefined) jobs.push({ kind: 'image', in: input, out: path.join(dir, name(e)) });
+      else { const ats = [...e.at].sort((x, y) => x - y); jobs.push({ kind: 'avif', in: input, frames: e.pictures, at: ats, out: ats.map(a => path.join(dir, name(e, a))) }); }
+    }
+    for (const s of stillJobs) jobs.push({ kind: 'still', from: path.join(dir, s.from), ...(s.bb ? { bb: s.bb } : {}), out: path.join(dir, s.file) });
+    fs.mkdirSync(dir, { recursive: true });
+    const limits = { ...REENCODE, ...o.limits, side: r.CAPS.side, pixels: r.CAPS.side * r.CAPS.side };
+    sizes = reencode({ limits, jobs }, o.python || process.env.SITE_PYTHON || 'python3', limits);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+
+  /* her JSON, pointing at our pictures only: an AVIF pose becomes a picture per frame */
+  b.base = { ...b.base, src: `${at}/${name(base)}` };
+  for (const { k, p, frames } of poses) {
+    const { anim, ...rest } = p;
+    b.poses[k] = { ...rest, frames: frames.map(({ f, pic }) => { const { at: n, src, ...more } = f; return { ...more, src: `${at}/${name(pic, n)}` }; }) };
+  }
   fs.writeFileSync(path.join(dir, 'buddy.json'), JSON.stringify(b));
-  return { buddy: b, pictures: seen.size, bytes };
+  for (const [key, s] of Object.entries(stills)) {
+    const wh = sizes[path.join(dir, s.file)];
+    stills[key] = { src: `${at}/${s.file}`, ...(wh ? { w: wh[0], h: wh[1] } : {}) };
+  }
+  return { buddy: b, stills, pictures: Object.keys(sizes).length };
+}
+
+/* Runs reencode.py on `work`, killed past its seconds. Returns its sizes, by output path. */
+function reencode(work, python, limits) {
+  try {
+    const out = execFileSync(python, [path.join(SITE, 'reencode.py')], { input: JSON.stringify(work), encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], timeout: limits.seconds * 1000 + 5000, killSignal: 'SIGKILL', maxBuffer: 64e6 });
+    return JSON.parse(out).sizes;
+  } catch (e) {
+    const said = String(e.stderr || '').trim().split('\n').pop();
+    const why = e.signal ? `stopped past ${limits.seconds} s of its time` : said || e.code || `exit ${e.status}`;
+    /* a Python that can't run it at all, or has no Pillow for what she holds */
+    const fix = e.status === 3 || !said || e.code === 'ENOENT' ? ' Set SITE_PYTHON to a Python with Pillow 11.3 or later.' : '';
+    throw new Error(`couldn't make her pictures with ${python} (${why}).${fix}`);
+  }
 }
 
 /* ---------- what the build reads and writes ---------- */
+
 
 /* A file in --art, by its path inside it, or null if it isn't there. Read only from inside --art: a
    link anywhere on the way, or a path that resolves outside it, stops the build before a byte is read. */
@@ -297,54 +394,6 @@ export function claimer() {
   };
 }
 
-/* ---------- her poses as still pictures, for the page ---------- */
-
-/* The poses a page shows, by its {{pose:key}} slots. */
-export const poseSlots = html => [...new Set([...html.matchAll(/\{\{pose:([\w-]+)\}\}/g)].map(m => m[1]))];
-
-/* The frame that best stands for a pose: the picture it shows most often (a held pose repeats it), and of
-   pictures shown as often, the one nearest the middle. A first frame is often the move into the pose. */
-export function heldFrame(frames) {
-  const key = f => f.at ?? f.src, count = new Map();
-  for (const f of frames) count.set(key(f), (count.get(key(f)) || 0) + 1);
-  const mid = (frames.length - 1) / 2;
-  let best = 0;
-  frames.forEach((f, i) => {
-    const b = frames[best], c = count.get(key(f)), cb = count.get(key(b));
-    if (c > cb || (c === cb && Math.abs(i - mid) < Math.abs(best - mid))) best = i;
-  });
-  return frames[best];
-}
-
-/* One still per pose the page shows: its held frame. A frame that's a picture is used as it is; a frame in
-   an animated AVIF (format 3) is taken out of it by pose-stills.py, cropped to her box, as WebP. Pillow
-   reads AVIF from 11.3: `python` is a Python that has it (SITE_PYTHON, or python3). */
-export function poseStills(buddy, keys, dir, at, python = process.env.SITE_PYTHON || 'python3') {
-  const stills = {}, jobs = [];
-  for (const key of keys) {
-    const p = buddy.poses?.[key];
-    const f = p?.frames?.length ? heldFrame(p.frames) : null;
-    if (!f && key === 'stand') { stills[key] = { src: buddy.base.src }; continue; }
-    if (!f) continue;
-    if (f.src !== undefined && f.at === undefined) { stills[key] = { src: f.src }; continue; }
-    if (!p.anim) continue;
-    const local = path.join(dir, path.basename(p.anim.src));
-    const name = `still-${createHash('sha256').update(JSON.stringify([p.anim.src, f.at, f.bb])).digest('hex').slice(0, 16)}.webp`;
-    jobs.push({ key, job: { in: local, at: f.at || 0, bb: f.bb, out: path.join(dir, name) }, src: `${at}/${name}` });
-  }
-  if (jobs.length) {
-    let res;
-    try {
-      res = execFileSync(python, [path.join(SITE, 'pose-stills.py')], { input: JSON.stringify({ jobs: jobs.map(j => j.job) }), encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] });
-    } catch (e) {
-      throw new Error(`Rumi's poses ${jobs.map(j => j.key).join(', ')} are animated AVIF, and ${python} couldn't make stills of them (${String(e.stderr || e.message).trim().split('\n').pop()}). Set SITE_PYTHON to a Python with Pillow 11.3 or later, or build with --no-rumi.`);
-    }
-    const { sizes } = JSON.parse(res);
-    jobs.forEach((j, i) => { stills[j.key] = { src: j.src, w: sizes[i][0], h: sizes[i][1] }; });
-  }
-  return stills;
-}
-
 /* ---------- pages ---------- */
 
 function fill(template, words, where) {
@@ -373,7 +422,7 @@ function landing(o, words) {
     'pose:sleep': pose('sleep', 'Rumi asleep'), 'pose:thrown': pose('thrown', 'Rumi tumbling through the air'), 'pose:wave': pose('wave', 'Rumi waving'),
     'pose:stand': pose('stand', 'Rumi'), 'pose:sing': pose('sing', 'Rumi singing'), 'pose:dance': pose('dance', 'Rumi dancing'),
     'pose:sit': pose('sit', 'Rumi sitting'), 'pose:eat': pose('eat', 'Rumi eating a snack'),
-    rumiData: o.buddy ? '/buddy/rumi/buddy.json' : ''
+    rumiData: o.buddy ? o.buddy.data : ''
   };
   const body = fill(html, { ...words, ...extra }, 'landing.html');
   return documentOf(o, {
@@ -507,16 +556,13 @@ export async function buildSite(opt = {}) {
   write('base.css', `${baseCss}\n/* packages/view/src/view.css, its buddies */\n${viewCss.slice(cut)}`, 'the site');
 
   const reader = art ? await fileRules() : null;
-  let buddy = null;
-  const rumi = art && opt.rumi !== false ? readArt(art, 'rumi.buddy') : null;
-  if (rumi) {
-    checkBuddy(reader, rumi, 'rumi.buddy');
-    buddy = unpackBuddy(rumi.toString('utf8'), path.join(out, claim('buddy/rumi/', 'the landing page\'s Rumi')), '/buddy/rumi', reader).buddy;
-  }
   const shots = new Set();
   if (art) for (const f of listArt(art, 'shots')) if (/^[\w-]+\.webp$/.test(f)) { write(`shots/${f}`, readArt(art, `shots/${f}`), 'the shots'); shots.add(f.slice(0, -5)); }
-  const stills = buddy ? poseStills(buddy, poseSlots(fs.readFileSync(path.join(SITE, 'pages', 'landing.html'), 'utf8')), path.join(out, 'buddy/rumi'), '/buddy/rumi', opt.python) : {};
-  const gallery = await galleryBuddies(opt, art, out, reader, claim, write);
+  /* every gallery file read once and checked, all of them before any is decoded; the landing page's
+     Rumi is the gallery's, from the same checked bytes */
+  const checked = verifyGallery(opt, art, reader);
+  const gallery = publishGallery(checked, opt, out, reader, claim, write, poseSlots(fs.readFileSync(path.join(SITE, 'pages', 'landing.html'), 'utf8')));
+  const buddy = gallery.find(b => b.slug === LANDING) || null, stills = buddy ? buddy.all : {};
   if ((buddy || gallery.length) && !opt.noStage) await stageScript(path.join(out, claim('stage.js', 'the stage')));
 
   const o = { origin, version, ga, buddy, shots, stills, wall: colourKnobs(baseCss).wall };
@@ -534,38 +580,47 @@ export async function buildSite(opt = {}) {
 
 /* ---------- the gallery's buddies ---------- */
 
+/* The gallery buddy the landing page shows, from her record's checked file. */
+export const LANDING = 'rumi';
 /* The poses her own page shows under her, when she has them. */
 const STRIP = ['sit', 'dance', 'eat', 'sleep'];
-const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
-/* Each record whose file is in --art: read only from inside it, checked against the size and SHA-256 it
-   pins, then by the app's own validator, then unpacked in her own folder, /gallery/<slug>/art/, which
-   nothing else on the site writes to, with stills of her card's pose and her page's poses, and the file
-   itself copied byte for byte to /gallery/<slug>/<Name>.buddy for the download.
+/* Each record whose file is in --art, read once, only from inside it, and checked: the size and SHA-256
+   its record pins, then the app's own validator, then her name. All of them before any is decoded, so a
+   file that isn't the approved one never reaches the unpacker or Pillow, on any page.
    `opt.gallery` stands in for buddies.json (tests). */
-export async function galleryBuddies(opt, art, out, reader, claim, write) {
+export function verifyGallery(opt, art, reader) {
   const records = checkRecords(opt.gallery ?? JSON.parse(fs.readFileSync(path.join(SITE, 'gallery', 'buddies.json'), 'utf8')));
   const list = [];
   for (const r of records) {
-    if (!art || (r.slug === 'rumi' && opt.rumi === false)) continue;
+    if (!art || (r.slug === LANDING && opt.rumi === false)) continue;
     const bytes = readArt(art, r.file);
     if (!bytes) continue;
     if (bytes.length !== r.bytes || sha256(bytes) !== r.sha256) throw new Error(`gallery: ${r.file} isn't the file ${r.slug}'s record approves (${bytes.length} bytes, sha256 ${sha256(bytes)}). Update the record only for a file that's been checked.`);
     checkBuddy(reader, bytes, `gallery: ${r.file}`);
-    const text = bytes.toString('utf8'), file = JSON.parse(text);
+    const file = JSON.parse(bytes.toString('utf8'));
     if (file.buddy?.name !== r.name) throw new Error(`gallery: ${r.file} is ${JSON.stringify(file.buddy?.name)}, not ${r.name}`);
-    const at = `/gallery/${r.slug}/art`, dir = path.join(out, claim(`gallery/${r.slug}/art/`, `${r.slug}'s pictures`));
-    const { buddy: b } = unpackBuddy(text, dir, at, reader);
-    const pose = r.pose || 'stand';
-    const st = poseStills(b, [...new Set([pose, 'stand', ...STRIP])], dir, at, opt.python);
-    const download = `/gallery/${r.slug}/${fileName(r.name)}`;
-    write(download.slice(1), bytes, `${r.slug}'s download`);
-    list.push({
-      ...r, version: file.version, poses: Object.keys(b.poses || {}).length, data: `${at}/buddy.json`, download,
-      still: st[pose] || st.stand, stills: STRIP.filter(k => k !== pose && st[k]).map(k => ({ key: k, still: st[k] }))
-    });
+    list.push({ r, bytes, version: file.version });
   }
   return list;
+}
+
+/* Each checked buddy on the site, under /gallery/<slug>/, which nothing else writes to: her pictures,
+   made again by us, and stills in art/, and her file byte for byte at <sha256's first 8>/<Name>.buddy,
+   so a page always downloads the bytes whose SHA-256 it shows. `slots`: the landing page's poses. */
+export function publishGallery(checked, opt, out, reader, claim, write, slots = []) {
+  return checked.map(({ r, bytes, version }) => {
+    const at = `/gallery/${r.slug}/art`, dir = path.join(out, claim(`gallery/${r.slug}/art/`, `${r.slug}'s pictures`));
+    const pose = r.pose || 'stand';
+    const keys = [...new Set([pose, 'stand', ...STRIP, ...(r.slug === LANDING ? slots : [])])];
+    const { buddy: b, stills: st } = publishBuddy(bytes.toString('utf8'), dir, at, reader, { stills: keys, python: opt.python, limits: opt.limits });
+    const download = `/gallery/${r.slug}/${r.sha256.slice(0, 8)}/${fileName(r.name)}`;
+    write(download.slice(1), bytes, `${r.slug}'s download`);
+    return {
+      ...r, version, poses: Object.keys(b.poses || {}).length, data: `${at}/buddy.json`, download, all: st,
+      still: st[pose] || st.stand, stills: STRIP.filter(k => k !== pose && st[k]).map(k => ({ key: k, still: st[k] }))
+    };
+  });
 }
 
 async function stageScript(to) {

@@ -1,10 +1,10 @@
 /* The page's windows as the terrain's rectangles: which edges a buddy may stand, climb and hang on.
 
-   One rule for every page: a window whose top is at or near the top of the page, within a buddy's height
-   of it, has no ground on top. She'd stand there out of the way, half off the screen, as she would on a
-   desktop window pushed up against a monitor's top edge, where the app's terrain cuts it the same way.
-   "The top of the page" is where the page starts, not where it's scrolled to, so the rule doesn't change as
-   you scroll: a card that carries her up as you read down keeps carrying her.
+   One rule for every page: a window whose top is at or near the top of the screen, within a buddy's
+   height of it, has no ground on top for a buddy to land on. She'd stand there out of the way, half off
+   the screen, as she would on a desktop window pushed up against a monitor's top edge, where the app's
+   terrain cuts it the same way. A buddy already standing on a window keeps it, though: a card that
+   carries her up as you read down keeps carrying her. "The screen" is the stage's own box.
 
    A page can say otherwise on a window: data-ground="top" keeps its top as ground however near the top it
    is. data-cut names edges that are never ground, wherever the window is (data-cut="top left"). */
@@ -24,12 +24,10 @@ const edges = (s: string | undefined) => (s || '').split(/\s+/).filter((e): e is
 export interface Measured { id?: string; box: { left: number; top: number; width: number; height: number }; cut?: string; ground?: string }
 
 export interface Where {
-  /* the stage's box in the viewport */
+  /* the stage's box in the viewport: her world, the screen */
   root: { left: number; top: number; width: number; height: number };
-  /* fixed over the viewport (its world is the screen, and the page scrolls under it), or a box in the page */
-  fixed: boolean;
-  /* how far the page is scrolled down */
-  scrollY: number;
+  /* the windows a buddy stands on now, by id: their tops stay ground wherever they are */
+  riding?: ReadonlySet<string>;
   /* the tallest buddy out or loaded, drawn (tallest()): the band at the top of the page that isn't ground */
   reach: number;
 }
@@ -39,12 +37,10 @@ export function surfaceRects(windows: Measured[], w: Where): Rectangle[] {
   windows.forEach((el, i) => {
     const b = el.box;
     if (b.width < 1 || b.height < 1) return;
-    const y = b.top - w.root.top;
-    /* where its top is when the page is at its start: on a fixed stage the page scrolls under it */
-    const fromStart = w.fixed ? y + w.scrollY : y;
+    const y = b.top - w.root.top, id = el.id || `s${i}`;
     const cut = new Set(edges(el.cut));
-    if (fromStart < w.reach && !edges(el.ground).includes('top')) cut.add('top');
-    list.push({ id: el.id || `s${i}`, kind: 'window', rect: { x: b.left - w.root.left, y, w: b.width, h: b.height }, z: i + 1, terrain: true, scale: 1, ...(cut.size ? { cut: EDGES.filter(e => cut.has(e)) } : {}) });
+    if (y < w.reach && !edges(el.ground).includes('top') && !w.riding?.has(id)) cut.add('top');
+    list.push({ id, kind: 'window', rect: { x: b.left - w.root.left, y, w: b.width, h: b.height }, z: i + 1, terrain: true, scale: 1, ...(cut.size ? { cut: EDGES.filter(e => cut.has(e)) } : {}) });
   });
   return list;
 }

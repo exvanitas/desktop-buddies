@@ -1,8 +1,10 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { buildSite, colourKnobs, csp, docLink, DOCS, fileRules, gaId, heldFrame, poseSlots, poseStills, unpackBuddy, withColours } from '../build.mjs';
+import { buildSite, colourKnobs, csp, docLink, DOCS, fileRules, gaId, heldFrame, poseSlots, publishBuddy, withColours } from '../build.mjs';
+import { AVIF, WEBP } from './python.mjs';
 import { render, slug } from '../md.mjs';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'site-test-'));
@@ -136,23 +138,25 @@ describe('the build', () => {
 });
 
 describe('a buddy as the site\'s files', () => {
-  const png = 'data:image/png;base64,' + Buffer.from('fake png').toString('base64');
-  it('keeps each picture once, by hash, and leaves the prompt kit out', async () => {
+  const SAMPLE = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'packages/test-support/fixtures/sample.json'), 'utf8'));
+  const png = SAMPLE.buddy.base.src;
+  it.skipIf(!WEBP)('remakes each picture once, by hash, as WebP, and leaves the prompt kit out', async () => {
     const dir = path.join(tmp, 'buddy');
     const file = { app: 'desktop-buddies', version: 2, buddy: { name: 'T', kit: { appearance: 'x' }, base: { src: png, bb: {} }, poses: { walk: { frames: [{ src: png, bb: {} }, { src: png, bb: {} }] } } } };
-    const r = unpackBuddy(JSON.stringify(file), dir, '/buddy/t', await fileRules());
+    const r = publishBuddy(JSON.stringify(file), dir, '/buddy/t', await fileRules());
     expect(r.pictures).toBe(1);
     const json = JSON.parse(read(dir, 'buddy.json'));
     expect(json.kit).toBeUndefined();
-    expect(json.base.src).toMatch(/^\/buddy\/t\/[0-9a-f]{16}\.png$/);
+    expect(json.base.src).toMatch(/^\/buddy\/t\/[0-9a-f]{16}\.webp$/);
     expect(json.poses.walk.frames[1].src).toBe(json.base.src);
+    expect(fs.readFileSync(path.join(dir, path.basename(json.base.src))).subarray(8, 12).toString()).toBe('WEBP');
   });
   it('refuses a file that is not a buddy, or a picture that is not an image', async () => {
     const rules = await fileRules();
-    expect(() => unpackBuddy('{"app":"x"}', path.join(tmp, 'b2'), '/b', rules)).toThrow(/not a Desktop Buddies file/);
+    expect(() => publishBuddy('{"app":"x"}', path.join(tmp, 'b2'), '/b', rules)).toThrow(/not a Desktop Buddies file/);
     const bad = { app: 'desktop-buddies', version: 2, buddy: { base: { src: 'data:image/svg+xml;base64,PHN2Zz4=' }, poses: {} } };
-    expect(() => unpackBuddy(JSON.stringify(bad), path.join(tmp, 'b3'), '/b', rules)).toThrow(/known image/);
-    expect(() => unpackBuddy(JSON.stringify(bad), path.join(tmp, 'b4'), '/b')).toThrow(/rules/);
+    expect(() => publishBuddy(JSON.stringify(bad), path.join(tmp, 'b3'), '/b', rules)).toThrow(/known image/);
+    expect(() => publishBuddy(JSON.stringify(bad), path.join(tmp, 'b4'), '/b')).toThrow(/rules/);
   });
 });
 
@@ -180,48 +184,50 @@ describe('the colours', () => {
 });
 
 describe('Rumi on the page, or not', () => {
-  /* a clean buddy, through the app's checks like any the site publishes: the repo's sample */
+  /* a clean buddy, through the app's checks like any the site publishes: the repo's sample, as Rumi, with
+     a gallery record that pins her, as the repo's own record pins the real one */
   const art = path.join(tmp, 'art');
   fs.mkdirSync(art, { recursive: true });
-  fs.copyFileSync(path.join(import.meta.dirname, '..', '..', 'packages/test-support/fixtures/sample.json'), path.join(art, 'rumi.buddy'));
-  it('with her: her picture in her window and the stage script', async () => {
+  const file = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'packages/test-support/fixtures/sample.json'), 'utf8'));
+  file.buddy.name = 'Rumi';
+  const bytes = Buffer.from(JSON.stringify(file));
+  fs.writeFileSync(path.join(art, 'rumi.buddy'), bytes);
+  const gallery = [{
+    slug: 'rumi', name: 'Rumi', file: 'rumi.buddy', bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'),
+    artist: { name: 'Someone' }, licence: 'all-rights-reserved', artNotMine: false, about: 'A test buddy.', pose: 'wave', added: '2026-12-04'
+  }];
+  it.skipIf(!WEBP)('with her: her picture in her window and the stage script', async () => {
     const out = path.join(tmp, 'rumi');
-    const r = await buildSite({ out, art, version: '1.0.1', ga: '', noStage: true, gallery: [] });
+    const r = await buildSite({ out, art, version: '1.0.1', ga: '', noStage: true, gallery });
     expect(r.buddy).toBe(true);
     const index = read(out, 'index.html');
-    expect(index).toMatch(/<img class="pose pose-wave" src="\/buddy\/rumi\/[0-9a-f]{16}\.(png|webp)" alt="Rumi waving"/);
-    expect(index).toContain('data-buddy="/buddy/rumi/buddy.json"');
+    expect(index).toMatch(/<img class="pose pose-wave" src="\/gallery\/rumi\/art\/still-[0-9a-f]{16}\.webp" width="\d+" height="\d+" alt="Rumi waving"/);
+    expect(index).toContain('data-buddy="/gallery/rumi/art/buddy.json"');
     expect(index).toContain('src="/stage.js"');
     /* the hero's top is the page's top: not ground, or she stands there half off the screen */
     expect(index).toMatch(/<article class="win hero" data-surface="hero" data-cut="top">/);
   });
   it('--no-rumi: no buddy, no pictures of her, and her download stays', async () => {
     const out = path.join(tmp, 'no-rumi');
-    const r = await buildSite({ out, art, rumi: false, version: '1.0.1', ga: '' });
+    const r = await buildSite({ out, art, rumi: false, version: '1.0.1', ga: '', gallery });
     expect(r.buddy).toBe(false);
-    expect(fs.existsSync(path.join(out, 'buddy'))).toBe(false);
+    expect(r.gallery).toEqual([]);
+    expect(fs.existsSync(path.join(out, 'gallery/rumi'))).toBe(false);
     expect(fs.existsSync(path.join(out, 'stage.js'))).toBe(false);
     const index = read(out, 'index.html');
-    expect(index).not.toMatch(/\/buddy\/|class="pose"|stage\.js|landing\.js|the one on this page/);
+    expect(index).not.toMatch(/\/gallery\/rumi\/|class="pose"|stage\.js|landing\.js|the one on this page/);
     expect(index).toContain('data-buddy=""');
     expect(index).toContain('releases/download/v1.0.1/Rumi.buddy');
   });
 });
 
 describe('stills of her poses', () => {
-  const fixture = path.join(import.meta.dirname, 'fixtures', 'two.avif');
-  const setup = name => {
-    const dir = path.join(tmp, name);
-    fs.mkdirSync(dir, { recursive: true });
-    fs.copyFileSync(fixture, path.join(dir, 'abc.avif'));
-    return {
-      dir,
-      buddy: { base: { src: '/b/base.webp' }, poses: {
-        wave: { frames: [{ at: 1, bb: { x0: 0.5, y0: 0, x1: 1, y1: 1 } }], anim: { src: '/b/abc.avif', n: 2 } },
-        run: { frames: [{ src: '/b/run.webp', bb: {} }] }
-      } }
-    };
-  };
+  const avif = fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'two.avif'));
+  const png = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'packages/test-support/fixtures/sample.json'), 'utf8')).buddy.base.src;
+  const file = { app: 'desktop-buddies', version: 3, buddy: { name: 'T', base: { src: png, bb: {} }, poses: {
+    wave: { frames: [{ at: 1, bb: { x0: 0.5, y0: 0, x1: 1, y1: 1 } }], anim: { src: 'data:image/avif;base64,' + avif.toString('base64'), n: 2 } },
+    run: { frames: [{ src: png, bb: {} }] }
+  } } };
   it('picks the frame a pose holds, not the move into it', () => {
     const at = list => heldFrame(list.map(n => ({ at: n }))).at;
     expect(at([0, 1, 1, 1, 2, 3, 3, 0])).toBe(1);
@@ -231,22 +237,27 @@ describe('stills of her poses', () => {
   it('reads the slots a page has', () => {
     expect(poseSlots('<p>{{pose:wave}}{{pose:sit}}{{pose:wave}}{{rumi}}</p>')).toEqual(['wave', 'sit']);
   });
-  it('uses a picture frame as it is, and leaves out a pose she lacks', () => {
-    const { dir, buddy } = setup('stills-plain');
-    expect(poseStills(buddy, ['run', 'sit', 'stand'], dir, '/b')).toEqual({ run: { src: '/b/run.webp' }, stand: { src: '/b/base.webp' } });
+  it.skipIf(!WEBP)('makes a picture frame\'s still from our own copy, and leaves out a pose she lacks', async () => {
+    const plain = structuredClone(file); delete plain.buddy.poses.wave; plain.version = 2;
+    const { stills } = publishBuddy(JSON.stringify(plain), path.join(tmp, 'stills-plain'), '/b', await fileRules(), { stills: ['run', 'sit', 'stand'] });
+    expect(Object.keys(stills).sort()).toEqual(['run', 'stand']);
+    expect(stills.run.src).toMatch(/^\/b\/still-[0-9a-f]{16}\.webp$/);
+    expect(stills.run.src).toBe(stills.stand.src);
   });
-  it('says how to fix it when this Python can\'t read AVIF', () => {
-    const { dir, buddy } = setup('stills-none');
-    expect(() => poseStills(buddy, ['wave'], dir, '/b', 'false')).toThrow(/Pillow 11\.3 or later, or build with --no-rumi/);
+  it('says how to fix it when this Python can\'t do it', async () => {
+    expect(() => publishBuddy(JSON.stringify(file), path.join(tmp, 'stills-none'), '/b', null)).toThrow(/rules/);
+    const rules = await fileRules();
+    expect(() => publishBuddy(JSON.stringify(file), path.join(tmp, 'stills-none'), '/b', rules, { stills: ['wave'], python: 'false' })).toThrow(/SITE_PYTHON to a Python with Pillow 11\.3 or later/);
   });
-  /* needs a Python with Pillow 11.3 or later: SITE_PYTHON */
-  it.skipIf(!process.env.SITE_PYTHON)('takes frame `at` out of an animated AVIF, cropped to her box', () => {
-    const { dir, buddy } = setup('stills-avif');
-    const st = poseStills(buddy, ['wave'], dir, '/b');
-    expect(st.wave).toMatchObject({ w: 10, h: 10 });
-    expect(st.wave.src).toMatch(/^\/b\/still-[0-9a-f]{16}\.webp$/);
-    const file = path.join(dir, path.basename(st.wave.src));
-    expect(fs.readFileSync(file).subarray(8, 12).toString()).toBe('WEBP');
+  it.skipIf(!AVIF)('takes frame `at` out of an animated AVIF, cropped to her box, and the stage gets a WebP per frame', async () => {
+    const dir = path.join(tmp, 'stills-avif');
+    const { buddy, stills } = publishBuddy(JSON.stringify(file), dir, '/b', await fileRules(), { stills: ['wave'] });
+    expect(stills.wave).toMatchObject({ w: 10, h: 10 });
+    expect(stills.wave.src).toMatch(/^\/b\/still-[0-9a-f]{16}\.webp$/);
+    expect(fs.readFileSync(path.join(dir, path.basename(stills.wave.src))).subarray(8, 12).toString()).toBe('WEBP');
+    expect(buddy.poses.wave.anim).toBeUndefined();
+    expect(buddy.poses.wave.frames[0]).toMatchObject({ src: expect.stringMatching(/^\/b\/[0-9a-f]{16}-1\.webp$/), bb: { x0: 0.5 } });
+    expect(buddy.poses.wave.frames[0].at).toBeUndefined();
+    expect(fs.readdirSync(dir).filter(f => !f.endsWith('.webp') && f !== 'buddy.json')).toEqual([]);
   });
 });
-

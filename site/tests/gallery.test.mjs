@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { buildSite } from '../build.mjs';
 import { buddyPage, checkRecords, fileName, LICENCES, mb, needs, TAKEDOWN } from '../gallery.mjs';
+import { WEBP } from './python.mjs';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'site-gallery-'));
 afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -61,19 +62,23 @@ describe('the records', () => {
 });
 
 describe('the takedown address', () => {
-  const b = { ...record(), version: 2, poses: 18, data: '/gallery/olive/art/buddy.json', download: '/gallery/olive/Olive.buddy', still: null, stills: [] };
+  const b = { ...record(), version: 2, poses: 18, data: '/gallery/olive/art/buddy.json', download: '/gallery/olive/0123abcd/Olive.buddy', still: null, stills: [] };
+  /* the owner's decision is an address and a report link: no promise she comes down before anyone looks */
   it('is one constant, shown on her page as a plain mailto link', () => {
     expect(TAKEDOWN).toBe('severian@exvanitas.ai');
-    expect(buddyPage(b, 'https://example.com/report').body).toContain('Write to <a href="mailto:severian@exvanitas.ai">severian@exvanitas.ai</a>, and she comes down while we look.');
+    expect(buddyPage(b, 'https://example.com/report').body).toContain('Write to <a href="mailto:severian@exvanitas.ai">severian@exvanitas.ai</a> and we\'ll look into it.');
   });
   it('left empty, her page has the report link alone', () => {
     const body = buddyPage(b, 'https://example.com/report', '').body;
-    expect(body).toContain('<a href="https://example.com/report">Report her</a>, and she comes down while we look.');
+    expect(body).toContain('<a href="https://example.com/report">Report her</a>.');
     expect(body).not.toContain('mailto:');
+  });
+  it('promises nothing it can\'t keep', () => {
+    for (const t of [TAKEDOWN, '']) expect(buddyPage(b, 'https://example.com/report', t).body).not.toMatch(/comes down|taken down|removed/);
   });
   it('once set, is named beside the report link, and must be an email address', () => {
     const body = buddyPage(b, 'https://example.com/report', 'takedown@example.com').body;
-    expect(body).toContain('Write to <a href="mailto:takedown@example.com">takedown@example.com</a>, and she comes down while we look.');
+    expect(body).toContain('Write to <a href="mailto:takedown@example.com">takedown@example.com</a> and we\'ll look into it.');
     expect(body).toContain('<a href="https://example.com/report">Report her</a>.');
     expect(() => buddyPage(b, 'x', 'not an address')).toThrow(/email/);
     expect(() => buddyPage(b, 'x', 'a@b.co"><script>')).toThrow(/email/);
@@ -81,20 +86,21 @@ describe('the takedown address', () => {
 });
 
 describe('the gallery in the build', () => {
-  it('a card, her page, and the file byte for byte, all on the site', async () => {
+  it.skipIf(!WEBP)('a card, her page, and the file byte for byte, all on the site', async () => {
     const out = path.join(tmp, 'one');
     const art = artWith('art-one', { 'gallery/olive.buddy': SAMPLE });
     const r = await buildSite({ out, art, version: '1.0.1', ga: '', noStage: true, gallery: [record()] });
     expect(r.gallery).toEqual(['olive']);
     const index = read(out, 'gallery/index.html');
     expect(index).toContain('<article class="win g-card" data-surface="olive">');
-    expect(index).toContain('href="/gallery/olive/Olive.buddy" download data-download="Olive.buddy"');
+    const download = `/gallery/olive/${sha(SAMPLE).slice(0, 8)}/Olive.buddy`;
+    expect(index).toContain(`href="${download}" download data-download="Olive.buddy"`);
     expect(index).toContain('data-call="/gallery/olive/art/buddy.json"');
-    expect(index).toMatch(/<img class="pose" src="\/gallery\/olive\/art\/[0-9a-f]{16}\.(png|webp)"/);
+    expect(index).toMatch(/<img class="pose" src="\/gallery\/olive\/art\/still-[0-9a-f]{16}\.webp"/);
     expect(index).toContain('src="/stage.js"');
     /* the first window's top is the page's top, not ground */
     expect(index).toContain('data-surface="intro" data-cut="top"');
-    expect(fs.readFileSync(path.join(out, 'gallery/olive/Olive.buddy')).equals(SAMPLE)).toBe(true);
+    expect(fs.readFileSync(path.join(out, download)).equals(SAMPLE)).toBe(true);
     const page = read(out, 'gallery/olive/index.html');
     expect(page).toContain('data-buddy="/gallery/olive/art/buddy.json"');
     expect(page).toContain(`<code>${sha(SAMPLE)}</code>`);
@@ -115,7 +121,7 @@ describe('the gallery in the build', () => {
     expect(read(out, 'sitemap.xml')).toContain('<loc>https://buddies.exvanitas.ai/gallery/olive/</loc>');
     expect(read(out, '.htaccess')).toMatch(/AddType application\/octet-stream \.buddy[\s\S]*<FilesMatch "\\\.buddy\$">\s*Header set Content-Disposition "attachment"/);
   });
-  it('a permission note shows on her page when the art isn\'t the uploader\'s', async () => {
+  it.skipIf(!WEBP)('a permission note shows on her page when the art isn\'t the uploader\'s', async () => {
     const out = path.join(tmp, 'perm');
     const art = artWith('art-perm', { 'gallery/olive.buddy': SAMPLE });
     await buildSite({ out, art, version: '1.0.1', ga: '', noStage: true, gallery: [record({ artNotMine: true, permission: 'The artist said yes, in writing.' })] });
@@ -147,9 +153,25 @@ describe('the gallery in the build', () => {
   it('stops when --art isn\'t a folder', async () => {
     await expect(buildSite({ out: path.join(tmp, 'no-art'), art: path.join(tmp, 'not-there'), version: '1.0.1', ga: '', noStage: true, gallery: [record()] })).rejects.toThrow(/--art: no folder/);
   });
-  it('--no-rumi leaves her card out too', async () => {
+  it.skipIf(!WEBP)('--no-rumi leaves her card out too', async () => {
     const art = artWith('art-rumi', { 'gallery/olive.buddy': SAMPLE });
     const r = await buildSite({ out: path.join(tmp, 'no-rumi'), art, rumi: false, version: '1.0.1', ga: '', noStage: true, gallery: [record({ slug: 'rumi' }), record()] });
     expect(r.gallery).toEqual(['olive']);
+  });
+  it.skipIf(!WEBP)('shows a name, artist and about that hold markup as text, on the card and on her page', async () => {
+    const name = '<i>Ol</i>ive & "Co"', f = JSON.parse(SAMPLE.toString('utf8'));
+    f.buddy.name = name;
+    const bytes = Buffer.from(JSON.stringify(f));
+    const out = path.join(tmp, 'markup');
+    const r = record({ name, bytes: bytes.length, sha256: sha(bytes), artist: { name: '<script>alert(1)</script>', link: 'https://example.com/a?x=1&y=2' }, about: '<img src=x onerror=alert(1)> & <b>bold</b>' });
+    await buildSite({ out, art: artWith('art-markup', { 'gallery/olive.buddy': bytes }), version: '1.0.1', ga: '', noStage: true, gallery: [r] });
+    for (const f of ['gallery/index.html', 'gallery/olive/index.html']) {
+      const html = read(out, f);
+      expect(html, f).toContain('&lt;i&gt;Ol&lt;/i&gt;ive &amp; &quot;Co&quot;');
+      expect(html, f).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+      expect(html, f).toContain('&lt;img src=x onerror=alert(1)&gt; &amp; &lt;b&gt;bold&lt;/b&gt;');
+      expect(html, f).toContain('href="https://example.com/a?x=1&amp;y=2"');
+      expect(html, f).not.toMatch(/<i>Ol|<script>alert|<img src=x|<b>bold/);
+    }
   });
 });

@@ -79,7 +79,7 @@ function card(b) {
 </article></li>`;
 }
 
-const takedownLine = () => TAKEDOWN ? ` Your art here without your say? Write to <a href="mailto:${esc(TAKEDOWN)}">${esc(TAKEDOWN)}</a>.` : '';
+const takedownLine = () => TAKEDOWN ? ` Your art here without your say? Write to <a href="mailto:${esc(TAKEDOWN)}">${esc(TAKEDOWN)}</a> and we'll look into it.` : '';
 const SHARE = () => `<article class="win g-share" id="share" data-surface="share">
   <div class="tb"><h2>Share your own</h2></div>
   <div class="wb">
@@ -154,8 +154,8 @@ export function buddyPage(b, report, takedown = TAKEDOWN) {
       <dt>SHA-256</dt><dd><code>${b.sha256}</code></dd>
     </dl>
     <p class="fine">${takedown
-      ? `Is this your art, shared without your say? Write to <a href="mailto:${esc(takedown)}">${esc(takedown)}</a>, and she comes down while we look. Something else wrong with her? <a href="${esc(report)}">Report her</a>.`
-      : `Is this your art, shared without your say? Or something else wrong with her? <a href="${esc(report)}">Report her</a>, and she comes down while we look.`}</p>
+      ? `Is this your art, shared without your say? Write to <a href="mailto:${esc(takedown)}">${esc(takedown)}</a> and we'll look into it. Something else wrong with her? <a href="${esc(report)}">Report her</a>.`
+      : `Is this your art, shared without your say? Or something else wrong with her? <a href="${esc(report)}">Report her</a>.`}</p>
   </div>
 </article>
 </main>`
