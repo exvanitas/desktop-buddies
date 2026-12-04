@@ -23,7 +23,7 @@ It writes `site/dist/`, for the root of one host: the landing page, `/gallery/` 
 The block at the top of `pages/base.css` names each colour: the wallpaper, its grid, the windows, the taskbar, the accent and the words. No words sit on the wallpaper itself, so it can take any colour. To try others in a build without editing the file, `--wall '#f26c24'` or `--colour <name>=<value>` (repeatable); only those names, and only plain colour values, are taken.
 
 ## The gallery
-Each record's file is read from `--art` at the path it names, never from the repo. A file that's missing leaves her out. A file that isn't the size and SHA-256 its record pins, or that fails the app's own checks (`packages/validate-buddy`), or whose buddy has another name, stops the build. Each one goes on the site three ways: her pictures under `/buddy/<slug>/` for the live buddy, stills of a few poses for her card and her page, and the file itself, byte for byte, at `/gallery/<slug>/<Name>.buddy`. The `.htaccess` serves `.buddy` files as downloads.
+Each record's file is read from `--art` at the path it names, never from the repo. A file that's missing leaves her out. A file that isn't the size and SHA-256 its record pins, or that fails the app's own checks (`packages/validate-buddy`), or whose buddy has another name, stops the build. Each one goes on the site three ways, all under `/gallery/<slug>/`, which nothing else writes to: her pictures and stills of a few poses in `art/`, for the live buddy, her card and her page, and the file itself, byte for byte, as `<Name>.buddy`. The `.htaccess` serves `.buddy` files as downloads.
 
 On `/gallery/` nobody is out at first: "Let her out" on a card brings her onto the page, where she walks on the cards. On her own page she's out from the start. With the analytics ID, a download is counted as a `file_download`.
 
@@ -32,6 +32,8 @@ On `/gallery/` nobody is out at first: "Let her out" on a card brings her onto t
 
 ## What isn't in the repo
 `--art <dir>` holds art that isn't committed: `rumi.buddy`, the buddy on the pages (format 2 or 3; each picture goes on the site once, by its hash, and loads when she first needs it), and `shots/*.webp`, the app's screenshots. Without them the page leaves her and the screenshots out. `--no-rumi` leaves her out even when she's there: no buddy on the page and no pictures of her poses, while the Rumi.buddy download stays.
+
+What the build reads from `--art` it reads only from inside it: a link anywhere on a file's path, or a path that resolves outside, stops the build before a byte is read. Every buddy it publishes, `rumi.buddy` included, goes through the app's own validator, and unpacking holds each picture to the reader's cap for one image and walks each pose's animated AVIF header against the app's caps (`packages/buddy-file`), before anything is written. The stage refuses an AVIF over the same cap before its decoder sees it. Every path the build writes is claimed once, so no part of the site can write over another's.
 
 ## Analytics
 `SITE_GA_ID=G-...` at build time, set by the deploy and never committed, adds Google Analytics: European time zones are asked first, ads signals are off, the footer says so, and `/privacy/` has the controls. Without it, nothing on the site is loaded from anywhere else.

@@ -10,6 +10,12 @@
    is. data-cut names edges that are never ground, wherever the window is (data-cut="top left"). */
 import type { Rectangle } from '@buddies/terrain';
 
+/* How tall she's drawn, at most, in CSS pixels above her feet: her size times her biggest pose's scale.
+   The band at the top of the page that isn't ground is the tallest buddy out.
+   With no size of her own she's the engine's 120 (create-pet.ts). */
+export const tallest = (b: { size?: number; poses?: Partial<Record<string, { scale?: number }>> }) =>
+  (b.size || 120) * Math.max(1, ...Object.values(b.poses || {}).map(p => p?.scale ?? 1));
+
 export type Edge = NonNullable<Rectangle['cut']>[number];
 const EDGES: Edge[] = ['top', 'bottom', 'left', 'right'];
 const edges = (s: string | undefined) => (s || '').split(/\s+/).filter((e): e is Edge => EDGES.includes(e as Edge));
@@ -24,7 +30,7 @@ export interface Where {
   fixed: boolean;
   /* how far the page is scrolled down */
   scrollY: number;
-  /* the tallest buddy that may come out, in CSS pixels: the band at the top of the page that isn't ground */
+  /* the tallest buddy out or loaded, drawn (tallest()): the band at the top of the page that isn't ground */
   reach: number;
 }
 

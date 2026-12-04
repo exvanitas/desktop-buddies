@@ -66,7 +66,11 @@ img { max-width: 100%; height: auto; }
 .win { position: relative; background: var(--window); border-radius: 12px; box-shadow: 0 16px 36px -12px rgba(var(--window-shadow), .45), 0 0 0 1px rgba(var(--window-shadow), .18); overflow: hidden; }
 .win.lift { z-index: 5; box-shadow: 0 26px 50px -14px rgba(var(--window-shadow), .55), 0 0 0 1px rgba(var(--window-shadow), .22); }
 .tb { display: flex; align-items: center; gap: 12px; height: 38px; padding: 0 14px; background: var(--window-bar); border-bottom: 1px solid var(--window-edge); font-size: .88rem; font-weight: 600; color: var(--ink-soft); user-select: none; }
-.tb span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tb span, .tb h2 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* a window's title that heads its section: a heading, looking like any title */
+.tb h2 { margin: 0; font: inherit; }
+/* words for a screen reader only */
+.vh { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 /* a window that drags (wide screens, with a mouse) shows a grip: the one mark on a title bar, and a true one */
 .draggable .tb { cursor: grab; touch-action: none; }
 .draggable .tb:active { cursor: grabbing; }
@@ -83,6 +87,7 @@ img { max-width: 100%; height: auto; }
 .taskbar .start { display: flex; align-items: center; gap: 8px; padding: 4px 10px 4px 6px; font: 600 1rem/1 var(--display); }
 .taskbar .start img { image-rendering: pixelated; display: block; width: 28px; height: 28px; }
 .taskbar :focus-visible { outline-color: var(--taskbar-ink); }
+.taskbar .ico { display: none; }
 .tray { margin-left: auto; display: flex; align-items: center; gap: 10px; color: var(--taskbar-ink); font-size: .82rem; padding-right: 6px; }
 .tray img { image-rendering: pixelated; width: 16px; height: 16px; }
 
@@ -102,5 +107,14 @@ img { max-width: 100%; height: auto; }
   .taskbar a:not(.start) { padding: 7px 8px; font-size: .85rem; }
   /* on a phone the taskbar steps aside while you read down, and comes back when you scroll up */
   .taskbar.away:not(:focus-within) { transform: translateY(100%); }
+}
+/* a narrow phone: GitHub and Discord become icons, their words kept for screen readers, so the bar fits 320 px */
+@media (max-width: 420px) {
+  .taskbar { gap: 2px; padding-left: 6px; padding-right: 6px; }
+  .taskbar a:not(.start) { padding: 7px 7px; }
+  .taskbar .start { padding: 4px 4px; }
+  .taskbar .iconic { justify-content: center; min-width: 40px; }
+  .taskbar .iconic .ico { display: block; }
+  .taskbar .iconic .lbl { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } .taskbar { transition: none; } }

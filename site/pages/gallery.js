@@ -14,15 +14,23 @@
   window.BuddyStage.start({ root: root, surfaces: '[data-surface]', buddy: first, size: innerWidth < 700 ? 104 : 140, copies: 1, max: 6 }).then(function (s) {
     if (!s) return;
     var calls = document.querySelectorAll('[data-call]'), home = document.getElementById('home'), tip = document.querySelector('.g-try');
+    /* Buttons are never disabled or hidden while they have focus, so a keyboard keeps its place: one that
+       can't act says so with aria-disabled, and Send them home hands focus to the first Let her out
+       before it goes. */
+    var full = function () { return s.count() >= s.max; };
     var update = function () {
-      if (home) home.hidden = !s.count();
-      calls.forEach(function (b) { b.disabled = s.count() >= s.max; });
+      calls.forEach(function (b) { b.setAttribute('aria-disabled', String(full())); });
+      if (!home) return;
+      if (!s.count() && document.activeElement === home && calls[0]) calls[0].focus();
+      home.hidden = !s.count();
     };
+    var busy = false;
     calls.forEach(function (b) {
       b.hidden = false;
       b.addEventListener('click', function () {
-        b.disabled = true;
-        s.bring(b.getAttribute('data-call')).then(update);
+        if (busy || full()) return;
+        busy = true;
+        s.bring(b.getAttribute('data-call')).then(function () { busy = false; update(); });
       });
     });
     if (tip) tip.hidden = false;

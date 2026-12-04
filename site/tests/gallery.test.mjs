@@ -20,6 +20,7 @@ const record = (over = {}) => ({
 });
 const artWith = (name, files) => {
   const art = path.join(tmp, name);
+  fs.mkdirSync(art, { recursive: true });
   for (const [f, bytes] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(art, f)), { recursive: true }); fs.writeFileSync(path.join(art, f), bytes); }
   return art;
 };
@@ -60,7 +61,7 @@ describe('the records', () => {
 });
 
 describe('the takedown address', () => {
-  const b = { ...record(), version: 2, poses: 18, data: '/buddy/olive/buddy.json', download: '/gallery/olive/Olive.buddy', still: null, stills: [] };
+  const b = { ...record(), version: 2, poses: 18, data: '/gallery/olive/art/buddy.json', download: '/gallery/olive/Olive.buddy', still: null, stills: [] };
   it('is one constant, shown on her page as a plain mailto link', () => {
     expect(TAKEDOWN).toBe('severian@exvanitas.ai');
     expect(buddyPage(b, 'https://example.com/report').body).toContain('Write to <a href="mailto:severian@exvanitas.ai">severian@exvanitas.ai</a>, and she comes down while we look.');
@@ -88,14 +89,14 @@ describe('the gallery in the build', () => {
     const index = read(out, 'gallery/index.html');
     expect(index).toContain('<article class="win g-card" data-surface="olive">');
     expect(index).toContain('href="/gallery/olive/Olive.buddy" download data-download="Olive.buddy"');
-    expect(index).toContain('data-call="/buddy/olive/buddy.json"');
-    expect(index).toMatch(/<img class="pose" src="\/buddy\/olive\/[0-9a-f]{16}\.(png|webp)"/);
+    expect(index).toContain('data-call="/gallery/olive/art/buddy.json"');
+    expect(index).toMatch(/<img class="pose" src="\/gallery\/olive\/art\/[0-9a-f]{16}\.(png|webp)"/);
     expect(index).toContain('src="/stage.js"');
     /* the first window's top is the page's top, not ground */
     expect(index).toContain('data-surface="intro" data-cut="top"');
     expect(fs.readFileSync(path.join(out, 'gallery/olive/Olive.buddy')).equals(SAMPLE)).toBe(true);
     const page = read(out, 'gallery/olive/index.html');
-    expect(page).toContain('data-buddy="/buddy/olive/buddy.json"');
+    expect(page).toContain('data-buddy="/gallery/olive/art/buddy.json"');
     expect(page).toContain(`<code>${sha(SAMPLE)}</code>`);
     expect(page).toContain('<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>');
     expect(page).toContain('for Desktop Buddies 1.0.0 or later');
@@ -142,6 +143,9 @@ describe('the gallery in the build', () => {
   it('stops on a file whose buddy isn\'t the one the record names', async () => {
     const art = artWith('art-name', { 'gallery/olive.buddy': SAMPLE });
     await expect(buildSite({ out: path.join(tmp, 'name'), art, version: '1.0.1', ga: '', noStage: true, gallery: [record({ name: 'Ivy' })] })).rejects.toThrow(/not Ivy/);
+  });
+  it('stops when --art isn\'t a folder', async () => {
+    await expect(buildSite({ out: path.join(tmp, 'no-art'), art: path.join(tmp, 'not-there'), version: '1.0.1', ga: '', noStage: true, gallery: [record()] })).rejects.toThrow(/--art: no folder/);
   });
   it('--no-rumi leaves her card out too', async () => {
     const art = artWith('art-rumi', { 'gallery/olive.buddy': SAMPLE });

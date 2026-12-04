@@ -16,7 +16,7 @@ export const TAKEDOWN = 'severian@exvanitas.ai';
 export const LICENCES = {
   'all-rights-reserved': { label: 'All rights reserved', note: 'Use her in Desktop Buddies. Copying or changing the art needs the artist\'s permission.' },
   'cc-by-4.0': { label: 'CC BY 4.0', link: 'https://creativecommons.org/licenses/by/4.0/', note: 'Share her and change her, crediting the artist.' },
-  'cc-by-nc-4.0': { label: 'CC BY-NC 4.0', link: 'https://creativecommons.org/licenses/by-nc/4.0/', note: 'Share her and change her, crediting the artist, but not for money.' },
+  'cc-by-nc-4.0': { label: 'CC BY-NC 4.0', link: 'https://creativecommons.org/licenses/by-nc/4.0/', note: 'Share her and change her, crediting the artist, for non-commercial use only: nothing mainly meant for commercial advantage or money.' },
   cc0: { label: 'CC0', link: 'https://creativecommons.org/publicdomain/zero/1.0/', note: 'No rights kept: do anything with her.' },
   mit: { label: 'MIT', link: `${REPO}/blob/main/LICENSE`, note: 'Drawn in code, and under the same licence as the code.' }
 };
@@ -43,7 +43,7 @@ export function checkRecords(list) {
     const a = r.artist;
     if (!a || typeof a.name !== 'string' || !a.name.trim() || Object.keys(a).some(k => k !== 'name' && k !== 'link')) throw new Error(`${where}: artist is { name, link }`);
     if (a.link !== undefined && !/^https:\/\/[^\s"<>]+$/.test(a.link)) throw new Error(`${where}: the artist's link is https only`);
-    if (!(r.licence in LICENCES)) throw new Error(`${where}: licence is one of ${Object.keys(LICENCES).join(', ')}`);
+    if (typeof r.licence !== 'string' || !Object.hasOwn(LICENCES, r.licence)) throw new Error(`${where}: licence is one of ${Object.keys(LICENCES).join(', ')}`);
     if (typeof r.artNotMine !== 'boolean') throw new Error(`${where}: artNotMine is true or false`);
     if (r.artNotMine && (typeof r.permission !== 'string' || !r.permission.trim())) throw new Error(`${where}: art that isn't the uploader's needs a permission note`);
     if (typeof r.about !== 'string' || !r.about.trim() || r.about.length > 300) throw new Error(`${where}: about, up to 300 characters`);
@@ -60,26 +60,28 @@ export const mb = bytes => bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${
 export const fileName = name => `${name.replace(/[^\w -]/g, '').trim().replace(/\s+/g, '-') || 'buddy'}.buddy`;
 const artistLink = a => a.link ? `<a href="${esc(a.link)}">${esc(a.name)}</a>` : esc(a.name);
 const licenceOf = r => { const l = LICENCES[r.licence]; return l.link ? `<a href="${esc(l.link)}">${esc(l.label)}</a>` : esc(l.label); };
+/* words for a screen reader only, after what the control shows */
+const vh = text => `<span class="vh">${esc(text)}</span>`;
 const still = (st, alt, cls) => st ? `<img class="${cls}" src="${esc(st.src)}"${st.w ? ` width="${st.w}" height="${st.h}"` : ''} alt="${esc(alt)}" loading="lazy" decoding="async">` : '';
 
 /* `b`: a record with what the build read from her file: { ...record, poses, needs, data, still, stills, download } */
 function card(b) {
   return `<li><article class="win g-card" data-surface="${esc(b.slug)}">
   <div class="tb"><span>${esc(fileName(b.name))}</span></div>
-  <a class="g-floor" href="/gallery/${b.slug}/" tabindex="-1" aria-hidden="true">${still(b.still, '', 'pose')}</a>
+  <div class="g-floor">${still(b.still, b.name, 'pose')}</div>
   <div class="wb">
     <h2><a href="/gallery/${b.slug}/">${esc(b.name)}</a></h2>
     <p class="by">By ${artistLink(b.artist)}</p>
     <p>${esc(b.about)}</p>
     <p class="facts">${b.poses} poses · ${mb(b.bytes)} · ${esc(LICENCES[b.licence].label)}</p>
-    <div class="cta"><a class="btn go sm" href="${b.download}" download data-download="${esc(fileName(b.name))}">Download</a><button class="btn sm" type="button" data-call="${b.data}" hidden>Let her out</button></div>
+    <div class="cta"><a class="btn go sm" href="${b.download}" download data-download="${esc(fileName(b.name))}">Download${vh(` ${b.name}`)}</a><button class="btn sm" type="button" data-call="${b.data}" hidden>Let her out${vh(`: ${b.name}`)}</button></div>
   </div>
 </article></li>`;
 }
 
 const takedownLine = () => TAKEDOWN ? ` Your art here without your say? Write to <a href="mailto:${esc(TAKEDOWN)}">${esc(TAKEDOWN)}</a>.` : '';
 const SHARE = () => `<article class="win g-share" id="share" data-surface="share">
-  <div class="tb"><span>Share your own</span></div>
+  <div class="tb"><h2>Share your own</h2></div>
   <div class="wb">
     <p>Made a buddy? Show her in <a href="${DISCORD}">the Discord</a>, in #desktop-buddies: export her from the Manager and post the file.</p>
     <p>The gallery is picked by hand for now. If you drew her and you'd like her here, say so in the Discord. A buddy gets in when the art is yours, or its artist has said yes.</p>
@@ -134,14 +136,14 @@ export function buddyPage(b, report, takedown = TAKEDOWN) {
       <h1>${esc(b.name)}</h1>
       <p class="by">By ${artistLink(b.artist)}</p>
       <p>${esc(b.about)}</p>
-      <div class="cta"><a class="btn go" href="${b.download}" download data-download="${esc(fileName(b.name))}">Download ${esc(b.name)}</a><button class="btn" type="button" data-call="${b.data}" hidden>Let another out</button><button class="btn" type="button" id="home" hidden>Send them home</button></div>
+      <div class="cta"><a class="btn go" href="${b.download}" download data-download="${esc(fileName(b.name))}">Download ${esc(b.name)}</a><button class="btn" type="button" data-call="${b.data}" hidden>Let another out${vh(`: ${b.name}`)}</button><button class="btn" type="button" id="home" hidden>Send them home</button></div>
       <p class="fine">${esc(fileName(b.name))}, ${mb(b.bytes)}, for Desktop Buddies ${needs(b.version)} or later. In the Manager, choose Import, or drag her in.</p>
     </div>
   </div>
   ${strip ? `<p class="poses">${strip}</p>` : ''}
 </article>
 <article class="win g-facts" data-surface="facts">
-  <div class="tb"><span>About this file</span></div>
+  <div class="tb"><h2>About this file</h2></div>
   <div class="wb">
     <dl>
       <dt>Art</dt><dd>${artistLink(b.artist)}</dd>

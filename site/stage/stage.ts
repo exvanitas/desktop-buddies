@@ -7,7 +7,8 @@
 import { createSim, type BuddyData, type Chatter } from '@buddies/engine';
 import { createTerrain } from '@buddies/terrain';
 import { createView } from '@buddies/view';
-import { surfaceRects } from './surfaces';
+import { LIMIT } from '@buddies/buddy-file';
+import { surfaceRects, tallest } from './surfaces';
 
 export interface StageOptions {
   /* the layer buddies are drawn on, and the bounds of their world: fixed over the page, or a box in it */
@@ -44,8 +45,8 @@ export async function start(o: StageOptions) {
   if (o.buddy && !buddy) return null;
   const root = o.root;
 
-  /* the tallest buddy out or loaded: a window top within her height of the page's top isn't ground */
-  let reach = o.size ?? buddy?.size ?? 150;
+  /* the tallest buddy out, as drawn: a window top within her height of the page's top isn't ground */
+  let reach = buddy ? tallest(buddy) : o.size ?? 150;
   const fixed = getComputedStyle(root).position === 'fixed';
   const rects = () => surfaceRects(
     [...root.ownerDocument.querySelectorAll<HTMLElement>(o.surfaces)].map(el => ({ id: el.dataset.surface, box: el.getBoundingClientRect(), cut: el.dataset.cut, ground: el.dataset.ground })),
@@ -60,7 +61,15 @@ export async function start(o: StageOptions) {
   const broken = new Set<string>();
   const view = createView({
     root, input: sim.input, viewport: PAGE,
-    avif: async src => new Uint8Array(await (await fetch(src, { credentials: 'omit' })).arrayBuffer()),
+    /* an AVIF over the reader's cap for one image is refused before a byte of it is decoded; the view
+       then walks its header against the same caps the app uses (avifHeader) before its decoder sees it */
+    avif: async src => {
+      const res = await fetch(src, { credentials: 'omit' });
+      if (!res.ok || Number(res.headers.get('content-length') || 0) > LIMIT.image) throw new Error(`${src}: not served, or over ${LIMIT.image} bytes`);
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      if (bytes.length > LIMIT.image) throw new Error(`${src}: over ${LIMIT.image} bytes`);
+      return bytes;
+    },
     broken: src => { broken.add(src); sync(); }
   });
   const playable = (b: BuddyData): BuddyData => !broken.size ? b
@@ -88,7 +97,7 @@ export async function start(o: StageOptions) {
   function sync() { sim.sync({ pets: pets.map(playable), chatter: o.chatter ?? 'low', names: o.names ?? false, bubbles: true }); }
   const add = (b: Omit<BuddyData, 'id'> | null) => {
     if (!b || pets.length >= max) return false;
-    if ((b.size ?? 0) > reach) { reach = b.size!; sim.setRects(rects()); }
+    if (tallest(b) > reach) { reach = tallest(b); sim.setRects(rects()); }
     pets = [...pets, { ...b, id: uid() }]; sync(); return true;
   };
   /* another copy of the page's own buddy */

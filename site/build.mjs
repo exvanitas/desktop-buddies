@@ -154,13 +154,21 @@ function headMeta(o, page) {
   ].join('\n');
 }
 
-/* The taskbar, on every page: the site's links, and a clock in the tray. */
+/* Small line icons for the taskbar's off-site links, drawn here: on a narrow phone they stand in for
+   the words, which stay for screen readers. */
+const ICON = {
+  code: '<path d="M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/>',
+  chat: '<path d="M4 5h16v11H9l-5 4z"/><path d="M9 10.5h.01M12 10.5h.01M15 10.5h.01"/>'
+};
+const icon = name => `<svg class="ico" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICON[name]}</svg>`;
+
+/* The taskbar, on every page: the site's links, and a clock in the tray. It fits a 320 px phone. */
 function taskbar(o, here) {
   const l = links(o.version);
-  const a = (href, text, key) => `<a href="${href}"${key && key === here ? ' aria-current="page"' : ''}>${text}</a>`;
+  const a = (href, text, key, ico) => `<a href="${href}"${key && key === here ? ' aria-current="page"' : ''}${ico ? ` class="iconic" title="${text}"` : ''}>${ico ? `${icon(ico)}<span class="lbl">${text}</span>` : text}</a>`;
   return `<nav class="taskbar" aria-label="Site">
   <a class="start" href="/"><img src="/mark-64.png" width="28" height="28" alt=""><span>Desktop Buddies</span></a>
-  ${a('/#download', 'Download')}${a('/gallery/', 'Gallery', 'gallery')}${a('/docs/', 'Docs', 'docs')}${a(l.repo, 'GitHub')}${a(l.discord, 'Discord')}
+  ${a('/#download', 'Download')}${a('/gallery/', 'Gallery', 'gallery')}${a('/docs/', 'Docs', 'docs')}${a(l.repo, 'GitHub', '', 'code')}${a(l.discord, 'Discord', '', 'chat')}
   <span class="tray"><img src="/favicon-32.png" width="16" height="16" alt=""><time id="clock"></time></span>
 </nav>`;
 }
@@ -191,30 +199,102 @@ ${taskbar(o, page.here)}
 /* ---------- Rumi, and any buddy file, as the site's files ---------- */
 
 const MIME = { 'image/webp': '.webp', 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/avif': '.avif' };
-/* Each picture once, named by its hash, under /buddy/<name>/; her JSON points at them. Only pictures
-   in a known type are taken, and the prompt kit is left out. */
-export function unpackBuddy(text, dir, at) {
+/* The reader's own rules, from packages/buddy-file and packages/validate-buddy, so the app, the
+   validator, the build and the stage hold a buddy to one set of caps: LIMIT (what the reader takes),
+   CAPS (what the validator checks), avifHeader (the walk in front of every AVIF decoder), validate. */
+let rules = null;
+export function fileRules() {
+  rules ||= (async () => {
+    const { load } = await import(path.join(REPO, 'packages/validate-buddy/bin/bundle.mjs'));
+    const [bf, vb] = await Promise.all([load(path.join(REPO, 'packages/buddy-file/src/index.ts')), load(path.join(REPO, 'packages/validate-buddy/src/index.ts'))]);
+    return { avifHeader: bf.avifHeader, AvifProblem: bf.AvifProblem, CAPS: bf.CAPS, LIMIT: bf.LIMIT, validate: vb.validate };
+  })();
+  return rules;
+}
+/* A .buddy the site will publish, through the app's own validator: every picture's header, every AVIF's
+   walk, the pixel budget. `what` names it in the error. */
+export function checkBuddy(r, bytes, what) {
+  const report = r.validate(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.length));
+  if (!report.ok) throw new Error(`${what} fails the buddy checks: ${report.problems.slice(0, 3).map(p => `${p.where ? p.where + ': ' : ''}${p.message}`).join('; ')}`);
+}
+
+/* Each picture once, named by its hash, in `dir` (served at `at`); her JSON points at them. Only pictures
+   in a known type are taken, and the prompt kit is left out. Every picture is held to the reader's cap
+   for one image, and every pose's animation to the AVIF walk a page does before it decodes: the size,
+   the picture count it says, the pixel budget. All of it is checked before anything is written. */
+export function unpackBuddy(text, dir, at, r) {
+  if (!r) throw new Error('unpackBuddy needs the reader\'s rules: await fileRules()');
+  if (text.length > r.CAPS.file) throw new Error(`a buddy file over ${r.CAPS.file} bytes`);
   const file = JSON.parse(text);
   if (file?.app !== 'desktop-buddies' || ![1, 2, 3].includes(file.version) || !file.buddy) throw new Error('not a Desktop Buddies file this build knows');
   const { kit, ...b } = file.buddy;
-  const seen = new Map();
+  const seen = new Map(), files = new Map();
   let bytes = 0;
-  const put = src => {
-    const m = /^data:([a-z/]+);base64,([A-Za-z0-9+/=]+)$/.exec(src || '');
-    if (!m || !MIME[m[1]]) throw new Error(`a picture that isn't a known image: ${String(src).slice(0, 40)}`);
+  const put = (src, where, pictures) => {
+    if (typeof src !== 'string' || src.length > r.LIMIT.image) throw new Error(`${where}: a picture bigger than ${r.LIMIT.image} bytes, the most one image may be`);
+    const m = /^data:([a-z/]+);base64,([A-Za-z0-9+/=]+)$/.exec(src);
+    if (!m || !MIME[m[1]]) throw new Error(`${where}: a picture that isn't a known image: ${src.slice(0, 40)}`);
     if (seen.has(src)) return seen.get(src);
     const buf = Buffer.from(m[2], 'base64');
+    if (pictures !== undefined) {
+      let h;
+      try { h = r.avifHeader(new Uint8Array(buf.buffer, buf.byteOffset, buf.length)); }
+      catch (e) { throw new Error(`${where}: not an animated AVIF the app can play: ${e instanceof Error ? e.message : e}`); }
+      if (h.frames !== pictures) throw new Error(`${where}: says ${pictures} pictures but holds ${h.frames}`);
+    }
     const name = createHash('sha256').update(buf).digest('hex').slice(0, 16) + MIME[m[1]];
-    fs.writeFileSync(path.join(dir, name), buf); bytes += buf.length;
+    files.set(name, buf); bytes += buf.length;
     const url = `${at}/${name}`; seen.set(src, url); return url;
   };
-  fs.mkdirSync(dir, { recursive: true });
-  b.base = { ...b.base, src: put(b.base.src) };
+  b.base = { ...b.base, src: put(b.base?.src, 'main image') };
   for (const [k, p] of Object.entries(b.poses || {})) {
-    b.poses[k] = { ...p, frames: p.frames.map(f => f.src === undefined || f.at !== undefined ? f : { ...f, src: put(f.src) }), ...(p.anim ? { anim: { ...p.anim, src: put(p.anim.src) } } : {}) };
+    b.poses[k] = { ...p, frames: p.frames.map((f, i) => f.src === undefined || f.at !== undefined ? f : { ...f, src: put(f.src, `${k} frame ${i + 1}`) }), ...(p.anim ? { anim: { ...p.anim, src: put(p.anim.src, `${k} animation`, p.anim.n) } } : {}) };
   }
+  fs.mkdirSync(dir, { recursive: true });
+  for (const [name, buf] of files) fs.writeFileSync(path.join(dir, name), buf);
   fs.writeFileSync(path.join(dir, 'buddy.json'), JSON.stringify(b));
   return { buddy: b, pictures: seen.size, bytes };
+}
+
+/* ---------- what the build reads and writes ---------- */
+
+/* A file in --art, by its path inside it, or null if it isn't there. Read only from inside --art: a
+   link anywhere on the way, or a path that resolves outside it, stops the build before a byte is read. */
+export function readArt(art, rel) {
+  const root = fs.realpathSync(art);
+  let at = root;
+  for (const part of rel.split('/')) {
+    if (!part || part === '.' || part === '..') throw new Error(`--art: ${rel} isn't a plain path inside it`);
+    at = path.join(at, part);
+    let st;
+    try { st = fs.lstatSync(at); } catch (e) { if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return null; throw e; }
+    if (st.isSymbolicLink()) throw new Error(`--art: ${path.relative(root, at)} is a link; the build reads only files inside --art`);
+  }
+  const real = fs.realpathSync(at);
+  if (!real.startsWith(root + path.sep) || !fs.lstatSync(real).isFile()) throw new Error(`--art: ${rel} isn't a file inside --art`);
+  return fs.readFileSync(real);
+}
+/* The names in a folder of --art, read the same way: [] if it isn't there. */
+function listArt(art, rel) {
+  const root = fs.realpathSync(art), at = path.join(root, rel);
+  let st;
+  try { st = fs.lstatSync(at); } catch (e) { if (e.code === 'ENOENT') return []; throw e; }
+  if (st.isSymbolicLink()) throw new Error(`--art: ${rel} is a link; the build reads only files inside --art`);
+  return st.isDirectory() ? fs.readdirSync(at) : [];
+}
+
+/* Every path the build writes is claimed once, by what writes it: a file, or a folder ending in /. A path
+   claimed twice, or a file inside a folder another part claimed, stops the build, so no part of the site
+   can write over another's. */
+export function claimer() {
+  const held = new Map();
+  return (rel, who) => {
+    for (const [p, w] of held) {
+      if (p === rel || (p.endsWith('/') && rel.startsWith(p)) || (rel.endsWith('/') && p.startsWith(rel))) throw new Error(`the build would write ${rel} for ${who}, over ${p} for ${w}`);
+    }
+    held.set(rel, who);
+    return rel;
+  };
 }
 
 /* ---------- her poses as still pictures, for the page ---------- */
@@ -408,41 +488,47 @@ export async function buildSite(opt = {}) {
   const version = opt.version || repoVersion();
   const ga = gaId(opt.ga);
   const art = opt.art ? path.resolve(opt.art) : null;
+  if (art && !fs.statSync(art, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`--art: no folder at ${art}`);
   fs.rmSync(out, { recursive: true, force: true });
   fs.mkdirSync(out, { recursive: true });
-  const copy = (from, to) => { fs.mkdirSync(path.dirname(path.join(out, to)), { recursive: true }); fs.copyFileSync(from, path.join(out, to)); };
+  const claim = claimer();
+  const write = (rel, data, who) => { claim(rel, who); fs.mkdirSync(path.dirname(path.join(out, rel)), { recursive: true }); fs.writeFileSync(path.join(out, rel), data); };
+  const copy = (from, to) => write(to, fs.readFileSync(from), 'the site');
 
   for (const f of fs.readdirSync(path.join(SITE, 'assets'))) copy(path.join(SITE, 'assets', f), f);
   for (const f of ['dynapuff.woff2', 'lexend.woff2', 'dynapuff-OFL.txt', 'lexend-OFL.txt']) copy(path.join(REPO, 'packages/peel/fonts', f), `fonts/${f}`);
   for (const f of ['nunito.woff2', 'nunito-OFL.txt']) if (fs.existsSync(path.join(REPO, 'apps/maker/src/fonts', f))) copy(path.join(REPO, 'apps/maker/src/fonts', f), `fonts/${f}`);
   for (const f of ['docs.css', 'landing.css', 'landing.js', 'desk.js', 'gallery.css', 'gallery.js']) copy(path.join(SITE, 'pages', f), f);
   const baseCss = withColours(fs.readFileSync(path.join(SITE, 'pages', 'base.css'), 'utf8'), opt.colours);
-  fs.writeFileSync(path.join(out, 'base.css'), baseCss);
   /* the view's own rules for buddies, without its page-wide ones */
   const viewCss = fs.readFileSync(path.join(REPO, 'packages/view/src/view.css'), 'utf8');
   const cut = viewCss.indexOf('/* ---------- buddies');
   if (cut < 0) throw new Error("view.css lost its buddies marker");
-  fs.appendFileSync(path.join(out, 'base.css'), `\n/* packages/view/src/view.css, its buddies */\n${viewCss.slice(cut)}`);
+  write('base.css', `${baseCss}\n/* packages/view/src/view.css, its buddies */\n${viewCss.slice(cut)}`, 'the site');
 
+  const reader = art ? await fileRules() : null;
   let buddy = null;
-  const rumi = art && path.join(art, 'rumi.buddy');
-  if (opt.rumi !== false && rumi && fs.existsSync(rumi)) buddy = unpackBuddy(fs.readFileSync(rumi, 'utf8'), path.join(out, 'buddy/rumi'), '/buddy/rumi').buddy;
+  const rumi = art && opt.rumi !== false ? readArt(art, 'rumi.buddy') : null;
+  if (rumi) {
+    checkBuddy(reader, rumi, 'rumi.buddy');
+    buddy = unpackBuddy(rumi.toString('utf8'), path.join(out, claim('buddy/rumi/', 'the landing page\'s Rumi')), '/buddy/rumi', reader).buddy;
+  }
   const shots = new Set();
-  if (art && fs.existsSync(path.join(art, 'shots'))) for (const f of fs.readdirSync(path.join(art, 'shots'))) if (f.endsWith('.webp')) { copy(path.join(art, 'shots', f), `shots/${f}`); shots.add(f.slice(0, -5)); }
+  if (art) for (const f of listArt(art, 'shots')) if (/^[\w-]+\.webp$/.test(f)) { write(`shots/${f}`, readArt(art, `shots/${f}`), 'the shots'); shots.add(f.slice(0, -5)); }
   const stills = buddy ? poseStills(buddy, poseSlots(fs.readFileSync(path.join(SITE, 'pages', 'landing.html'), 'utf8')), path.join(out, 'buddy/rumi'), '/buddy/rumi', opt.python) : {};
-  const gallery = await galleryBuddies(opt, art, out);
-  if ((buddy || gallery.length) && !opt.noStage) await stageScript(path.join(out, 'stage.js'));
+  const gallery = await galleryBuddies(opt, art, out, reader, claim, write);
+  if ((buddy || gallery.length) && !opt.noStage) await stageScript(path.join(out, claim('stage.js', 'the stage')));
 
   const o = { origin, version, ga, buddy, shots, stills, wall: colourKnobs(baseCss).wall };
   const words = content({ version, rumi: Boolean(buddy) });
   const pages = { 'index.html': landing(o, words), 'gallery/index.html': documentOf(o, galleryIndex(gallery)), 'docs/index.html': docsHome(o), 'privacy/index.html': privacyPage(o), '404.html': notFound(o) };
   for (const b of gallery) pages[`gallery/${b.slug}/index.html`] = documentOf(o, buddyPage(b, reportLink(b)));
   for (const d of DOCS) pages[`docs/${d.slug}/index.html`] = docPage(o, d);
-  for (const [f, html] of Object.entries(pages)) { fs.mkdirSync(path.dirname(path.join(out, f)), { recursive: true }); fs.writeFileSync(path.join(out, f), html); }
+  for (const [f, html] of Object.entries(pages)) write(f, html, 'a page');
   const urls = Object.keys(pages).filter(f => f !== '404.html').map(f => `${origin}/${f.replace(/index\.html$/, '')}`);
-  fs.writeFileSync(path.join(out, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map(u => `  <url><loc>${esc(u)}</loc></url>`).join('\n')}\n</urlset>\n`);
-  fs.writeFileSync(path.join(out, 'robots.txt'), `User-agent: *\nAllow: /\nSitemap: ${origin}/sitemap.xml\n`);
-  fs.writeFileSync(path.join(out, '.htaccess'), htaccess(new URL(origin).host, ga));
+  write('sitemap.xml', `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map(u => `  <url><loc>${esc(u)}</loc></url>`).join('\n')}\n</urlset>\n`, 'the site');
+  write('robots.txt', `User-agent: *\nAllow: /\nSitemap: ${origin}/sitemap.xml\n`, 'the site');
+  write('.htaccess', htaccess(new URL(origin).host, ga), 'the site');
   return { out, pages, origin, buddy: Boolean(buddy), shots: [...shots], gallery: gallery.map(b => b.slug) };
 }
 
@@ -452,32 +538,28 @@ export async function buildSite(opt = {}) {
 const STRIP = ['sit', 'dance', 'eat', 'sleep'];
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
-/* Each record whose file is in --art: checked against the size and SHA-256 it pins, then by the app's own
-   validator, then unpacked like Rumi (/buddy/<slug>/), with stills of her card's pose and her page's poses,
-   and the file itself copied byte for byte to /gallery/<slug>/<Name>.buddy for the download.
+/* Each record whose file is in --art: read only from inside it, checked against the size and SHA-256 it
+   pins, then by the app's own validator, then unpacked in her own folder, /gallery/<slug>/art/, which
+   nothing else on the site writes to, with stills of her card's pose and her page's poses, and the file
+   itself copied byte for byte to /gallery/<slug>/<Name>.buddy for the download.
    `opt.gallery` stands in for buddies.json (tests). */
-export async function galleryBuddies(opt, art, out) {
+export async function galleryBuddies(opt, art, out, reader, claim, write) {
   const records = checkRecords(opt.gallery ?? JSON.parse(fs.readFileSync(path.join(SITE, 'gallery', 'buddies.json'), 'utf8')));
   const list = [];
-  let validate = null;
   for (const r of records) {
     if (!art || (r.slug === 'rumi' && opt.rumi === false)) continue;
-    const from = path.join(art, r.file);
-    if (!fs.existsSync(from)) continue;
-    const bytes = fs.readFileSync(from);
+    const bytes = readArt(art, r.file);
+    if (!bytes) continue;
     if (bytes.length !== r.bytes || sha256(bytes) !== r.sha256) throw new Error(`gallery: ${r.file} isn't the file ${r.slug}'s record approves (${bytes.length} bytes, sha256 ${sha256(bytes)}). Update the record only for a file that's been checked.`);
-    validate ||= (await import(path.join(REPO, 'packages/validate-buddy/bin/bundle.mjs')).then(m => m.load(path.join(REPO, 'packages/validate-buddy/src/index.ts')))).validate;
-    const report = validate(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.length));
-    if (!report.ok) throw new Error(`gallery: ${r.file} fails the buddy checks: ${report.problems.slice(0, 3).map(p => p.message).join('; ')}`);
+    checkBuddy(reader, bytes, `gallery: ${r.file}`);
     const text = bytes.toString('utf8'), file = JSON.parse(text);
     if (file.buddy?.name !== r.name) throw new Error(`gallery: ${r.file} is ${JSON.stringify(file.buddy?.name)}, not ${r.name}`);
-    const at = `/buddy/${r.slug}`, dir = path.join(out, 'buddy', r.slug);
-    const { buddy: b } = unpackBuddy(text, dir, at);
+    const at = `/gallery/${r.slug}/art`, dir = path.join(out, claim(`gallery/${r.slug}/art/`, `${r.slug}'s pictures`));
+    const { buddy: b } = unpackBuddy(text, dir, at, reader);
     const pose = r.pose || 'stand';
     const st = poseStills(b, [...new Set([pose, 'stand', ...STRIP])], dir, at, opt.python);
     const download = `/gallery/${r.slug}/${fileName(r.name)}`;
-    fs.mkdirSync(path.join(out, 'gallery', r.slug), { recursive: true });
-    fs.writeFileSync(path.join(out, download), bytes);
+    write(download.slice(1), bytes, `${r.slug}'s download`);
     list.push({
       ...r, version: file.version, poses: Object.keys(b.poses || {}).length, data: `${at}/buddy.json`, download,
       still: st[pose] || st.stand, stills: STRIP.filter(k => k !== pose && st[k]).map(k => ({ key: k, still: st[k] }))

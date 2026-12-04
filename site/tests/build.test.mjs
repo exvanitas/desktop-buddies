@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { buildSite, colourKnobs, csp, docLink, DOCS, gaId, heldFrame, poseSlots, poseStills, unpackBuddy, withColours } from '../build.mjs';
+import { buildSite, colourKnobs, csp, docLink, DOCS, fileRules, gaId, heldFrame, poseSlots, poseStills, unpackBuddy, withColours } from '../build.mjs';
 import { render, slug } from '../md.mjs';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'site-test-'));
@@ -137,20 +137,22 @@ describe('the build', () => {
 
 describe('a buddy as the site\'s files', () => {
   const png = 'data:image/png;base64,' + Buffer.from('fake png').toString('base64');
-  it('keeps each picture once, by hash, and leaves the prompt kit out', () => {
+  it('keeps each picture once, by hash, and leaves the prompt kit out', async () => {
     const dir = path.join(tmp, 'buddy');
     const file = { app: 'desktop-buddies', version: 2, buddy: { name: 'T', kit: { appearance: 'x' }, base: { src: png, bb: {} }, poses: { walk: { frames: [{ src: png, bb: {} }, { src: png, bb: {} }] } } } };
-    const r = unpackBuddy(JSON.stringify(file), dir, '/buddy/t');
+    const r = unpackBuddy(JSON.stringify(file), dir, '/buddy/t', await fileRules());
     expect(r.pictures).toBe(1);
     const json = JSON.parse(read(dir, 'buddy.json'));
     expect(json.kit).toBeUndefined();
     expect(json.base.src).toMatch(/^\/buddy\/t\/[0-9a-f]{16}\.png$/);
     expect(json.poses.walk.frames[1].src).toBe(json.base.src);
   });
-  it('refuses a file that is not a buddy, or a picture that is not an image', () => {
-    expect(() => unpackBuddy('{"app":"x"}', path.join(tmp, 'b2'), '/b')).toThrow();
+  it('refuses a file that is not a buddy, or a picture that is not an image', async () => {
+    const rules = await fileRules();
+    expect(() => unpackBuddy('{"app":"x"}', path.join(tmp, 'b2'), '/b', rules)).toThrow(/not a Desktop Buddies file/);
     const bad = { app: 'desktop-buddies', version: 2, buddy: { base: { src: 'data:image/svg+xml;base64,PHN2Zz4=' }, poses: {} } };
-    expect(() => unpackBuddy(JSON.stringify(bad), path.join(tmp, 'b3'), '/b')).toThrow();
+    expect(() => unpackBuddy(JSON.stringify(bad), path.join(tmp, 'b3'), '/b', rules)).toThrow(/known image/);
+    expect(() => unpackBuddy(JSON.stringify(bad), path.join(tmp, 'b4'), '/b')).toThrow(/rules/);
   });
 });
 
@@ -178,16 +180,16 @@ describe('the colours', () => {
 });
 
 describe('Rumi on the page, or not', () => {
-  const png = 'data:image/png;base64,' + Buffer.from('fake png').toString('base64');
+  /* a clean buddy, through the app's checks like any the site publishes: the repo's sample */
   const art = path.join(tmp, 'art');
   fs.mkdirSync(art, { recursive: true });
-  fs.writeFileSync(path.join(art, 'rumi.buddy'), JSON.stringify({ app: 'desktop-buddies', version: 2, buddy: { name: 'Rumi', base: { src: png, bb: {} }, poses: { wave: { frames: [{ src: png, bb: {} }] } } } }));
+  fs.copyFileSync(path.join(import.meta.dirname, '..', '..', 'packages/test-support/fixtures/sample.json'), path.join(art, 'rumi.buddy'));
   it('with her: her picture in her window and the stage script', async () => {
     const out = path.join(tmp, 'rumi');
     const r = await buildSite({ out, art, version: '1.0.1', ga: '', noStage: true, gallery: [] });
     expect(r.buddy).toBe(true);
     const index = read(out, 'index.html');
-    expect(index).toMatch(/<img class="pose pose-wave" src="\/buddy\/rumi\/[0-9a-f]{16}\.png" alt="Rumi waving"/);
+    expect(index).toMatch(/<img class="pose pose-wave" src="\/buddy\/rumi\/[0-9a-f]{16}\.(png|webp)" alt="Rumi waving"/);
     expect(index).toContain('data-buddy="/buddy/rumi/buddy.json"');
     expect(index).toContain('src="/stage.js"');
     /* the hero's top is the page's top: not ground, or she stands there half off the screen */
