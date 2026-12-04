@@ -53,11 +53,13 @@ function clear(k: Corner, m: Point, rot: number, s: number, ends: [Point, number
   const over = (n: Point, c: Point, r: number, z = size) => Math.max(0, past(n, k.pivot, c, r, z));
   const allow = (n: Point) => over(n, c0, r0, size0) * (1 - s) + over(n, c1, r1) * s;
   const push = (n: Point, by: number) => { if (by > 0) { out.x += n.x * by; out.y += n.y * by; } };
-  if (k.inner) { for (const n of [k.na, k.nb]) push(n, over(n, out, rot) - allow(n)); return out; }
+  /* her box as drawn at this point of the move: the start's size at the start, the end's at the end */
+  const now = { w: size0.w + (size.w - size0.w) * s, h: size0.h + (size.h - size0.h) * s, k: size.k };
+  if (k.inner) { for (const n of [k.na, k.nb]) push(n, over(n, out, rot, now) - allow(n)); return out; }
   /* Out of both by the depth she's in the lesser: never switching from one surface to the other, so
      her drawing doesn't jump where the two meet. */
   const both = (c: Point, r: number) => Math.min(over(k.na, c, r), over(k.nb, c, r)), room = Math.min(over(k.na, c0, r0, size0), over(k.nb, c0, r0, size0)) * (1 - s) + both(c1, r1) * s;
-  const by = both(out, rot) - room;
+  const by = Math.min(over(k.na, out, rot, now), over(k.nb, out, rot, now)) - room;
   push(k.na, by); push(k.nb, by);
   return out;
 }

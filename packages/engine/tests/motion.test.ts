@@ -537,8 +537,9 @@ test('leaving a wall or the ceiling for the air, she turns upright a little each
     for (let i = 0; i < 30; i++) { w.frame(); const b = box(pet); turn = Math.max(turn, step(last, b).turn); dig = Math.max(dig, line(b)); last = b; }
     assert.strictEqual(pet.P.surf, 'air', name);
     assert.ok(turn <= ROUND.turn, `${name}: turned ${turn.toFixed(1)} degrees in a tick`);
-    /* her flight stretches her a little taller than she was on it, so a pixel of give */
-    assert.ok(dig <= Math.max(was, 0) + 1, `${name}: drawn ${dig.toFixed(1)} px into what she left`);
+    /* her flight stretches her a little taller than she was on it, and the start of the move is kept clear at the
+       size she was drawn there, so two pixels of give */
+    assert.ok(dig <= Math.max(was, 0) + 2, `${name}: drawn ${dig.toFixed(1)} px into what she left`);
   };
   const onWall = (w: TestWorld, pet: Pet) => { stand(w, pet, surface(w, 's', 'wall', -1), 500); pet.go('wall'); pet.P.dur = 1e9; };
   run('dropped off a wall', onWall, pet => pet.act('drop'), b => b.x1 - 1600);
