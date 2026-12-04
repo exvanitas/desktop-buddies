@@ -42,3 +42,7 @@ jobs:
         if: ${{ !cancelled() }}
       - run: pnpm test:maker-view
         if: ${{ !cancelled() }}
+      - run: python3 -m venv "$RUNNER_TEMP/site-py" && "$RUNNER_TEMP/site-py/bin/pip" install --quiet pillow==13.0.0
+        if: ${{ !cancelled() }}
+      - run: SITE_PYTHON="$RUNNER_TEMP/site-py/bin/python" pnpm test:site-browser
+        if: ${{ !cancelled() }}

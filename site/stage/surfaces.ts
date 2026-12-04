@@ -10,11 +10,16 @@
    is. data-cut names edges that are never ground, wherever the window is (data-cut="top left"). */
 import type { Rectangle } from '@buddies/terrain';
 
-/* How tall she's drawn, at most, in CSS pixels above her feet: her size times her biggest pose's scale.
-   The band at the top of the page that isn't ground is the tallest buddy out.
-   With no size of her own she's the engine's 120 (create-pet.ts). */
-export const tallest = (b: { size?: number; poses?: Partial<Record<string, { scale?: number }>> }) =>
-  (b.size || 120) * Math.max(1, ...Object.values(b.poses || {}).map(p => p?.scale ?? 1));
+/* How tall she's drawn, at most, in CSS pixels above her feet: her size times her biggest pose's scale,
+   plus her lift off a floor (a share of her size, look.ts) when it raises her. The band at the top of the
+   screen that isn't ground is the tallest buddy out. With no size of her own she's the engine's 120
+   (create-pet.ts). */
+export const tallest = (b: { size?: number; lift?: { floor?: number }; poses?: Partial<Record<string, { scale?: number }>> }) =>
+  (b.size || 120) * (Math.max(1, ...Object.values(b.poses || {}).map(p => p?.scale ?? 1)) + Math.max(0, b.lift?.floor ?? 0));
+
+/* The band at the top of the screen that isn't ground: the tallest of the buddies out, or `empty` when
+   nobody is. It follows who's out, so it shrinks when a tall buddy goes home. */
+export const band = (out: Parameters<typeof tallest>[0][], empty: number) => out.length ? Math.max(...out.map(tallest)) : empty;
 
 export type Edge = NonNullable<Rectangle['cut']>[number];
 const EDGES: Edge[] = ['top', 'bottom', 'left', 'right'];

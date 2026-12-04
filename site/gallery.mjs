@@ -62,7 +62,8 @@ const artistLink = a => a.link ? `<a href="${esc(a.link)}">${esc(a.name)}</a>` :
 const licenceOf = r => { const l = LICENCES[r.licence]; return l.link ? `<a href="${esc(l.link)}">${esc(l.label)}</a>` : esc(l.label); };
 /* words for a screen reader only, after what the control shows */
 const vh = text => `<span class="vh">${esc(text)}</span>`;
-const still = (st, alt, cls) => st ? `<img class="${cls}" src="${esc(st.src)}"${st.w ? ` width="${st.w}" height="${st.h}"` : ''} alt="${esc(alt)}" loading="lazy" decoding="async">` : '';
+/* a still's size, read by the build from the picture itself: whole numbers, or left out */
+const still = (st, alt, cls) => st ? `<img class="${cls}" src="${esc(st.src)}"${Number.isInteger(st.w) && Number.isInteger(st.h) ? ` width="${st.w}" height="${st.h}"` : ''} alt="${esc(alt)}" loading="lazy" decoding="async">` : '';
 
 /* `b`: a record with what the build read from her file: { ...record, poses, needs, data, still, stills, download } */
 function card(b) {

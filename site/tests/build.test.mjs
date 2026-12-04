@@ -201,7 +201,7 @@ describe('Rumi on the page, or not', () => {
     const r = await buildSite({ out, art, version: '1.0.1', ga: '', noStage: true, gallery });
     expect(r.buddy).toBe(true);
     const index = read(out, 'index.html');
-    expect(index).toMatch(/<img class="pose pose-wave" src="\/gallery\/rumi\/art\/still-[0-9a-f]{16}\.webp" width="\d+" height="\d+" alt="Rumi waving"/);
+    expect(index).toMatch(/<img class="pose pose-wave" src="\/gallery\/rumi\/art\/[0-9a-f]{16}\.webp" width="\d+" height="\d+" alt="Rumi waving"/);
     expect(index).toContain('data-buddy="/gallery/rumi/art/buddy.json"');
     expect(index).toContain('src="/stage.js"');
     /* the hero's top is the page's top: not ground, or she stands there half off the screen */
@@ -237,12 +237,16 @@ describe('stills of her poses', () => {
   it('reads the slots a page has', () => {
     expect(poseSlots('<p>{{pose:wave}}{{pose:sit}}{{pose:wave}}{{rumi}}</p>')).toEqual(['wave', 'sit']);
   });
-  withPictures('makes a picture frame\'s still from our own copy, and leaves out a pose she lacks', async () => {
+  withPictures('a picture frame\'s still is that picture, made once, and a pose she lacks is left out', async () => {
     const plain = structuredClone(file); delete plain.buddy.poses.wave; plain.version = 2;
-    const { stills } = publishBuddy(JSON.stringify(plain), path.join(tmp, 'stills-plain'), '/b', await fileRules(), { stills: ['run', 'sit', 'stand'] });
+    const dir = path.join(tmp, 'stills-plain');
+    const { buddy, stills } = publishBuddy(JSON.stringify(plain), dir, '/b', await fileRules(), { stills: ['run', 'sit', 'stand'] });
     expect(Object.keys(stills).sort()).toEqual(['run', 'stand']);
-    expect(stills.run.src).toMatch(/^\/b\/still-[0-9a-f]{16}\.webp$/);
-    expect(stills.run.src).toBe(stills.stand.src);
+    expect(stills.run.src).toMatch(/^\/b\/[0-9a-f]{16}\.webp$/);
+    /* no second download: the still is the frame the stage plays, and her main image */
+    expect(stills.run.src).toBe(buddy.poses.run.frames[0].src);
+    expect(stills.stand.src).toBe(buddy.base.src);
+    expect(fs.readdirSync(dir).sort()).toEqual([path.basename(stills.run.src), 'buddy.json']);
   });
   runsPython('says how to fix it when this Python can\'t do it', async () => {
     expect(() => publishBuddy(JSON.stringify(file), path.join(tmp, 'stills-none'), '/b', null)).toThrow(/rules/);
@@ -253,7 +257,7 @@ describe('stills of her poses', () => {
     const dir = path.join(tmp, 'stills-avif'), rules = await fileRules();
     const { buddy, stills } = publishBuddy(JSON.stringify(file), dir, '/b', rules, { stills: ['wave'] });
     expect(stills.wave).toMatchObject({ w: 10, h: 10 });
-    expect(stills.wave.src).toMatch(/^\/b\/still-[0-9a-f]{16}\.webp$/);
+    expect(stills.wave.src).toMatch(/^\/b\/[0-9a-f]{16}\.webp$/);
     expect(fs.readFileSync(path.join(dir, path.basename(stills.wave.src))).subarray(8, 12).toString()).toBe('WEBP');
     /* her one wave frame was picture 1 of 2: now picture 0, in an AVIF the build wrote, twice over, since
        one picture alone would make a still AVIF the app doesn't play */

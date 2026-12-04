@@ -60,8 +60,8 @@ ${winget}
 </ul>`,
     manager: '<p>The Manager is home. Call buddies out and send them home, call more copies, and import, export or delete them. Settings can hide name tags, quiet every buddy, keep them off windows or off one program, and start the app with Windows. <a href="/docs/manager/">More</a></p>',
     rumi: `<p><b>Rumi</b> is the mascot, by <a href="${l.eslezer}">Eslezer</a>: more than 40 poses, and her own lines.${rumi ? ' She\'s the one on this page.' : ''}</p>
-<p class="fine">Rumi.buddy, 4.7 MB, for Desktop Buddies 1.0.1 or later. In the Manager, choose Import, or drag her in.</p>
-<div class="cta"><a class="btn" href="${l.rumi}">Download Rumi</a></div>`,
+<p class="fine">Rumi.buddy, ${rumi ? rumi.size : '4.7 MB'}, for Desktop Buddies ${rumi ? rumi.needs : '1.0.1'} or later. In the Manager, choose Import, or drag her in.</p>
+<div class="cta"><a class="btn" href="${rumi ? rumi.href : l.rumi}"${rumi ? ' download' : ''}>Download Rumi</a></div>`,
     privacy: '<p>The app has no accounts, ads, analytics, update checks or telemetry, and sends nothing on its own. Its one download is an AVIF encoder, fetched only when you click Make smaller. <a href="/docs/privacy/">App privacy</a></p>',
     credits: `<ul class="credits">
   <li>Desktop Buddies is Yarrow's project. She created it, and the original engine and web maker are hers.</li>

@@ -93,10 +93,10 @@ describe('the gallery in the build', () => {
     expect(r.gallery).toEqual(['olive']);
     const index = read(out, 'gallery/index.html');
     expect(index).toContain('<article class="win g-card" data-surface="olive">');
-    const download = `/gallery/olive/${sha(SAMPLE).slice(0, 8)}/Olive.buddy`;
+    const download = `/gallery/olive/${sha(SAMPLE)}/Olive.buddy`;
     expect(index).toContain(`href="${download}" download data-download="Olive.buddy"`);
     expect(index).toContain('data-call="/gallery/olive/art/buddy.json"');
-    expect(index).toMatch(/<img class="pose" src="\/gallery\/olive\/art\/still-[0-9a-f]{16}\.webp"/);
+    expect(index).toMatch(/<img class="pose" src="\/gallery\/olive\/art\/[0-9a-f]{16}\.webp"/);
     expect(index).toContain('src="/stage.js"');
     /* the first window's top is the page's top, not ground */
     expect(index).toContain('data-surface="intro" data-cut="top"');

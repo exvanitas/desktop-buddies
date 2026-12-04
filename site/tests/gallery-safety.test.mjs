@@ -3,7 +3,7 @@
    their own, every published buddy held to the app's caps, every picture a browser loads made by us
    within a budget, downloads bound to their digest, the licence list, and names and headings a screen
    reader can use. */
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -114,10 +114,10 @@ describe('the gallery\'s files have a folder of their own', () => {
 });
 
 describe('a download is bound to the bytes its page shows', () => {
-  withPictures('lives under its SHA-256\'s first 8, so an open page never gets a newer file', async () => {
+  withPictures('lives under its whole SHA-256, so an open page never gets other bytes than it shows', async () => {
     const out = path.join(tmp, 'out-digest');
     await build('digest', dirOf('art-digest', { 'gallery/olive.buddy': SAMPLE }), { gallery: [record()] });
-    const href = `/gallery/olive/${sha(SAMPLE).slice(0, 8)}/Olive.buddy`;
+    const href = `/gallery/olive/${sha(SAMPLE)}/Olive.buddy`;
     expect(fs.readFileSync(path.join(out, href)).equals(SAMPLE)).toBe(true);
     expect(fs.existsSync(path.join(out, 'gallery/olive/Olive.buddy'))).toBe(false);
     for (const f of ['gallery/index.html', 'gallery/olive/index.html']) {
@@ -148,10 +148,20 @@ describe('every picture a browser loads is ours', () => {
     expect(json).not.toMatch(/data:|\.avif|"anim"/);
     for (const m of json.match(/"src":"[^"]+"/g)) expect(m).toMatch(/^"src":"\/gallery\/olive\/art\/[\w-]+\.webp"$/);
   });
-  runsPython('the remaking runs within a memory budget', async () => {
-    const s = await fileRules();
-    const file = JSON.parse(SAMPLE.toString('utf8'));
-    expect(() => publishBuddy(JSON.stringify(file), path.join(tmp, 'tight'), '/t', s, { python: PYTHON, limits: { memory: 16 * 1024 ** 2 } })).toThrow(/couldn't make her pictures/);
+  withPictures('the remaking runs within a memory budget, and says so when a picture is over it', () => {
+    /* the least this Python needs for a small picture, then 16 MB more: a 2048 x 2048 picture needs more */
+    const dir = fs.mkdtempSync(path.join(tmp, 'mem-'));
+    fs.writeFileSync(path.join(dir, 'small.png'), png(64, 64, 6));
+    fs.writeFileSync(path.join(dir, 'big.png'), png(2048, 2048, 6));
+    const run = (mb, f) => spawnSync(PYTHON, [path.join(import.meta.dirname, '..', 'reencode.py')], {
+      input: JSON.stringify({ limits: { cpu: 60, memory: mb * 1024 ** 2, threads: 2, side: 2048, pixels: 2048 * 2048 }, jobs: [{ kind: 'image', in: path.join(dir, f), out: path.join(dir, `${f}.webp`) }] }), encoding: 'utf8'
+    });
+    let base = 32;
+    while (run(base, 'small.png').status !== 0) { base += 8; if (base > 1024) throw new Error('this Python needs over 1 GB for a small picture'); }
+    const r = run(base + 16, 'big.png');
+    expect(r.stderr.trim().split('\n').pop()).toBe('ran out of its memory budget');
+    expect(r.status).toBe(4);
+    expect(run(base + 16, 'small.png').status).toBe(0);
   });
   withPictures('and stops on a picture over the side cap before decoding it', () => {
     const dir = fs.mkdtempSync(path.join(tmp, 'wide-'));
@@ -267,11 +277,11 @@ describe('controls the page can\'t run stay hidden', () => {
   });
 });
 
-/* a PNG of w x h grey pixels, made here so the test needs no picture library */
-function png(w, h) {
+/* a PNG of w x h pixels, grey (type 0) or clear RGBA (6), made here so the test needs no picture library */
+function png(w, h, type = 0) {
   const crc = b => { let c = ~0; for (const x of b) { c ^= x; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1)); } return ~c >>> 0; };
   const chunk = (type, data) => { const t = Buffer.concat([Buffer.from(type), data]), len = Buffer.alloc(4), c = Buffer.alloc(4); len.writeUInt32BE(data.length); c.writeUInt32BE(crc(t)); return Buffer.concat([len, t, c]); };
-  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 0;
-  const rows = Buffer.alloc((w + 1) * h);
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = type;
+  const rows = Buffer.alloc(((type === 6 ? 4 : 1) * w + 1) * h);
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
 }

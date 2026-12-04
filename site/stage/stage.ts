@@ -8,7 +8,7 @@ import { createSim, type BuddyData, type Chatter } from '@buddies/engine';
 import { createTerrain } from '@buddies/terrain';
 import { createView } from '@buddies/view';
 import { LIMIT } from '@buddies/buddy-file';
-import { surfaceRects, tallest } from './surfaces';
+import { band, surfaceRects, tallest } from './surfaces';
 
 export interface StageOptions {
   /* the layer buddies are drawn on, and the bounds of their world: fixed over the page, or a box in it */
@@ -45,20 +45,28 @@ export async function start(o: StageOptions) {
   if (o.buddy && !buddy) return null;
   const root = o.root;
 
-  /* the tallest buddy out, as drawn: a window top within her height of the page's top isn't ground */
-  let reach = buddy ? tallest(buddy) : o.size ?? 150;
+  /* the tallest buddy out, as drawn: a window top within her height of the screen's top isn't ground.
+     With nobody out, the page's own buddy, or the size the page gives. */
+  const empty = buddy ? tallest(buddy) : o.size ?? 150;
+  let reach = empty;
   const fixed = getComputedStyle(root).position === 'fixed';
-  /* the windows someone stands on now: they keep their tops, so a rider rides on as the page scrolls */
+  /* the windows someone stands on now: they keep their tops, so a rider rides on as the page scrolls.
+     The terrain is made again whenever that set changes, so the exception ends when she leaves. A second
+     buddy can land on a top kept for a rider while the rider is there: a known gap, left as it is. */
   let live: ReturnType<typeof createSim> | null = null;
   const riding = () => {
     const on = new Set<string>();
     for (const p of live?.pets.values() ?? []) { const s = p.here(); if (s && s.kind === 'floor') on.add(s.owner); }
-    return on;
+    return [...on].sort().join(' ');
   };
-  const rects = () => surfaceRects(
-    [...root.ownerDocument.querySelectorAll<HTMLElement>(o.surfaces)].map(el => ({ id: el.dataset.surface, box: el.getBoundingClientRect(), cut: el.dataset.cut, ground: el.dataset.ground })),
-    { root: root.getBoundingClientRect(), reach, riding: riding() }
-  );
+  let rode = '';
+  const rects = () => {
+    rode = riding();
+    return surfaceRects(
+      [...root.ownerDocument.querySelectorAll<HTMLElement>(o.surfaces)].map(el => ({ id: el.dataset.surface, box: el.getBoundingClientRect(), cut: el.dataset.cut, ground: el.dataset.ground })),
+      { root: root.getBoundingClientRect(), reach, riding: new Set(rode ? rode.split(' ') : []) }
+    );
+  };
   const sim = createSim({
     terrain: createTerrain(rects()), random: Math.random, now: () => performance.now(),
     after: (ms, f) => setTimeout(f, ms) as unknown as number, cancel: id => clearTimeout(id)
@@ -97,16 +105,25 @@ export async function start(o: StageOptions) {
   /* A box on the page stops when it's out of sight, and so does every world when the tab is hidden. */
   let seen = true;
   if (!fixed) new IntersectionObserver(([e]) => { seen = !!e?.isIntersecting; sim.world.paused = !seen; }).observe(root);
-  const frame = (now: number) => { sim.advance(now); if (seen) view.apply(sim.frame(PAGE)); requestAnimationFrame(frame); };
+  const frame = (now: number) => {
+    sim.advance(now);
+    if (riding() !== rode) moved();
+    if (seen) view.apply(sim.frame(PAGE));
+    requestAnimationFrame(frame);
+  };
   requestAnimationFrame(frame);
 
   let pets: BuddyData[] = [];
   const max = o.max ?? 4;
   function sync() { sim.sync({ pets: pets.map(playable), chatter: o.chatter ?? 'low', names: o.names ?? false, bubbles: true }); }
+  /* the band follows who's out: it grows when a taller buddy comes out and shrinks when she goes home */
+  const fit = () => {
+    const next = band(pets, empty);
+    if (next !== reach) { reach = next; sim.setRects(rects()); }
+  };
   const add = (b: Omit<BuddyData, 'id'> | null) => {
     if (!b || pets.length >= max) return false;
-    if (tallest(b) > reach) { reach = tallest(b); sim.setRects(rects()); }
-    pets = [...pets, { ...b, id: uid() }]; sync(); return true;
+    pets = [...pets, { ...b, id: uid() }]; fit(); sync(); return true;
   };
   /* another copy of the page's own buddy */
   const call = () => add(buddy);
@@ -117,7 +134,7 @@ export async function start(o: StageOptions) {
     bring: async (url: string) => add(await load(url)),
     count: () => pets.length,
     max,
-    home() { pets = []; sync(); },
+    home() { pets = []; sync(); fit(); },
     /* the page moved a card itself, as a dragged window */
     moved,
     act: (what: 'chase' | 'dance' | 'wave') => sim.actAll(what)
