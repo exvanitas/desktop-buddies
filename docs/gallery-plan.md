@@ -1,6 +1,18 @@
 # The buddy gallery: data, files and hosting
 
-A plan only. No site, domain or repo exists yet; making them is the owner's step. The gallery is part of a later Desktop Buddies site on our host, with a landing page, links to the GitHub repo, and a short docs page on making your own buddy and on the local API and MCP. The app ships no buddies, so the gallery is where most people will find one. The approved shape is in `roadmap-plan.md`, section 2, and the file rules are in `buddy-format-safety.md`.
+The gallery is a page of the Desktop Buddies site, at `buddies.exvanitas.ai/gallery/`, not part of the app for now. The app ships no buddies, so the gallery is where most people will find one. The approved shape is in `roadmap-plan.md`, section 2, and the file rules are in `buddy-format-safety.md`. How the site builds it is in `site/README.md`.
+
+## Decided (2026-12-04)
+- **Where buddies come from:** in stages. At launch the gallery is picked by hand: Rumi, Pip, and buddies whose artists are invited. Submissions by pull request, as planned below, open later, once someone is named to review them.
+- **Where the files live:** with the site, at `/gallery/<slug>/<Name>.buddy`. Each buddy's record in `site/gallery/buddies.json` pins her file by size and SHA-256. The file itself isn't in the repo: the build reads it from the art folder, and stops if it isn't the pinned bytes or fails the app's own checks. Her pictures are on the site too, for the live buddy, since the pages load only from the site.
+- **How a card shows her:** a still of her on the card, and the real buddy on request: "Let her out" puts her on the page, walking on the cards. On her own page she's out from the start.
+- **Licences:** All rights reserved (use her in the app), CC BY 4.0, CC BY-NC 4.0, CC0, and MIT for buddies drawn in code.
+- **Art that isn't the uploader's:** needs the artist's yes, where a reviewer can see it. At launch the project holds it; with submissions, the artist approves the pull request from their own account, or the record links a public post where they say yes. Not taken: fan art of characters someone else owns, Shimeji packs shared on without their artist's yes, and explicit art.
+- **Art made with image generators:** allowed, under the same rules.
+- **Sharing your own, at launch:** no upload. The gallery's "Share your own" points to the Discord, and the project picks who gets in.
+- **Reports:** a report link on every buddy's page. A takedown email address, once there is one, goes beside it (`TAKEDOWN` in `site/gallery.mjs`).
+
+The rest of this page is the plan for when submissions open.
 
 ## One buddy's record
 `buddies/<slug>/record.json` in the gallery repo.
@@ -42,18 +54,18 @@ The workflow runs on `pull_request`, without secrets, and never runs anything fr
 - **First, static:** the repo builds a static site, an index (`index.json`) and a page per buddy, served from a static site on our host, for example `buddies.exvanitas.ai`. Downloads need no account.
 - **Serving:** `.buddy` files go out as `application/octet-stream` with `Content-Disposition: attachment`, with `X-Content-Type-Options: nosniff` on everything, and a content security policy allowing only the site's own files.
 - **Later, if wanted:** a dynamic upload service on the same host, with its own login, storage and a moderation queue. Its uploads go through the same validator.
-- **The look:** the project's own, laid out as a tool. Not built yet.
+- **The look:** the site's own: a desktop, with each buddy in a window.
 - **Analytics and link previews:** per the public-site standard. The analytics ID is injected at deploy and never kept in the repo.
 - **Reports and takedowns:** a report link on every buddy, and a published takedown contact.
 
 ## Open questions for the owner and the project manager
-From the roadmap plan:
-1. Public from the start, or invite-only at first?
-2. The gallery's name, and which sub-domain of exvanitas.ai?
-3. Is submitting with a GitHub account fine at first?
-4. Content rules: is explicit art allowed? Anything else banned?
-5. Which licences should the site offer? Is "art not mine" allowed at all, and with what proof of permission?
-6. Who moderates?
+From the roadmap plan, with what's settled:
+1. Public from the start, or invite-only at first? Public, picked by hand.
+2. The gallery's name, and which sub-domain of exvanitas.ai? `buddies.exvanitas.ai/gallery/`.
+3. Is submitting with a GitHub account fine at first? For when submissions open.
+4. Content rules: is explicit art allowed? Anything else banned? No explicit art; no fan art of characters someone else owns.
+5. Which licences should the site offer? Is "art not mine" allowed at all, and with what proof of permission? See Decided, above.
+6. Who moderates? Someone is named before submissions open.
 7. Should the project manager's name or brand be on the gallery?
 
 New from this work:

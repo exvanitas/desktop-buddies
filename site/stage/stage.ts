@@ -5,8 +5,9 @@
    Built by site/build.mjs into one classic script, `BuddyStage`. Nothing here reaches past the page's
    own origin: the buddy's data and pictures come from the site, by the paths in her JSON. */
 import { createSim, type BuddyData, type Chatter } from '@buddies/engine';
-import { createTerrain, type Rectangle } from '@buddies/terrain';
+import { createTerrain } from '@buddies/terrain';
 import { createView } from '@buddies/view';
+import { surfaceRects } from './surfaces';
 
 export interface StageOptions {
   /* the layer buddies are drawn on, and the bounds of their world: fixed over the page, or a box in it */
@@ -23,8 +24,6 @@ export interface StageOptions {
 }
 
 const PAGE = { x: 0, y: 0, scale: 1 };
-type Edge = NonNullable<Rectangle['cut']>[number];
-const EDGES: Edge[] = ['top', 'bottom', 'left', 'right'];
 let made = 0;
 const uid = () => `site${++made}`;
 
@@ -45,19 +44,13 @@ export async function start(o: StageOptions) {
   if (o.buddy && !buddy) return null;
   const root = o.root;
 
-  const rects = (): Rectangle[] => {
-    const r = root.getBoundingClientRect();
-    const list: Rectangle[] = [{ id: 'page', kind: 'screen', rect: { x: 0, y: 0, w: r.width, h: r.height }, z: 0, terrain: true, scale: 1 }];
-    root.ownerDocument.querySelectorAll<HTMLElement>(o.surfaces).forEach((el, i) => {
-      const b = el.getBoundingClientRect();
-      if (b.width < 1 || b.height < 1) return;
-      /* data-cut names edges that aren't ground, as the app's terrain cuts a window at a monitor's edge:
-         the hero's top is the page's top, so she'd stand there out of the way, half off the screen */
-      const cut = (el.dataset.cut || '').split(/\s+/).filter((e): e is Edge => EDGES.includes(e as Edge));
-      list.push({ id: el.dataset.surface || `s${i}`, kind: 'window', rect: { x: b.left - r.left, y: b.top - r.top, w: b.width, h: b.height }, z: i + 1, terrain: true, scale: 1, ...(cut.length ? { cut } : {}) });
-    });
-    return list;
-  };
+  /* the tallest buddy out or loaded: a window top within her height of the page's top isn't ground */
+  let reach = o.size ?? buddy?.size ?? 150;
+  const fixed = getComputedStyle(root).position === 'fixed';
+  const rects = () => surfaceRects(
+    [...root.ownerDocument.querySelectorAll<HTMLElement>(o.surfaces)].map(el => ({ id: el.dataset.surface, box: el.getBoundingClientRect(), cut: el.dataset.cut, ground: el.dataset.ground })),
+    { root: root.getBoundingClientRect(), fixed, scrollY, reach }
+  );
   const sim = createSim({
     terrain: createTerrain(rects()), random: Math.random, now: () => performance.now(),
     after: (ms, f) => setTimeout(f, ms) as unknown as number, cancel: id => clearTimeout(id)
@@ -86,14 +79,18 @@ export async function start(o: StageOptions) {
 
   /* A box on the page stops when it's out of sight, and so does every world when the tab is hidden. */
   let seen = true;
-  if (getComputedStyle(root).position !== 'fixed') new IntersectionObserver(([e]) => { seen = !!e?.isIntersecting; sim.world.paused = !seen; }).observe(root);
+  if (!fixed) new IntersectionObserver(([e]) => { seen = !!e?.isIntersecting; sim.world.paused = !seen; }).observe(root);
   const frame = (now: number) => { sim.advance(now); if (seen) view.apply(sim.frame(PAGE)); requestAnimationFrame(frame); };
   requestAnimationFrame(frame);
 
   let pets: BuddyData[] = [];
   const max = o.max ?? 4;
   function sync() { sim.sync({ pets: pets.map(playable), chatter: o.chatter ?? 'low', names: o.names ?? false, bubbles: true }); }
-  const add = (b: Omit<BuddyData, 'id'> | null) => { if (!b || pets.length >= max) return false; pets = [...pets, { ...b, id: uid() }]; sync(); return true; };
+  const add = (b: Omit<BuddyData, 'id'> | null) => {
+    if (!b || pets.length >= max) return false;
+    if ((b.size ?? 0) > reach) { reach = b.size!; sim.setRects(rects()); }
+    pets = [...pets, { ...b, id: uid() }]; sync(); return true;
+  };
   /* another copy of the page's own buddy */
   const call = () => add(buddy);
   if (buddy) for (let i = 0; i < (o.copies ?? 1); i++) call();

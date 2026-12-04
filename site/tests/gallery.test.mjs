@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { buildSite } from '../build.mjs';
-import { checkRecords, fileName, LICENCES, mb, needs } from '../gallery.mjs';
+import { buddyPage, checkRecords, fileName, LICENCES, mb, needs, TAKEDOWN } from '../gallery.mjs';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'site-gallery-'));
 afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -56,6 +56,23 @@ describe('the records', () => {
     expect(mb(4749851)).toBe('4.7 MB');
     expect(mb(204)).toBe('1 KB');
     expect([needs(2), needs(3)]).toEqual(['1.0.0', '1.0.1']);
+  });
+});
+
+describe('the takedown address', () => {
+  const b = { ...record(), version: 2, poses: 18, data: '/buddy/olive/buddy.json', download: '/gallery/olive/Olive.buddy', still: null, stills: [] };
+  it('is one constant, empty until there is one: then her page has the report link alone', () => {
+    expect(TAKEDOWN).toBe('');
+    const body = buddyPage(b, 'https://example.com/report').body;
+    expect(body).toContain('<a href="https://example.com/report">Report her</a>, and she comes down while we look.');
+    expect(body).not.toContain('mailto:');
+  });
+  it('once set, is named beside the report link, and must be an email address', () => {
+    const body = buddyPage(b, 'https://example.com/report', 'takedown@example.com').body;
+    expect(body).toContain('Write to <a href="mailto:takedown@example.com">takedown@example.com</a>, and she comes down while we look.');
+    expect(body).toContain('<a href="https://example.com/report">Report her</a>.');
+    expect(() => buddyPage(b, 'x', 'not an address')).toThrow(/email/);
+    expect(() => buddyPage(b, 'x', 'a@b.co"><script>')).toThrow(/email/);
   });
 });
 

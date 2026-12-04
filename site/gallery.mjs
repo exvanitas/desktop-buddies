@@ -8,6 +8,9 @@ import { DISCORD } from './content.mjs';
 import { esc } from './md.mjs';
 
 const REPO = 'https://github.com/exvanitas/desktop-buddies';
+/* Where an artist writes to have their art taken down: an email address. Empty until there is one, and
+   then each buddy's page names it beside the report link. */
+export const TAKEDOWN = '';
 
 /* The licences a buddy can have. `note` is what the licence lets you do, in a line. */
 export const LICENCES = {
@@ -111,7 +114,8 @@ ${SHARE}
 const NEEDS = { 2: '1.0.0', 3: '1.0.1' };
 export const needs = version => NEEDS[version] || '1.0.1';
 
-export function buddyPage(b, report) {
+export function buddyPage(b, report, takedown = TAKEDOWN) {
+  if (takedown && !/^[^\s@<>"]+@[^\s@<>"]+\.[a-z]{2,}$/i.test(takedown)) throw new Error(`gallery: the takedown address isn't an email address: ${takedown}`);
   const l = LICENCES[b.licence];
   const strip = (b.stills || []).map(s => still(s.still, `${b.name}: ${s.key}`, 'pose')).join('');
   return {
@@ -146,7 +150,9 @@ export function buddyPage(b, report) {
       <dt>Added</dt><dd>${esc(b.added)}</dd>
       <dt>SHA-256</dt><dd><code>${b.sha256}</code></dd>
     </dl>
-    <p class="fine">Is this your art, shared without your say? Or something else wrong with her? <a href="${esc(report)}">Report her</a>, and she comes down while we look.</p>
+    <p class="fine">${takedown
+      ? `Is this your art, shared without your say? Write to <a href="mailto:${esc(takedown)}">${esc(takedown)}</a>, and she comes down while we look. Something else wrong with her? <a href="${esc(report)}">Report her</a>.`
+      : `Is this your art, shared without your say? Or something else wrong with her? <a href="${esc(report)}">Report her</a>, and she comes down while we look.`}</p>
   </div>
 </article>
 </main>`
