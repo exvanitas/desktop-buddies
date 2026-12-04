@@ -81,7 +81,7 @@ export const POSES = [
   { key: 'watch_cursor', label: 'Watch cursor', fb: 'sit', tier: 'feel', group: 'Transitions', hint: 'Sits and follows the cursor after a chase. Drawn sitting, she gets up through Stand from sit.' },
   { key: 'struggle', label: 'Struggle', fb: 'drag', tier: 'feel', group: 'Transitions', hint: 'Plays once when held still for 10 seconds or shaken hard, then she breaks free.' },
   { key: 'knocked_out', label: 'Knocked out', fb: 'sprawl', tier: 'feel', group: 'Transitions', hint: 'After the hardest landings.' },
-  { key: 'dangle_legs', label: 'Dangle legs', fb: 'sit', tier: 'windows', group: 'Windows', hint: 'Sitting on a window edge. Needs a lower anchor so her legs hang past it.' },
+  { key: 'dangle_legs', label: 'Dangle legs', fb: 'sit', tier: 'windows', group: 'Windows', hint: 'Sitting on the end of a window\'s top, legs over the side. Her seat goes on the edge, as far below the top of her art as her Sit art is tall.' },
   { key: 'tired', label: 'Tired', fb: 'sit', tier: 'personality', group: 'Personality', hint: 'At the end of a chase.' },
   { key: 'excited', label: 'Excited', fb: 'happy', tier: 'personality', group: 'Personality' },
   { key: 'laugh', label: 'Laugh', fb: 'happy', tier: 'personality', group: 'Personality', hint: 'Plays once.' },

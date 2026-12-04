@@ -9,7 +9,7 @@ import { isLine, isPose, isPrompt, keepFocus, keepScroll, sheetOf, type View } f
 import { confirmOf } from './confirm';
 import { drawArt, type DrawnArt } from './draw-art';
 import { FLOORED, ON_FLOOR, UNBUILT, surfaceOf, tryOf, type Surface } from './facts';
-import { faceWall, signed, standOff } from './floor';
+import { faceWall, perchOn, signed, standOff } from './floor';
 import { frameIn, frameStrip, showPicked } from './frames';
 import { COMMON_TRIES, WHEN } from './moments';
 import { createPlayer, motionOf } from './playback';
@@ -46,7 +46,9 @@ export function createTray(v: View) {
     const p = v.pet(), s = showing(p, liveKey), surface = liveBox.dataset.s as Surface;
     live.setSlot(s);
     faceWall(live.el, p, surface, s);
-    standOff(live.el, p, surface, live.size(tall * .82, words ? 80 : wide - 8), s.scale);
+    const box = live.size(tall * .82, words ? 80 : wide - 8);
+    standOff(live.el, p, surface, box, s.scale);
+    if (surface === 'ledge') perchOn(liveBox, live.el, p, s, box);
   }
 
   function tryRow(sel: PoseKey | null) {

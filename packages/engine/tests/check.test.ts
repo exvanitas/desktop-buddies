@@ -43,9 +43,9 @@ test('finds a trap: a behaviour that can never get back to idle', () => finds(b 
   b.behaviours.trap2 = { on: ['floor'], main: { pose: 'stand', hold: 'idle' }, then: 'trap' };
 }, /trap: never gets back to idle/));
 test('finds something only the wall can reach but nothing does', () => finds(b => {
-  b.behaviours.perch = { on: ['wall'], main: { pose: 'wall', hold: 'wall' }, then: 'wall' };
-  delete b.direct.perch;
-}, /perch: nothing leads to it/));
+  b.behaviours.roost = { on: ['wall'], main: { pose: 'wall', hold: 'wall' }, then: 'wall' };
+  delete b.direct.roost;
+}, /roost: nothing leads to it/));
 
 test('the optional slots are the ones the tiers say', () => {
   assert.deepStrictEqual(POSES.filter(p => p.tier !== 'core').map(p => p.key as string).sort(), ['dance', 'dangle_legs', 'dragL', 'dragR', 'eat', 'excited', 'face_away', 'fall_asleep', 'knocked_out', 'laugh', 'roll', 'signature', 'sing', 'sit_down', 'stand_from_sit', 'stand_up', 'stand_up_from_dizzy', 'stand_up_from_knocked_out', 'stand_up_from_sleep', 'stand_up_from_sprawl', 'stare', 'struggle', 'surprised', 'tap_screen', 'think', 'tired', 'turn_back', 'watch_cursor']);

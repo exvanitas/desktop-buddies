@@ -135,6 +135,11 @@ export const MOTIONS: Record<string, Motion<Actor>> = {
       } else c.settle();
     }
   },
+  /* On a window's edge, facing out over the side, for as long as the corner has room for her. */
+  perch: {
+    start(c, a) { const l = c.ledge(); c.P.dir = l ? l.dir : a && a.dir || c.P.dir; },
+    tick(c) { if (!c.ledge()) c.P.dur = 0; }
+  },
   air: {
     start(c) { c.P.on = null; },
     tick(c, dt) { c.fly(dt); },

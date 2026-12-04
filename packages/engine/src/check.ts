@@ -46,7 +46,7 @@ export function checkBook(book: Book, names: Names): string[] {
   for (const [name, b] of Object.entries(book.behaviours)) {
     const m = b.main;
     if (!Object.prototype.hasOwnProperty.call(POSE, m.pose)) problems.push(`${name}: no pose called ${m.pose}`);
-    known(names.motions, m.motion, name, 'motion'); known(names.durations, m.hold, name, 'duration');
+    known(names.motions, m.motion, name, 'motion'); known(names.durations, m.hold, name, 'duration'); known(names.conditions, b.when, name, 'condition');
     known(names.durations, m.alt && m.alt.short, name, 'duration'); known(names.durations, m.alt && m.alt.big, name, 'duration');
     known(names.lines, m.say, name, 'line'); known(names.cues, m.cue, name, 'cue'); known(names.cues, m.each, name, 'cue'); known(names.anims, m.anim, name, 'anim');
     if (m.chance) target(m.chance.to, name);

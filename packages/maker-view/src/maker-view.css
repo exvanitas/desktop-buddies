@@ -153,6 +153,11 @@
 .live:has(> .floor) .art { bottom: 14px; }
 .live[data-s="ceiling"] .art { top: 0; bottom: auto; }
 .live[data-s="air"] .art, .live[data-s="held"] .art { bottom: 14px; }
+/* Dangle legs: a window's corner at her seat, its top behind her and its side going down */
+.live[data-perch] > .floor { display: none; }
+.live .art > .ledge { position: absolute; width: 400px; height: 400px; border-top: 1.5px solid var(--bk-dim); pointer-events: none; translate: 0 100%; }
+.live[data-perch="right"] .art > .ledge { border-right: 1.5px solid var(--bk-dim); }
+.live[data-perch="left"] .art > .ledge { border-left: 1.5px solid var(--bk-dim); }
 .tray.w .live .art { left: 8px; transform: none; }
 .tray.w .live > .say { position: absolute; z-index: 2; left: 92px; right: 6px; top: 6px; max-height: calc(100% - 14px); padding: 3px 7px; }
 .tray.w .live > .say > span { display: block; max-height: calc(var(--tr) - 34px); overflow-y: auto; scrollbar-width: thin; overflow-wrap: anywhere; }

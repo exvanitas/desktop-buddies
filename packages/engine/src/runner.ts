@@ -57,6 +57,8 @@ export interface Behaviour {
   events?: Record<string, string | Rule[]>;
   /* calm buddies chat and meet each other */
   calm?: boolean;
+  /* Asked for, it starts only where this condition holds. A rule or an event sends her regardless. */
+  when?: string;
 }
 /* an entry in a pick table; its weight is named `weight`, or after `to`, in the pace table */
 export interface Pick { to: string; weight?: string; when?: string; dir?: 'either'; arg?: Arg }
@@ -176,6 +178,7 @@ export function createRunner<A extends Actor>(book: Book, parts: Parts<A>, actor
     const action = has(book.actions, name) ? book.actions[name]! : null, b = has(book.behaviours, name) ? book.behaviours[name]! : null;
     if (!action && !b) return parts.moves[name]?.(actor);
     if (!available(name)) return;
+    if (b && b.when && !holds(b.when)) return;
     const on = action ? action.on : b!.on, place = actor.place();
     if (on && !on.includes(place)) {
       P.next = name;

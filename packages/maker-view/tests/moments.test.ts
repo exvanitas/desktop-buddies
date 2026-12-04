@@ -98,10 +98,11 @@ test('what plays once is read from the book', () => {
   assert.deepStrictEqual([...ONCE].sort(), ['fall_asleep', 'laugh', 'signature', 'sit_down', 'stand_from_sit', 'stand_up', 'stand_up_from_dizzy', 'stand_up_from_knocked_out', 'stand_up_from_sleep', 'stand_up_from_sprawl', 'struggle', 'surprised', 'tap_screen', 'turn_back']);
 });
 
-/* Personality poses are picked now and then on the floor, so nothing is left that only comes when asked for. */
+/* Personality poses are picked now and then on the floor, and Dangle legs comes at a window's edge, so
+   nothing is left that only comes when asked for, and nothing in the schema the engine never shows. */
 test('what nothing sets off is read from the book', () => {
   assert.deepStrictEqual([...UNTRIGGERED].sort(), []);
-  assert.deepStrictEqual([...UNBUILT], ['dangle_legs']);
+  assert.deepStrictEqual([...UNBUILT], []);
 });
 
 test('the readers notice a change to the book', () => {

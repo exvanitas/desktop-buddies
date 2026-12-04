@@ -68,6 +68,9 @@ export const BOOK: Book = {
     wall: { on: ['wall'], calm: true, main: { pose: 'wall', hold: 'wall' }, then: 'pick' },
     crawl: { on: ['ceil'], calm: true, main: { pose: 'crawl', motion: 'crawl', hold: 'crawl', chance: { odds: .0012, to: 'dropDown' }, anim: 'scrabble' }, then: 'hang' },
     hang: { on: ['ceil'], calm: true, main: { pose: 'hang', hold: 'hang', anim: 'dangle' }, then: 'pick' },
+    /* Walked to the end of a window's top, she sits on its edge now and then, legs over the side, and
+       then goes back along it or hops off. Asked for, only where she could have come to it herself. */
+    perch: { on: ['floor'], when: 'canPerch', calm: true, main: { pose: 'dangle_legs', motion: 'perch', hold: 'perch' }, then: [{ below: .35, to: 'leapOff' }, { to: 'walk' }] },
 
     /* air and held */
     air: {
@@ -92,7 +95,7 @@ export const BOOK: Book = {
     wall: [{ to: 'leap' }, { to: 'climb', weight: 'climbUp', arg: { dir: -1 } }, { to: 'climb', weight: 'climbDown', arg: { dir: 1 } }],
     ceil: [{ to: 'dropDown', weight: 'letGo' }, { to: 'crawl', dir: 'either' }]
   },
-  aliases: { climb: 'climbGo', wall: 'climbGo', crawl: 'ceilGo', hang: 'ceilGo', fall: 'drop', land: 'drop' },
+  aliases: { climb: 'climbGo', wall: 'climbGo', crawl: 'ceilGo', hang: 'ceilGo', fall: 'drop', land: 'drop', dangle_legs: 'perch' },
   direct: { happy: 'love', stand: 'idle', sprawl: 'trip', air: 'air' },
   actions: {
     jump: { on: ['floor'], move: 'jump' },
@@ -116,7 +119,7 @@ export const BOOK: Book = {
     struggle: { on: ['floor'], clip: 'struggle' }
   },
   events: {
-    wall: 'climb', ceiling: 'crawl', floor: 'idle', airborne: 'air', lost: 'air', released: 'air', grabbed: 'held', hovered: 'shy',
+    wall: 'climb', ceiling: 'crawl', floor: 'idle', perch: 'perch', airborne: 'air', lost: 'air', released: 'air', grabbed: 'held', hovered: 'shy',
     clicked: [
       { when: 'clinging', to: 'dropDown' },
       { when: 'inAir' },

@@ -257,8 +257,8 @@ test('a picked pose with no art of its own says what\'s really happening', async
   gone(v.q('[data-clear]'));
   assert.ok(v.q('.fs.empty'));
   v.pickPose('dangle_legs');
-  assert.match(v.q('.note')!.textContent!, /Not in the game yet/);
-  assert.match(v.q('.uf')!.textContent!, /Nothing says lines over this yet/);
+  assert.match(v.q('.note')!.textContent!, /Add art and it will/);
+  assert.match(v.q('.uf')!.textContent!, /No lines use this art/);
   v.pickPose('stare');
   assert.match(v.q('.note')!.textContent!, /Add art and it will/);
   assert.match(v.q('.uf')!.textContent!, /No lines use this art/);
@@ -745,6 +745,28 @@ test('the preview draws the floor under a pose she stands on, and nowhere else',
     v.pickPose(k);
     assert.strictEqual(!!v.q('.tray .live .floor'), has, k);
   }
+});
+
+const SIT = { frames: [{ src: png('st'), bb: { x0: .1, y0: .4, x1: .9, y1: 1 } }], fps: 6, scale: 1 };
+for (const faces of ['right', 'left'] as const) {
+  test(`Dangle legs is drawn on a window corner at her seat, the window behind her, as the engine sits her: art facing ${faces}`, async () => {
+    const v = await mount({ pets: [buddy({ faces, poses: { sit: SIT, dangle_legs: pose('dl') } })] });
+    v.pickPose('dangle_legs');
+    const ledge = v.q<HTMLElement>('.tray .live .art > .ledge')!;
+    assert.ok(ledge);
+    assert.strictEqual(v.q<HTMLElement>('.tray .live')!.dataset.perch, faces, 'the drop is the way she faces');
+    assert.ok(parseFloat(ledge.style.bottom) > 0, 'her legs hang below it');
+    assert.notStrictEqual(ledge.style[faces], '', 'the corner is under her');
+  });
+}
+
+/* Sitting as tall as this art, she has no legs to hang: the engine never sits her on an edge, and the floor stays. */
+test('Dangle legs with no legs to hang is drawn on the floor', async () => {
+  const v = await mount({ pets: [buddy({ poses: { dangle_legs: pose('dl') } })] });
+  v.pickPose('dangle_legs');
+  assert.strictEqual(v.q('.tray .live .art > .ledge'), null);
+  assert.strictEqual(v.q<HTMLElement>('.tray .live')!.dataset.perch, undefined);
+  assert.ok(v.q('.tray .live .floor'));
 });
 
 test('Clear pose asks first, and Cancel is the easy way out', async () => {

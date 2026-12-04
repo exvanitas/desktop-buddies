@@ -2,6 +2,7 @@
 import type { Bounds, Point, Rectangle, Surface } from '@buddies/terrain';
 import { aims, gripAt, plan, type Aim, type Jumper, type Plan } from './aim';
 import { norm } from './ease';
+import { ledgeAt, seatFor } from './ledge';
 import type { Arg, Place } from './runner';
 import { GRAB_SPEED, GRAV, type Character, type PetState } from './state';
 import type { Tools } from './tools';
@@ -86,11 +87,22 @@ export function createBody(world: WorldState, me: Character, P: PetState, { betw
       if (!end && !onWindow(s)) return settle();
       on.t = t; settle();
       if (!end) { P.dir = -P.dir; return; }
+      if (P.state === 'walk' && onWindow(s) && ledge() && random() < pace.weights.edgeSit!) { P.dir = low ? -1 : 1; emit('perch', { dir: P.dir }); return; }
       if ((P.state === 'walk' || P.state === 'run') && onWindow(s) && random() < pace.weights.edgeLeap!) { P.dir = low ? -1 : 1; return leapOff(); }
       if (wantWall || (P.state === 'walk' && random() < .2)) return !mountWall(s, end);
       P.dir = -P.dir;
     } else settle();
     return false;
+  }
+  /* The corner at the end of a window's top she's at, if it has room for her to sit on it with her
+     legs over the side: which end, and the corner. Null anywhere else, or without her art for it. */
+  function ledge() {
+    const s = here(), seat = seatFor(me.data);
+    if (!s || s.kind !== 'floor' || !seat || !onWindow(s)) return null;
+    const t = onSurface().t, m = bw() / 2 + 1, dir = t <= m ? -1 : t >= len(s) - m ? 1 : 0;
+    if (!dir) return null;
+    const px = me.size * P.k;
+    return ledgeAt(terrain, s, dir, { side: bw() / 2, legs: seat.legs * px, up: seat.up * px, k: P.k });
   }
   /* How long she's drawn going round a corner, or turning onto what she caught, in frames: from
      facing off one surface to the next, round the corner point. Where she is changes at once. */
@@ -379,7 +391,7 @@ export function createBody(world: WorldState, me: Character, P: PetState, { betw
 
   return {
     moves, arrive, bring, place, footing, fit, fly, drawnAt, hops, walks, free, hopFor, setOff,
-    bw, bh, wallExt, here, onSurface, settle, blocked, len, linkAt, cross, round, zone, floorY, stretch, move, jump,
+    bw, bh, wallExt, here, onSurface, settle, blocked, len, linkAt, cross, round, zone, floorY, stretch, move, jump, ledge,
     stackedBelow: floorBelowMe, stackedAbove: roofOverMe
   };
 }
