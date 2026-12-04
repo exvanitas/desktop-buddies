@@ -28,7 +28,8 @@ export interface Scopes { talk: boolean; events: boolean; bind: boolean }
 export interface CoreHost {
   now(): number;
   note(line: string): void;
-  after(ms: number, f: () => void): void;
+  /* A timer, and, where the host can, a way to call it off. */
+  after(ms: number, f: () => void): void | (() => void);
   on(): boolean; ready(): boolean; paused(): boolean; hidden(): boolean;
   consent(app: string): Consent;
   /* The name the person allowed an app by, for a name in any case. Only asked of allowed apps. */
@@ -89,7 +90,11 @@ export function createCore(host: CoreHost, bindings: Bindings, events: Events) {
 
   const allowed = (app: string) => host.consent(app) === 'allow';
   /* An app hears only while the API is on, if the person allowed it, with its events on. */
-  function tell(app: string, body: EventBody) { if (!closing && host.on() && allowed(app) && host.scopes(app).events) events.add(app, body); }
+  const hears = (app: string) => !closing && host.on() && allowed(app) && host.scopes(app).events;
+  function tell(app: string, body: EventBody) { if (hears(app)) events.add(app, body); }
+  /* An app that asks has a file for this run from then on, if it hears, so it never reads one left
+     from a run before. */
+  function opened(app: string) { if (hears(app)) events.open(app); }
   function tellOwner(buddy: string, body: EventBody) { const b = bindings.owner(buddy); if (b) tell(b.app, body); }
   /* What every app that's listening hears: those bound to a buddy, and those that spoke version 2
      this run. Each app once. */
@@ -107,15 +112,23 @@ export function createCore(host: CoreHost, bindings: Bindings, events: Events) {
     host.hold(buddy, null);
     tell(l.app, { e: 'hold-ended', buddy, why });
   }
-  let armed: number | null = null;
+  /* One timer, for the first lease to end: a sooner one replaces it, called off where the host can,
+     and one that's been replaced does nothing when it fires. So there's never more than one live,
+     however leases come and go. */
+  let armed: { at: number; off?: () => void } | null = null, timer = 0;
+  function disarm() { armed?.off?.(); armed = null; timer++; }
   function arm() {
     const wait = leases.next();
-    if (wait === null) return;
+    if (wait === null) { disarm(); return; }
     const at = host.now() + wait;
-    if (armed !== null && armed <= at) return;
-    armed = at;
-    host.after(wait + 1, () => { armed = null; sweep(); });
+    if (armed && armed.at <= at) return;
+    disarm();
+    const mine = timer;
+    const off = host.after(wait + 1, () => { if (mine !== timer) return; armed = null; sweep(); });
+    armed = { at, ...(off ? { off } : {}) };
   }
+  /* For tests: whether a timer is live, and when it fires. */
+  const armedAt = () => armed?.at ?? null;
   /* Leases whose time is up end, whether the timer got there first or a request did. */
   function sweep() {
     for (const l of leases.expired()) { host.hold(l.buddy, null); tell(l.app, { e: 'hold-ended', buddy: l.buddy, why: 'lease' }); }
@@ -165,17 +178,20 @@ export function createCore(host: CoreHost, bindings: Bindings, events: Events) {
       return no(a === 'asked' ? 'waiting' : a);
     }
     if (!spoke.has(key(app))) spoke.set(key(app), app);
+    opened(app);
     const mine = bindings.of(app), scopes = host.scopes(app);
     const buddy = 'buddy' in req ? req.buddy : undefined;
     const bound = buddy !== undefined ? bindings.mine(app, buddy) : undefined;
     const line = req.do === 'say' ? sayLine(req, app) : undefined;
-    if (!free) {
-      const r = limits.take({ app, bound: mine.length, ...(bound ? { buddy: bound.buddy } : {}), ...(line?.fresh && req.do === 'say' ? { line: req.buddy } : {}) });
-      if (r) return no(r);
-    }
+    /* Her limit and the screen's are checked first and charged only for what's done: a refused line
+       puts nothing up, so it costs no line. */
+    const cost = { app, bound: mine.length, ...(bound ? { buddy: bound.buddy } : {}), ...(line?.fresh && req.do === 'say' ? { line: req.buddy } : {}) };
+    if (!free) { const r = limits.check(cost); if (r) return no(r); }
     const r = act(req, app, scopes, mine.length, bound, line);
+    if (r instanceof Promise) return r;
+    if (r.ok && !free) limits.charge(cost);
     /* Any request of the holding app on her that's done renews its lease. */
-    if (buddy !== undefined && !(r instanceof Promise) && r.ok) leases.renew(app, buddy);
+    if (buddy !== undefined && r.ok) leases.renew(app, buddy);
     return r;
   }
 
@@ -262,9 +278,14 @@ export function createCore(host: CoreHost, bindings: Bindings, events: Events) {
   }
 
   async function list(id: string, app: string): Promise<Reply2> {
-    const all = host.buddies(), mine = new Map(bindings.of(app).map(b => [b.buddy, b]));
-    const out = all.filter(b => mine.has(b.id) && b.copies).map(b => b.id);
+    const asked = bindings.of(app).map(b => b.buddy);
+    const out = host.buddies().filter(b => asked.includes(b.id) && b.copies).map(b => b.id);
     const where = out.length ? await host.where(out).catch(() => new Map<string, Where[]>()) : new Map<string, Where[]>();
+    /* The world took its time: what's said is as things are now. The API turned off or the app removed
+       meanwhile, it hears nothing, and only buddies still bound to it are described. */
+    if (!host.on()) return refused(id, 'off');
+    if (!allowed(app)) return refused(id, 'not-allowed');
+    const all = host.buddies(), mine = new Map(bindings.of(app).map(b => [b.buddy, b]));
     const buddies: Buddy2[] = all.map(b => {
       const base: Buddy2 = { id: b.id, name: b.name, out: b.copies > 0, copies: b.copies, can: b.wave ? ['wave'] : [] };
       const m = mine.get(b.id);
@@ -291,6 +312,7 @@ export function createCore(host: CoreHost, bindings: Bindings, events: Events) {
 
   return {
     leases,
+    armedAt,
     get limits() { return limits; },
     /* A request, as raw JSON from any road, and its reply, or null when there's nobody to reply to.
        Every request is counted before anything else is done with it: one from an app the person
@@ -343,6 +365,7 @@ export function createCore(host: CoreHost, bindings: Bindings, events: Events) {
        Bindings stay. */
     off() {
       for (const l of leases.all) endHold(l.buddy, 'person');
+      for (const b of host.buddies()) host.drop(b.id);
       bindings.dropAsks();
       events.forgetAll(); host.cleared();
       host.saved();
@@ -354,6 +377,16 @@ export function createCore(host: CoreHost, bindings: Bindings, events: Events) {
       unbind(buddy);
       lines.delete(buddy);
     },
+    /* The library as it is when Desktop Buddies starts: a binding to a buddy who isn't in it goes, so
+       one deleted just before a stop can't come back with a buddy imported later under her id. */
+    prune(known: Set<string>) {
+      const gone = bindings.keep(known);
+      for (const b of gone) tell(b.app, { e: 'unbound', buddy: b.buddy, label: b.label });
+      if (gone.length) host.saved();
+      return gone.length;
+    },
+    /* A buddy new to the library under this id: nothing bound before can drive her. */
+    arrived(buddy: string) { if (bindings.owner(buddy)) unbind(buddy); },
     /* Her art changed: a hold in a pose she has no art of her own for any more ends. */
     art() {
       const all = host.buddies();

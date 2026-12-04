@@ -117,7 +117,7 @@ Strict JSON, as in version 1: one object, at most 2048 bytes as UTF-8, `v` is `2
 | `do` | Keys | Does |
 |---|---|---|
 | `hello` | none | The version, phase A, what this app may ask for now, its bindings, where its events are, and the poses an app may ask for |
-| `list` | none | Every buddy as version 1 lists her. For the app's own bound buddies, also `bound`, her `label`, `poses` (which of the poses below she has her own art for, never one she'd borrow) and `where`: each copy that's out, what she's doing, and her box in physical pixels on the virtual desktop, with the number of the monitor she's on |
+| `list` | none | Every buddy as version 1 lists her. For the app's own bound buddies, also `bound`, her `label`, `poses` (which of the poses below she has her own art for, never one she'd borrow) and `where`: each copy that's out, what she's doing, and a square of her size around her middle, in physical pixels on the virtual desktop (not her drawn outline, which a pose can make bigger or smaller), with the number of the monitor she's on. What it says is as things are when it answers: a buddy unbound while it waited for where everyone is isn't described |
 | `bind` | `label`, and `buddy` if it would like one | Asks the person for a buddy to drive under this label. The Manager asks them to pick or confirm one. The answer comes as an event, `bound` or `bind-declined` |
 | `unbind` | `buddy` | Gives her back |
 | `pose` | `buddy`, `pose` | Plays the pose once, through the behaviour that shows it, on every copy. Only on a buddy bound to the app, and only with her own art. On any other buddy, `wave` only, as version 1's `act`. A wave, on any buddy, needs the app's Lines and waves on. If she's busy (in the air, say), the pose waits until she's free; the person picking her up or the app losing her drops it |
@@ -146,7 +146,7 @@ Version 1's slots and rules. A version 2 reply has `v: 2`:
 ```
 A reply holds only these keys, at any depth: `v`, `id`, `ok`, `error`, `message`, `api`, `phase`, `can`, `bindings`, `events`, `poses`, `buddies`, `bound`, `asked`, `lease`, `cleared`, `name`, `out`, `copies`, `label`, `buddy`, `where`, `copy`, `doing`, `monitor`, `x`, `y`, `w`, `h`. Never another app's name, a path, a window or its title. A test checks every reply against this list (`REPLY_KEYS` in `schema.ts`).
 
-A version 2 launch that starts the app gets `not-running` as `v: 2`.
+A version 2 launch that starts the app gets `not-running` as `v: 2`. Started with `--buddies` (a stress mode where every copy is the first buddy's), version 2 answers `not-ready` to everything and tells nothing.
 
 ### Errors
 Version 1's, and these:
@@ -163,7 +163,7 @@ Version 1's, and these:
 | `cant-do` | She has no art of her own for that pose |
 
 ### Events
-Each app's events are in `api/events/<name>.json` in the data folder, where `<name>` is the app's name in lower case, as UTF-8, in hex: `Familiar` is `66616d696c696172`. `hello` says the path. The file is written whole, like a reply, and holds the last 256:
+Each app's events are in `api/events/<name>.json` in the data folder, where `<name>` is the app's name in lower case, as UTF-8, in hex: `Familiar` is `66616d696c696172`. `hello` says the path. From an app's first request in a run, its file is this run's, empty if nothing has happened yet, so it never reads one a run before left. The file is written whole, like a reply, and holds the last 256:
 
 ```
 {"v":2,"run":"k3j9x0q2","first":1,"last":3,"events":[{"n":1,"t":1764800000000,"e":"app-started"},{"n":2,"t":1764800001000,"e":"bound","buddy":"colive0seed","label":"Antares"},{"n":3,"t":1764800002500,"e":"clicked","buddy":"colive0seed","copy":0}]}
@@ -194,7 +194,8 @@ When the person turns an app's events off, removes it, or turns the API off, its
 - One app per buddy. An app sees only its own bindings and events.
 - In Settings, under each allowed app: Lines and waves (`say`, `clear` and a wave on any buddy, version 1's `act` and `say` too), Hears clicks and changes (its events), Asks for buddies (`bind`), and each buddy bound to it, with her badge and Unbind. All on until the person turns them off. Remove ends the app's holds, drops its bindings and deletes its events file.
 - The "From <app>" badge is always on, but on a buddy bound to that app the person can turn it off. It says the app's name as the person allowed it, whatever case a request spells it in; bubble ids and `clear` go by that one name too. A wave is her own greeting, with no badge, as version 1's.
-- Bindings are kept in `settings.json` as `apiBound`, by app name, so an app finds its buddies again after either side restarts.
+- Bindings are kept in `settings.json` as `apiBound`, by app name, so an app finds its buddies again after either side restarts. A binding to a buddy who isn't in the library when Desktop Buddies starts goes then, with `unbound`, before anything is seeded, and a buddy new to the library is never bound: a buddy deleted just before a stop can't hand her app a buddy imported later under her id.
+- Turning the API off ends every hold and drops every pose an app asked for that's still waiting. While it's off, before a restart and after, nothing is heard or written, and every request gets `off`. Turning off Asks for buddies only takes away the app's waiting questions: its holds go on.
 
 ### Limits
 - Each bound buddy: 30 requests a minute, or her even part of her app's share when that's less (below), and an app's lines on any one buddy, 4 new lines a minute. A `bind` naming a buddy already bound to the app counts against her too.
@@ -202,6 +203,7 @@ When the person turns an app's events off, removes it, or turns the API off, its
 - Apps the person allowed: when several are busy, each gets an equal part of 180 requests a minute, split evenly across its buddies, so one busy app can't starve the rest. A newcomer gets its part at once.
 - Everyone else, at the door: 180 version 2 requests a minute from names the person hasn't allowed, and requests that don't read, together, whatever name they give. Filling the door never shuts out an allowed app. Refusals past a limit are counted, and the log says how many once they stop, not a line each.
 - The whole screen: 24 new lines a minute.
+- A request is counted against her limit and the screen's only once it's done: a refused line (no such buddy, not out, hidden, talk off) puts nothing up and costs no line.
 - Free: holding the same pose again, once every 10 seconds per hold, and a line replaced in place, which costs a request but no line. A line from anyone else that went up over it since makes the next one new.
 - New bind questions: 3 waiting at once, and 3 new ones from one app in ten minutes, since each brings the Manager forward. Asking again for a label that's waiting brings nothing forward.
 - Version 1's limits stay as they were, for version 1 requests, and are counted apart: the two together are at most 240 launches of the exe a minute.

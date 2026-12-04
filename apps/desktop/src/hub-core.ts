@@ -30,7 +30,7 @@ import type { Wire } from './wire';
 import { MODES, lookChange, sameLook, lookOf, type Look, type Mode } from '@buddies/peel/theme';
 
 export interface HubIO {
-  shell: Shell; send(m: Message): void; seed(): Promise<string | null>; after(ms: number, f: () => void): void; wire: Wire<Said>;
+  shell: Shell; send(m: Message): void; seed(): Promise<string | null>; after(ms: number, f: () => void): void | (() => void); wire: Wire<Said>;
   /* The right-click menu's own channel, so the overlays and the menu page don't hear the Manager's and
      the Maker's traffic, which can carry whole buddy files. The main wire if none. */
   menuWire?: Wire<Said>;
@@ -434,6 +434,9 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
       const there = await library.recover();
       found ??= there.filter(id => !addedHere.has(id));
       recovered = true;
+      /* Before anything is seeded: a binding to a buddy who isn't here, deleted just before a stop,
+         goes, so a buddy later imported or seeded under her id comes free. */
+      if (settings) core.prune(new Set(there));
       if ((restored || settings) && !noSeed && await library.empty()) {
         /* A build may ship no first buddy: then the Manager's empty state is the first run. */
         const file = await seed();
@@ -545,6 +548,8 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     let replaced: boolean;
     try { replaced = await library.store(p); } catch (e) { lost(); return { ...importFailed(f, notStored(f.name), reason(e)), rev: revNow(p.id) }; }
     if (!replaced && found === null) addedHere.add(p.id);
+    /* New to the library: no app's binding comes with her id. */
+    if (!replaced) core.arrived(p.id);
     revisions.changed(p.id);
     await landed(p.id);
     if (call && restored && !roster.count(p.id)) { roster.add(p.id); dirty++; }
@@ -864,7 +869,9 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     for (const e of list) if (!keep.has(e.name) && /^[0-9a-f]+\.json$/.test(e.name)) road.remove(e.name);
   }
   const makeCore = () => createCore({
-    now, note, after, on: () => apiOn, ready: () => restored && stocked, paused: () => paused, hidden: () => hidden, consent, ask: askApp,
+    /* With --buddies, every copy in the world is the first buddy's, under ids of its own: nothing an app
+       asks for could be said to be hers, so version 2 waits as if starting. */
+    now, note, after, on: () => apiOn, ready: () => restored && stocked && copies === null, paused: () => paused, hidden: () => hidden, consent, ask: askApp,
     scopes: app => { const a = appOf(app); return { talk: a?.talk !== false, events: a?.events !== false, bind: a?.bind !== false }; },
     buddies: () => shelf.map((b): HubBuddy => { const own = shown(b.buddy); return { id: b.id, name: b.name, copies: roster.count(b.id), poses: API_POSES.filter(p => hasArt(own, p)), wave: canDo(own, 'wave') }; }),
     name: app => appOf(app)?.name ?? app,
@@ -883,7 +890,7 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
   let core = makeCore();
   /* What the world tells the hub. */
   function fromWorld(m: FromWorld) {
-    if (m.k === 'heard') core.heard(m.id, m.what, m.where && { copy: copyOf(m.id).copy, ...m.where });
+    if (m.k === 'heard') { if (copies === null) core.heard(m.id, m.what, m.where && { copy: copyOf(m.id).copy, ...m.where }); }
     else if (m.k === 'where') whereWaiting.get(m.n)?.(m.list);
   }
   /* Never throws, and never opens the Manager unless there's an app or a bind to ask about. */

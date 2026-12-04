@@ -54,6 +54,15 @@ export function createEvents(io: EventsIO) {
       io.changed(app, fileOf(l));
       return e;
     },
+    /* The app's log for this run, begun if it has none, so its file is this run's even before it hears
+       anything. */
+    open(app: string) {
+      const key = app.toLowerCase();
+      if (logs.has(key)) return;
+      const l = { run: `${io.run}.${++made}`, last: 0, events: [] as Event[] };
+      logs.set(key, l);
+      io.changed(app, fileOf(l));
+    },
     file: (app: string) => { const l = logs.get(app.toLowerCase()); return l ? fileOf(l) : null; },
     /* This app's log goes. If it hears anything again, it starts again at 1, under a new run. */
     forget(app: string) { logs.delete(app.toLowerCase()); },

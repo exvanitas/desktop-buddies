@@ -35,7 +35,7 @@ export async function setup(o: FakeOptions = {}, prepare?: (e: FakeExe) => Promi
   let state: HubState | null = null, n = 0;
   const answers = new Map<string, (a: Answer) => void>();
   page.listen(m => { if (m.k === 'state') state = m.state; else if (m.k === 'done') answers.get(m.id)?.(m.answer); });
-  const hub = createHub({ shell: exe.shell, send: m => sent.push(m), seed: async () => SAMPLE, after: (ms, f) => { timers.push({ ms, f }); }, wire: bus.wire(), now: () => clock.t, ...io });
+  const hub = createHub({ shell: exe.shell, send: m => sent.push(m), seed: async () => SAMPLE, after: (ms, f) => { const t = { ms, f }; timers.push(t); return () => { t.f = () => {}; }; }, wire: bus.wire(), now: () => clock.t, ...io });
   await hub.start();
   const done = async () => { for (let i = 0; i < 6; i++) { await tick(); await hub.settled; } };
   await done();

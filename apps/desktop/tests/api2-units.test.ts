@@ -3,6 +3,7 @@
 import assert from 'node:assert';
 import { test } from 'vitest';
 import { bindingsIn, bindingsOut, createBindings } from '../src/api2/bindings';
+import { createCore, type CoreHost } from '../src/api2/core';
 import { EVENT_KEYS, createEvents, eventsName, eventsPath, type EventsFile } from '../src/api2/events';
 import { createLeases } from '../src/api2/leases';
 import { createLimits } from '../src/api2/limits';
@@ -191,4 +192,65 @@ test('bindings in settings.json: each one checked, the badge kept only when off'
   assert.deepStrictEqual(bindingsOut(read.slice(0, 2)), [{ app: 'Familiar', label: 'Antares', buddy: 'olive' }, { app: 'Familiar', label: 'Vega', buddy: 'pip', badge: false }]);
   assert.deepStrictEqual(bindingsIn('nope'), []);
   assert.deepStrictEqual(bindingsIn(undefined), []);
+});
+
+/* The core on a host of its own: two buddies bound to Familiar, with timers that fire as the clock
+   passes them. `cancel`: whether the host can call a timer off. */
+function coreOn(cancel: boolean) {
+  const clock = { t: 1_000_000 }, timers: { at: number; f: () => void; off: boolean }[] = [];
+  const buddies = ['olive', 'pip'].map(id => ({ id, name: id, copies: 1, poses: ['think', 'sit'], wave: true }));
+  const bindings = createBindings(buddies.map((b, i) => ({ app: 'Familiar', label: `L${i}`, buddy: b.id, badge: true })));
+  const events = createEvents({ wall: () => clock.t, run: 'r', changed() {} });
+  const host: CoreHost = {
+    now: () => clock.t, note() {},
+    after: (ms, f) => { const t = { at: clock.t + ms, f, off: false }; timers.push(t); return cancel ? () => { t.off = true; } : undefined; },
+    on: () => true, ready: () => true, paused: () => false, hidden: () => false, consent: () => 'allow', name: a => a, ask: () => 'asked',
+    scopes: () => ({ talk: true, events: true, bind: true }), buddies: () => buddies,
+    play() {}, hold() {}, drop() {}, say() {}, unsay() {}, where: async () => new Map(), nonce: () => 'b1', asked() {}, saved() {}, cleared() {}
+  };
+  const core = createCore(host, bindings, events);
+  let n = 0;
+  const ask = (body: object) => core.handle(JSON.stringify({ v: 2, id: `req-${++n}-abcd`, app: 'Familiar', ...body }));
+  /* Time passes, and every timer due in it fires, in order. */
+  const run = (ms: number) => {
+    const end = clock.t + ms;
+    for (;;) {
+      const due = timers.filter(t => t.at <= end).sort((a, b) => a.at - b.at)[0];
+      if (!due) break;
+      clock.t = Math.max(clock.t, due.at);
+      timers.splice(timers.indexOf(due), 1);
+      if (!due.off) due.f();
+    }
+    clock.t = end;
+  };
+  return { core, ask, run, pending: () => timers.filter(t => !t.off).length, events };
+}
+
+test('one lease timer however leases come and go: a sooner one replaces it, and a replaced one does nothing', async () => {
+  for (const cancel of [true, false]) {
+    const c = coreOn(cancel);
+    assert.strictEqual((await c.ask({ do: 'hold', buddy: 'olive', pose: 'think', lease: 60 }))?.ok, true);
+    let most = 0;
+    for (let i = 0; i < 30; i++) {
+      assert.strictEqual((await c.ask({ do: 'hold', buddy: 'pip', pose: 'sit', lease: 5 }))?.ok, true);
+      most = Math.max(most, c.pending());
+      c.run(5_500);
+      assert.strictEqual((await c.ask({ do: 'hold', buddy: 'olive', pose: 'think', lease: 60 }))?.ok, true, 'renewed');
+      most = Math.max(most, c.pending());
+    }
+    /* Without a way to call one off, a replaced timer still waits out its minute at most, but does
+       nothing then and never sets another: never more than a minute's worth, however long it goes on. */
+    assert.ok(most <= (cancel ? 1 : Math.ceil(60_000 / 5_500) + 1), `${most} timers waiting, cancel ${cancel}`);
+    assert.strictEqual(c.events.file('Familiar')!.events.filter(e => e.e === 'hold-ended').length, 30, 'each short lease ended on time');
+    c.run(61_000);
+    assert.strictEqual(c.core.armedAt(), null);
+    assert.strictEqual(c.pending(), 0);
+  }
+});
+
+test('a line refused for any reason costs the screen nothing', async () => {
+  const c = coreOn(true);
+  for (let i = 0; i < 40; i++) assert.strictEqual((await c.ask({ do: 'say', buddy: `nobody${i}`, text: `Hi ${i}` }))?.ok, false);
+  assert.strictEqual(c.core.limits.check({ app: 'Other', bound: 0, line: 'olive' }), null, 'the screen still has room');
+  assert.strictEqual((await c.ask({ do: 'say', buddy: 'olive', text: 'Hi' }))?.ok, true);
 });

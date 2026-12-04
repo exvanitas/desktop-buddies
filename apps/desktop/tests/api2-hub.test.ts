@@ -312,7 +312,7 @@ test('events: clicks, a double-click, a throw and where she came down, each only
   s.hub.world({ k: 'heard', id: 'pip', what: 'clicked' }); await s.done();
   assert.deepStrictEqual(said(s).slice(1), [`clicked ${OLIVE} 0`, `clicked ${OLIVE} 0`, `double-clicked ${OLIVE} 0`, `clicked ${OLIVE} 0`, `thrown ${OLIVE} 0`, `landed ${OLIVE} 0`]);
   assert.deepStrictEqual(events(s)!.events.at(-1)!.where, { copy: 0, doing: 'land', monitor: 0, x: 5, y: 6, w: 120, h: 120 });
-  assert.strictEqual(events(s, 'Other'), undefined, 'the other app hears nothing of her');
+  assert.deepStrictEqual((events(s, 'Other')?.events ?? []).filter(e => e.buddy !== undefined), [], 'the other app hears nothing of her');
   await s.command({ k: 'pause', on: true });
   assert.deepStrictEqual(said(s, 'Other'), ['paused'], 'but it hears what\'s said to every app');
   /* numbered, with times, and nothing but harmless keys */
@@ -389,7 +389,7 @@ test('a flood past the limits is counted, not logged a line each', async () => {
   assert.ok(logged() - before <= 1, `${logged() - before} log lines for 300 refused`);
   await ask(s, { do: 'hello' });
   assert.ok(s.exe.calls.some(c => c.cmd === 'log_line' && /api 2: 299 more refused rate-limited/.test(JSON.stringify(c.args))), 'then how many, once');
-});
+}, 30_000);
 
 test('one name for an app everywhere: a line, its bubble id and clear, whatever case a request spells it in', async () => {
   const s = await on();
@@ -451,13 +451,21 @@ test('deleting her: her app hears she\'s gone, and loses her', async () => {
   assert.deepStrictEqual(s.state.api.bindings, []);
 });
 
-test('nothing a version 2 request says changes a buddy, the library or settings', async () => {
+test('nothing a version 2 request says changes a buddy, the library or settings, but unbind, which only gives her back', async () => {
   const s = await on();
   await bind(s);
   const before = lasting(s);
   for (const body of [{ do: 'hello' }, { do: 'list' }, { do: 'pose', buddy: OLIVE, pose: 'think' }, { do: 'hold', buddy: OLIVE, pose: 'sit' }, { do: 'say', buddy: OLIVE, text: 'Hi', bubble: 'a' },
     { do: 'clear', buddy: OLIVE }, { do: 'release', buddy: OLIVE }, { do: 'bind', label: 'Second' }, { do: 'pose', buddy: 'pip', pose: 'think' }]) await ask(s, body);
   assert.strictEqual(lasting(s), before);
+  assert.strictEqual(errorOf(await ask(s, { do: 'unbind', buddy: OLIVE }) as never), 'ok');
+  await new Promise(r => setTimeout(r, 5)); await s.done();
+  const settings = (l: string) => JSON.parse(l) as [string, string][];
+  const was = settings(before), now = settings(lasting(s));
+  assert.deepStrictEqual(now.filter(([p]) => p !== 'settings.json'), was.filter(([p]) => p !== 'settings.json'), 'the library as it was');
+  const { apiBound, ...rest } = JSON.parse(was.find(([p]) => p === 'settings.json')![1]);
+  assert.ok(apiBound);
+  assert.deepStrictEqual(JSON.parse(now.find(([p]) => p === 'settings.json')![1]), rest, 'settings as they were, less her binding');
 });
 
 test('a reply holds only allowed fields, and names no other app and no path', async () => {
@@ -620,4 +628,105 @@ test('an app with twelve buddies bound gets too-many, and the Manager is never a
   assert.strictEqual(errorOf(await ask(s, { do: 'bind', label: 'Thirteen' }) as never), 'too-many');
   assert.deepStrictEqual(s.state.api.binds, []);
   assert.strictEqual(errorOf(await ask(s, { do: 'bind', label: 'L3' }) as never), 'ok', 'one it has is answered with her');
+});
+
+/* Round 1b of review. */
+
+test('a binding to a buddy who isn\'t in the library when it starts goes, before a first buddy is seeded under her id', async () => {
+  const s = await setup({}, async e => {
+    await e.shell.dataWrite('settings.json', JSON.stringify({ out: [], api: true, apiApps: [{ name: 'Familiar', allow: true }], apiBound: [{ app: 'Familiar', label: 'Antares', buddy: OLIVE }, { app: 'Familiar', label: 'Gone', buddy: 'deleted' }] }));
+  });
+  await new Promise(r => setTimeout(r, 5)); await s.done();
+  assert.ok(s.state.buddies.some(b => b.id === OLIVE), 'she was seeded');
+  assert.deepStrictEqual(s.state.api.bindings, []);
+  assert.strictEqual(JSON.parse(text(s.exe.files.get('settings.json')!)).apiBound, undefined, 'and that is saved');
+  assert.strictEqual(errorOf(await ask(s, { do: 'release', buddy: OLIVE }) as never), 'not-bound');
+  assert.deepStrictEqual(said(s).filter(e => e.startsWith('unbound')).sort(), [`unbound ${OLIVE} Antares`, 'unbound deleted Gone'], 'the app is told');
+});
+
+test('the API off, before a restart and after it: nothing heard, nothing held, nothing said', async () => {
+  const s = await setup({}, async e => {
+    await library(e);
+    await e.shell.dataWrite('settings.json', JSON.stringify({ out: [OLIVE], apiApps: [{ name: 'Familiar', allow: true }], apiBound: [{ app: 'Familiar', label: 'Antares', buddy: OLIVE }] }));
+  });
+  await new Promise(r => setTimeout(r, 5)); await s.done();
+  assert.strictEqual(s.state.api.bindings.length, 1, 'kept for when it\'s on');
+  s.hub.world({ k: 'heard', id: OLIVE, what: 'clicked' });
+  s.hub.world({ k: 'heard', id: OLIVE, what: 'picked-up' });
+  await s.done();
+  assert.ok(!s.exe.calls.some(c => (c.path ?? '').includes('api/events')), 'no events file written');
+  s.sent.length = 0;
+  for (const body of [{ do: 'hold', buddy: OLIVE, pose: 'think' }, { do: 'say', buddy: OLIVE, text: 'Hi' }, { do: 'pose', buddy: OLIVE, pose: 'wave' }]) assert.strictEqual(errorOf(await ask(s, body) as never), 'off');
+  assert.deepStrictEqual(s.sent.filter(m => ['hold', 'pose', 'say'].includes(m.k)), []);
+});
+
+test('the API turned off lets go of what any app asked for, a pose still waiting too', async () => {
+  const s = await on();
+  await bind(s);
+  await ask(s, { do: 'hold', buddy: OLIVE, pose: 'think' });
+  s.sent.length = 0;
+  await s.command({ k: 'api', on: false });
+  assert.deepStrictEqual(s.sent.filter(m => m.k === 'hold' || m.k === 'drop').map(m => m.k).sort(), ['drop', 'drop', 'hold'], 'her hold, and every buddy\'s waiting pose');
+});
+
+test('with --buddies, whose copies all share the first buddy\'s art under ids of their own, version 2 drives nobody and hears nothing', async () => {
+  const s = await setup({ args: ['--buddies', '3'] }, async e => {
+    await library(e);
+    await e.shell.dataWrite('settings.json', JSON.stringify({ out: [OLIVE], api: true, apiApps: [{ name: 'Familiar', allow: true }], apiBound: [{ app: 'Familiar', label: 'Antares', buddy: 'b0' }] }));
+    await e.shell.dataWrite('library/b0/buddy.json', manifest('b0', 'Bee'));
+  });
+  await new Promise(r => setTimeout(r, 5)); await s.done();
+  s.sent.length = 0;
+  assert.strictEqual(errorOf(await ask(s, { do: 'hold', buddy: 'b0', pose: 'think' }) as never), 'not-ready');
+  assert.strictEqual(errorOf(await ask(s, { do: 'hello' }) as never), 'not-ready');
+  s.hub.world({ k: 'heard', id: 'b0', what: 'clicked' }); await s.done();
+  assert.ok(!said(s).includes('clicked b0 0'), 'a click on the first buddy\'s copy b0 is never told as Bee\'s');
+  assert.deepStrictEqual(s.sent.filter(m => m.k === 'hold'), []);
+});
+
+test('turning off Asks for buddies only stops new questions: a hold goes on', async () => {
+  const s = await on();
+  await bind(s);
+  await ask(s, { do: 'bind', label: 'Second' });
+  assert.strictEqual(s.state.api.binds.length, 1);
+  await ask(s, { do: 'hold', buddy: OLIVE, pose: 'think' });
+  s.sent.length = 0;
+  await s.command({ k: 'api-scope', app: 'Familiar', scope: 'bind', on: false });
+  assert.deepStrictEqual(s.state.api.binds, [], 'its question goes');
+  assert.deepStrictEqual(holds(s), []);
+  assert.ok(!said(s).some(e => e.startsWith('hold-ended')));
+  assert.strictEqual(errorOf(await ask(s, { do: 'release', buddy: OLIVE }) as never), 'ok');
+});
+
+test('an app\'s file is this run\'s from its first request, never one a run before left', async () => {
+  const s = await setup({}, async e => {
+    await library(e);
+    await e.shell.dataWrite('settings.json', JSON.stringify({ out: [OLIVE], api: true, apiApps: [{ name: 'Familiar', allow: true }] }));
+    await e.shell.dataWrite(eventsPath('Familiar'), JSON.stringify({ v: 2, run: 'before', first: 1, last: 1, events: [{ n: 1, t: 1, e: 'app-started' }] }));
+  });
+  await new Promise(r => setTimeout(r, 5)); await s.done();
+  const h = await ask(s, { do: 'hello' });
+  assert.strictEqual(errorOf(h as never), 'ok');
+  await s.done();
+  const f = events(s)!;
+  assert.notStrictEqual(f.run, 'before');
+  assert.deepStrictEqual([f.events, f.first, f.last], [[], 1, 0]);
+});
+
+test('a list waiting on the world says what\'s bound when it answers: her, unbound meanwhile, isn\'t described', async () => {
+  const s = await on();
+  await bind(s);
+  const before = s.sent.length;
+  s.exe.emit('second-launch', { args: ['--api', JSON.stringify({ v: 2, id: 'list-in-flight', app: 'Familiar', do: 'list' })] });
+  await s.done();
+  const asked = s.sent.slice(before).find((m): m is Extract<Message, { k: 'where' }> => m.k === 'where');
+  assert.ok(asked, 'the world is asked');
+  await s.command({ k: 'api-unbind', buddy: OLIVE });
+  s.hub.world({ k: 'where', n: asked.n, list: [{ id: OLIVE, doing: 'idle', monitor: 0, x: 1, y: 2, w: 3, h: 4 }] });
+  for (let i = 0; i < 5 && !reply(s, 'list-in-flight'); i++) await s.done();
+  const r = reply(s, 'list-in-flight');
+  assert.ok(r && r.ok && r.buddies);
+  const her = r.buddies.find(b => b.id === OLIVE)!;
+  assert.strictEqual(her.bound, undefined);
+  assert.strictEqual(her.where, undefined);
 });

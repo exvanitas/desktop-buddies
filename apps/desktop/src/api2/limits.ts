@@ -53,20 +53,34 @@ export function createLimits(now: () => number) {
       w.add(a);
       return true;
     },
-    /* Null, and counted, if a request already let in is within its buddy's and the screen's limits;
-       otherwise which. Each of the app's buddies gets an even part of its share, never more than
-       LIMITS.perBuddy. */
+    /* A request already let in, against its buddy's and the screen's limits: checked first, and
+       charged only once it's done (below). */
+    check,
+    charge,
+    /* Both at once. */
     take(t: Take): 'rate-limited' | null {
-      const a = key(t.app);
-      const perBuddy = Math.min(LIMITS.perBuddy, Math.max(1, Math.ceil(shareOf(t.app) / Math.max(1, t.bound))));
-      if (t.buddy !== undefined && w.count(`buddy ${a} ${t.buddy}`) >= perBuddy) return 'rate-limited';
-      if (t.line !== undefined && (w.count(`line ${a} ${t.line}`) >= LIMITS.lines || w.count('screen') >= LIMITS.screen)) return 'rate-limited';
-      if (t.buddy !== undefined) w.add(`buddy ${a} ${t.buddy}`);
-      if (t.line !== undefined) { w.add(`line ${a} ${t.line}`); w.add('screen'); }
-      return null;
+      const r = check(t);
+      if (!r) charge(t);
+      return r;
     },
     /* How many counters are kept: they go as they expire. */
     get size() { return w.size; }
   };
+  /* Null if a request already let in is within its buddy's and the screen's limits; otherwise which.
+     Nothing is counted: `charge` does that, once it's done. Each of the app's buddies gets an even
+     part of its share, never more than LIMITS.perBuddy. */
+  function check(t: Take): 'rate-limited' | null {
+    const a = key(t.app);
+    const perBuddy = Math.min(LIMITS.perBuddy, Math.max(1, Math.ceil(shareOf(t.app) / Math.max(1, t.bound))));
+    if (t.buddy !== undefined && w.count(`buddy ${a} ${t.buddy}`) >= perBuddy) return 'rate-limited';
+    if (t.line !== undefined && (w.count(`line ${a} ${t.line}`) >= LIMITS.lines || w.count('screen') >= LIMITS.screen)) return 'rate-limited';
+    return null;
+  }
+  /* It was done: it counts. */
+  function charge(t: Take) {
+    const a = key(t.app);
+    if (t.buddy !== undefined) w.add(`buddy ${a} ${t.buddy}`);
+    if (t.line !== undefined) { w.add(`line ${a} ${t.line}`); w.add('screen'); }
+  }
 }
 export type Limits = ReturnType<typeof createLimits>;

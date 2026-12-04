@@ -510,10 +510,21 @@ try {
         $ns = @($ev.events | ForEach-Object { [int]$_.n })
         Expect 'v2.events_numbered' ($ev -and $ev.v -eq 2 -and $ev.run -and $ns.Count -ge 2 -and $ev.first -eq $ns[0] -and $ev.last -eq $ns[-1] -and (@(for ($i = 1; $i -lt $ns.Count; $i++) { if ($ns[$i] -ne $ns[$i - 1] + 1) { 1 } }).Count -eq 0)) "$($ns -join ',')"
         Expect 'v2.events_no_other_app' (-not ([IO.File]::ReadAllText((Join-Path $data ($evPath -replace '/', '\')), [Text.Encoding]::UTF8) -match 'E2E Check|library\\|\.png')) ''
-        # Readable by this user alone: nothing for Everyone, Users or Authenticated Users.
+        # Each event goes where it belongs: every one about a buddy in the driver's file is about hers,
+        # and the other app, which asked in version 2 too, so has a file this run, hears nothing of her.
+        $foreign = @($ev.events | Where-Object { $null -ne $_.buddy -and $_.buddy -ne $her.id })
+        $askerPath = 'api/events/' + (Hex $asker.ToLowerInvariant()) + '.json'
+        $askerEv = Events-Of $askerPath
+        $leaked = @(if ($askerEv) { $askerEv.events | Where-Object { $null -ne $_.buddy } })
+        Expect 'v2.events_routed' ($foreign.Count -eq 0 -and $askerEv -and $leaked.Count -eq 0) "driver's about others: $($foreign.Count); other app's file: $(if ($askerEv) { 'there' } else { 'missing' }), about a buddy: $(@($leaked | ForEach-Object { $_.e }) -join ' ')"
+        # Readable by this user alone: every grant is to this user, SYSTEM or Administrators, by SID,
+        # whatever the names are in this Windows' language.
+        $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $okSids = @($me, 'S-1-5-18', 'S-1-5-32-544')
         $acl = Get-Acl -LiteralPath (Join-Path $data ($evPath -replace '/', '\'))
-        $wide = @($acl.Access | Where-Object { $_.AccessControlType -eq 'Allow' -and "$($_.IdentityReference)" -match '^(Everyone|BUILTIN\\Users|NT AUTHORITY\\Authenticated Users)$' })
-        Expect 'v2.events_user_only' ($wide.Count -eq 0) (@($wide | ForEach-Object { "$($_.IdentityReference) $($_.FileSystemRights)" }) -join '; ')
+        $grants = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | Where-Object { $_.AccessControlType -eq 'Allow' })
+        $wide = @($grants | Where-Object { $okSids -notcontains $_.IdentityReference.Value })
+        Expect 'v2.events_user_only' ($grants.Count -gt 0 -and $wide.Count -eq 0) (@($wide | ForEach-Object { "$($_.IdentityReference.Value) $($_.FileSystemRights)" }) -join '; ')
         if (Task 'v2_talk_off' @{ 'do' = 'scope'; app = $driver; scope = 'talk'; on = $false }) {
           $r = Send2 $driver 'say' ($bj + ',"text":"quiet?"')
           Expect 'v2.talk_off' ((Err $r) -eq 'talk-off') (Err $r)
