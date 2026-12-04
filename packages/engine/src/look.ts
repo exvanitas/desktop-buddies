@@ -204,10 +204,12 @@ export function createLook(world: WorldState, me: Character, P: PetState, { bubb
     refresh() { cache.clear(); shown = null; tag.text = me.data.name || ''; },
     center: () => ({ x: geo.cx, y: geo.cy, s: me.size, k: P.k }),
     /* Is what she shows for this pose, her own art or a fallback's, clearly lower than her standing art? The main image isn't.
-       The pose she's showing is judged by the frame she's on, so a Dizzy that ends lying down gets up; a file whose
-       frames all carry the pose's whole box is judged as before. */
-    down(pose: string) {
-      const r = resolve(pose as PoseKey), bb = shown && shown.pose === pose ? shown.bb : r.bb;
+       `end`: the pose is ending at this time of its art (60 Hz frames), so the frame it ends on is judged, the last one
+       before that time: a Dizzy that ends lying down gets up, however the ticks fall. Without it, the pose she's showing
+       is judged by the frame she's on. A file whose frames all carry the pose's whole box is judged as before either way. */
+    down(pose: string, end?: number) {
+      const r = resolve(pose as PoseKey), n = r.frames.length;
+      const bb = end !== undefined ? r.frames[(Math.max(Math.ceil(end * r.fps / 60 - 1e-9), 1) - 1) % n]!.bb : shown && shown.pose === pose ? shown.bb : r.bb;
       return !!r.key && (bb.y1 - bb.y0) * r.scale < DOWN * tall(resolve('stand'));
     }
   };

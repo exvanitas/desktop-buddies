@@ -57,6 +57,21 @@ test('the frame she ends on counts: a Dizzy that sinks down gets up, one that en
   assert.strictEqual(getsUp({ stand: art('stand', [.9]), dizzy: art('dizzy', [.5, .5, .9]), stand_up: UP }), null);
 });
 
+/* Three passes of a 30-tick Dizzy at 6 fps. A tick landing exactly on its end shows the first frame of a pass
+   that never plays; one stepping over it never shows that frame. Either way she ends on the last frame. */
+test('the frame she ends on is the last of her last pass, wherever the ticks fall', () => {
+  for (const [hs, want] of [[[.9, .9, .5], 'stand_up'], [[.5, .5, .9], null]] as const) {
+    for (const dt of [1, 2.4]) {
+      const { pet } = onFloor({ stand: art('stand', [.9]), dizzy: art('dizzy', [...hs]), stand_up: UP });
+      pet.go('dizzy'); pet.P.dur = 90;
+      let landed = false;
+      for (let i = 0; i < 200 && !pet.P.clip && pet.P.state === 'dizzy'; i++) { pet.tick(dt); if (pet.P.t === 90) landed = true; }
+      assert.strictEqual(landed, dt === 1, `ticks of ${dt}: one lands on the end exactly or none does`);
+      assert.strictEqual(pet.P.clip ? pet.P.clip.pose : null, want, `ending ${hs.join()}, ticks of ${dt}`);
+    }
+  }
+});
+
 test('a file whose frames all carry the pose\'s whole box: one tall frame makes the pose tall, as before', () => {
   const whole = (name: string, hs: number[]) => { const a = art(name, hs), top = 1 - Math.max(...hs); for (const f of a.frames) f.bb.y0 = top; return a; };
   assert.strictEqual(getsUp({ stand: art('stand', [.9]), dizzy: whole('dizzy', [.5, .9, .5]), stand_up: UP }), null);

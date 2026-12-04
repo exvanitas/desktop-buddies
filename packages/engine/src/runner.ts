@@ -96,8 +96,9 @@ export interface Actor {
   clipLength(pose: string): number;
   /* How long one pass of her own art for a pose lasts, or 0 when it has one frame or none. */
   loop(pose: string): number;
-  /* Is her own art for this pose clearly lower than her standing art? Without art of its own, yes. */
-  down(pose: string): boolean;
+  /* Is her own art for this pose clearly lower than her standing art? Without art of its own, yes.
+     `end`, as the pose ends: the time of its art it ends at, so the frame it ends on is judged. */
+  down(pose: string, end?: number): boolean;
   /* how the pace table is read */
   duration(name: string): number | [number, number];
   weight(name: string): number;
@@ -142,9 +143,9 @@ export function createRunner<A extends Actor>(book: Book, parts: Parts<A>, actor
     if (arg && arg.line != null) { if (step.say) actor.say(arg.line); }
     else if (step.say && (step.odds === undefined || actor.random() < step.odds)) actor.say(actor.line(step.say));
   }
-  /* the clip to play, if she has art for it and its pose asks for it */
-  function drawn(c: Clip | undefined, pose: string) {
-    if (!c || (c.ifDown && !actor.down(pose))) return null;
+  /* the clip to play, if she has art for it and its pose asks for it (by the frame it ends on, at `end`) */
+  function drawn(c: Clip | undefined, pose: string, end?: number) {
+    if (!c || (c.ifDown && !actor.down(pose, end))) return null;
     return actor.hasArt(c.clip) ? c.clip : c.or && actor.hasArt(c.or) ? c.or : null;
   }
   /* the pose a clip that just ended showed, while it hands on */
@@ -241,8 +242,11 @@ export function createRunner<A extends Actor>(book: Book, parts: Parts<A>, actor
   function clip(pose: string, then: () => void) {
     P.clip = { pose, then }; P.t = 0; P.dur = actor.clipLength(pose); entered++;
   }
+  /* How she gets up is chosen by the frame the step ends on: its time is up at the end of its pass, or now
+     if a motion stopped it, whatever the size of the ticks that got there. */
   function finish(b: Behaviour) {
-    const exit = drawn(b.exit, b.main.pose);
+    const end = P.dur > 0 ? passEnd(P.dur, b.main.hold ? actor.loop(pose()) : 0) : P.t;
+    const exit = drawn(b.exit, b.main.pose, end);
     if (exit) return clip(exit, () => after(b));
     after(b);
   }
