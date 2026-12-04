@@ -8,8 +8,10 @@ import { LIMITS, validLabel } from './schema';
 /* `badge`: the "From <app>" badge on her lines, which only the person can turn off, and only on a
    buddy bound to that app. */
 export interface Binding { app: string; label: string; buddy: string; badge: boolean }
-/* A bind waiting on the person. `buddy`: the one the app would like, if it said. */
-export interface BindAsk { app: string; label: string; buddy?: string }
+/* A bind waiting on the person. `ask`: its own id, never repeated, which the person's answer names, so
+   an answer can only ever be to the question it was shown for. `buddy`: the one the app would like,
+   if it said. */
+export interface BindAsk { ask: string; app: string; label: string; buddy?: string }
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const BUDDY = /^[A-Za-z0-9_-]{1,64}$/;
@@ -51,9 +53,9 @@ export function createBindings(start: Binding[] = []) {
       asks = [...asks, a];
       return 'added';
     },
-    /* The question, as the Manager names it, taken off the list: undefined if it isn't waiting. */
-    take(app: string, label: string) {
-      const a = asks.find(x => same(x.app, app) && same(x.label, label));
+    /* The question with this id taken off the list: undefined if it isn't waiting. */
+    take(ask: string) {
+      const a = asks.find(x => x.ask === ask);
       if (a) asks = asks.filter(x => x !== a);
       return a;
     },

@@ -6,14 +6,17 @@
 
    Phase A can't tell who's asking: any program on the PC can use any app's name. So nothing here is
    disruptive: everything an app can do is visible and gone in seconds, a bind always needs the
-   person in the Manager, and the person always wins. See docs/local-api.md, Version 2. */
+   person in the Manager, and the person always wins. See docs/local-api.md, Version 2.
+
+   An app is known by one name everywhere: the one the person allowed (host.name), whatever case a
+   request spells it in. */
 import type { AppLine } from '@buddies/engine';
 import type { Consent } from '../local-api';
 import type { Binding, Bindings } from './bindings';
 import { eventsPath, type EventBody, type Events, type HoldEnd } from './events';
 import { createLeases } from './leases';
 import { createLimits } from './limits';
-import { ACTIONS, API_POSES, LIMITS, PLAY_OF, parse2, refused, type Action, type Binding2, type Buddy2, type Reply2, type Request2, type Where } from './schema';
+import { ACTIONS, API_POSES, LIMITS, PLAY_OF, parse2, refused, type Action, type Binding2, type Buddy2, type Error2, type Reply2, type Request2, type Where } from './schema';
 
 /* A buddy as the hub knows her: `poses`, which of API_POSES she has her own art for; `wave`, whether
    version 1's wave is hers to do. */
@@ -28,26 +31,36 @@ export interface CoreHost {
   after(ms: number, f: () => void): void;
   on(): boolean; ready(): boolean; paused(): boolean; hidden(): boolean;
   consent(app: string): Consent;
+  /* The name the person allowed an app by, for a name in any case. Only asked of allowed apps. */
+  name(app: string): string;
   /* Ask the person about a new app, as version 1 does. */
   ask(app: string): 'asked' | 'busy' | 'full';
   scopes(app: string): Scopes;
   buddies(): HubBuddy[];
-  /* Every copy of her plays this behaviour once. */
+  /* Every copy of her plays this behaviour once, as another app asked. */
   play(buddy: string, behaviour: string): void;
   /* Every copy of her holds this pose, or lets go. */
   hold(buddy: string, pose: string | null): void;
+  /* Nothing an app asked for goes on with any copy of her: its hold ends, and a pose waiting for her
+     to land won't start. */
+  drop(buddy: string): void;
   /* A line on her first copy, and taking it back. */
   say(buddy: string, text: string, app: string, o: AppLine): void;
   unsay(buddy: string, app: string, key?: string): void;
   /* Where each copy of these buddies is, and what she's doing, as soon as the world says. */
   where(buddies: string[]): Promise<Map<string, Where[]>>;
+  /* A bind question's id, never repeated, even across runs. */
+  nonce(): string;
   /* A bind question is waiting: show the Manager. */
   asked(): void;
   /* The bindings changed: keep them, and tell every window. */
   saved(): void;
+  /* An app's events are gone, or every app's: its file goes. */
+  cleared(app?: string): void;
 }
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+const key = (app: string) => app.toLowerCase();
 /* A copy's world id is her id, then ~n for every copy after the first: roster.ts. */
 export const copyOf = (id: string) => { const i = id.indexOf('~'); return i < 0 ? { buddy: id, copy: 0 } : { buddy: id.slice(0, i), copy: Number(id.slice(i + 1)) || 0 }; };
 /* What the hub saw last, to tell apps what changed. */
@@ -55,32 +68,34 @@ export interface Seen { paused: boolean; hidden: boolean; out: Map<string, numbe
 
 export function createCore(host: CoreHost, bindings: Bindings, events: Events) {
   const leases = createLeases(host.now), limits = createLimits(host.now);
-  /* Apps that spoke version 2 this run: with the bound ones, they hear what's said to every app. */
-  const spoke = new Set<string>();
-  /* The last line each app put on a buddy, by her id, so one with the same bubble id replaces it. */
+  /* Apps that spoke version 2 this run, by key: with the bound ones, they hear what's said to every
+     app. Only allowed apps get here, and Remove takes one off, so it's never more than they are. */
+  const spoke = new Map<string, string>();
+  /* The last line an app put on each buddy, by her id, so one with the same bubble id replaces it. */
   const lines = new Map<string, { app: string; key: string; until: number }>();
   /* Each copy's last click, for a double-click. */
   const clicks = new Map<string, number>();
   /* Each app's new bind questions, which show the Manager, and the labels the person said Not now to
-     this run, so an app can't keep a window coming up. */
+     this run, so an app can't keep a window coming up. By key; Remove takes an app's away. */
   const asked = new Map<string, number[]>(), declined = new Map<string, Set<string>>();
   function decline(app: string, label: string) {
-    const k = app.toLowerCase(), set = declined.get(k) ?? new Set<string>();
+    const k = key(app), set = declined.get(k) ?? new Set<string>();
     if (set.size >= LIMITS.declined) set.delete(set.values().next().value!);
     set.add(label.toLowerCase()); declined.set(k, set);
   }
   let seen: Seen | null = null;
+  /* Quitting: nothing more is written, so nothing can hold up a save of the Maker's. */
+  let closing = false;
 
   const allowed = (app: string) => host.consent(app) === 'allow';
-  /* An app hears only if the person allowed it, with its events on. */
-  function tell(app: string, body: EventBody) { if (allowed(app) && host.scopes(app).events) events.add(app, body); }
+  /* An app hears only while the API is on, if the person allowed it, with its events on. */
+  function tell(app: string, body: EventBody) { if (!closing && host.on() && allowed(app) && host.scopes(app).events) events.add(app, body); }
   function tellOwner(buddy: string, body: EventBody) { const b = bindings.owner(buddy); if (b) tell(b.app, body); }
   /* What every app that's listening hears: those bound to a buddy, and those that spoke version 2
-     this run. Each app once, by its name in any case. */
+     this run. Each app once. */
   function listeners() {
-    const names = new Map<string, string>();
-    for (const b of bindings.list) names.set(b.app.toLowerCase(), b.app);
-    for (const a of spoke) if (!names.has(a.toLowerCase())) names.set(a.toLowerCase(), a);
+    const names = new Map<string, string>(spoke);
+    for (const b of bindings.list) if (!names.has(key(b.app))) names.set(key(b.app), b.app);
     return [...names.values()];
   }
   const tellAll = (body: EventBody) => { for (const app of listeners()) tell(app, body); };
@@ -101,9 +116,22 @@ export function createCore(host: CoreHost, bindings: Bindings, events: Events) {
     armed = at;
     host.after(wait + 1, () => { armed = null; sweep(); });
   }
+  /* Leases whose time is up end, whether the timer got there first or a request did. */
   function sweep() {
     for (const l of leases.expired()) { host.hold(l.buddy, null); tell(l.app, { e: 'hold-ended', buddy: l.buddy, why: 'lease' }); }
     arm();
+  }
+
+  /* Requests refused for a limit are counted, not each logged, so a flood can't queue a log write per
+     launch: one line when it starts, and one with how many more when a request next gets through. */
+  let hushed = 0;
+  function limited() {
+    if (!hushed) host.note('api 2: refused rate-limited; more are counted, not logged');
+    hushed++;
+  }
+  function unhush() {
+    if (hushed > 1) host.note(`api 2: ${hushed - 1} more refused rate-limited`);
+    hushed = 0;
   }
 
   const bindingsOf = (app: string): Binding2[] => bindings.of(app).map(b => ({ buddy: b.buddy, label: b.label }));
@@ -115,52 +143,67 @@ export function createCore(host: CoreHost, bindings: Bindings, events: Events) {
 
   function done(id: string, more: Omit<Extract<Reply2, { ok: true }>, 'v' | 'id' | 'ok'> = {}): Reply2 { return { v: 2, id, ok: true, ...more }; }
 
-  /* Decided at once, in the order requests came; only list waits, for where everyone is. */
-  function decide(req: Request2): Reply2 | Promise<Reply2> {
-    const { id, app } = req;
-    const no = (e: Parameters<typeof refused>[1]) => refused(id, e);
+  /* A renewal: the same pose held again, by the app that holds her, before its lease is up. Free once
+     in a while: true, and noted, if this one is. */
+  function freeRenewal(req: Request2, app: string) {
+    if (req.do !== 'hold') return false;
+    const l = leases.get(req.buddy);
+    return !!l && same(l.app, app) && l.pose === req.pose && host.now() < l.until && leases.free(req.buddy);
+  }
+
+  /* Decided at once, in the order requests came; only list waits, for where everyone is. `app`: the
+     name the person allowed it by, or null if it isn't allowed. `free`: a renewal that costs nothing. */
+  function decide(req: Request2, app: string | null, free: boolean): Reply2 | Promise<Reply2> {
+    const { id } = req;
+    const no = (e: Error2) => refused(id, e);
     if (!host.ready()) return no('not-ready');
     if (!host.on()) return no('off');
     if (host.paused()) return no('paused');
-    const said = host.consent(app);
-    if (said === 'deny') return no('not-allowed');
-    if (said !== 'allow') { const a = host.ask(app); return no(a === 'asked' ? 'waiting' : a); }
-    if (!spoke.has(app) && ![...spoke].some(x => same(x, app))) spoke.add(app);
+    if (app === null) {
+      if (host.consent(req.app) === 'deny') return no('not-allowed');
+      const a = host.ask(req.app);
+      return no(a === 'asked' ? 'waiting' : a);
+    }
+    if (!spoke.has(key(app))) spoke.set(key(app), app);
     const mine = bindings.of(app), scopes = host.scopes(app);
-    const buddy = 'buddy' in req && req.do !== 'bind' ? req.buddy : undefined;
+    const buddy = 'buddy' in req ? req.buddy : undefined;
     const bound = buddy !== undefined ? bindings.mine(app, buddy) : undefined;
-    const lease = buddy !== undefined ? leases.get(buddy) : undefined;
-    /* A renewal: the same pose held again by the app that holds it. Free once in a while. */
-    const renewal = req.do === 'hold' && lease !== undefined && same(lease.app, app) && lease.pose === req.pose;
-    const line = req.do === 'say' ? sayLine(req) : undefined;
-    if (!(renewal && leases.free(req.buddy))) {
-      const r = limits.take({ app, bound: mine.length, ...(bound ? { buddy: bound.buddy } : {}), ...(line?.fresh ? { line: req.do === 'say' ? req.buddy : '' } : {}) });
+    const line = req.do === 'say' ? sayLine(req, app) : undefined;
+    if (!free) {
+      const r = limits.take({ app, bound: mine.length, ...(bound ? { buddy: bound.buddy } : {}), ...(line?.fresh && req.do === 'say' ? { line: req.buddy } : {}) });
       if (r) return no(r);
     }
-    /* Any request of the holding app on her renews its lease. */
-    if (buddy !== undefined) leases.renew(app, buddy);
+    const r = act(req, app, scopes, mine.length, bound, line);
+    /* Any request of the holding app on her that's done renews its lease. */
+    if (buddy !== undefined && !(r instanceof Promise) && r.ok) leases.renew(app, buddy);
+    return r;
+  }
 
+  function act(req: Request2, app: string, scopes: { talk: boolean; bind: boolean }, count: number, bound: Binding | undefined, line: ReturnType<typeof sayLine> | undefined): Reply2 | Promise<Reply2> {
+    const { id } = req;
+    const no = (e: Error2) => refused(id, e);
     if (req.do === 'hello') return done(id, { api: 2, phase: 'a', can: can(app), bindings: bindingsOf(app), events: eventsPath(app), poses: API_POSES });
-    if (req.do === 'list') return list(req.id, app);
+    if (req.do === 'list') return list(id, app);
     if (req.do === 'bind') {
       if (!scopes.bind) return no('bind-off');
       const had = bindings.labelled(app, req.label);
       if (had) return done(id, { bound: { buddy: had.buddy, label: had.label } });
-      if (mine.length >= LIMITS.bindings) return no('too-many');
+      if (count >= LIMITS.bindings) return no('too-many');
       if (req.buddy !== undefined && !host.buddies().some(b => b.id === req.buddy)) return no('no-buddy');
-      if (declined.get(app.toLowerCase())?.has(req.label.toLowerCase())) return no('declined');
-      const k = app.toLowerCase(), t = host.now(), recent = (asked.get(k) ?? []).filter(x => t - x < LIMITS.bindsMs);
+      if (declined.get(key(app))?.has(req.label.toLowerCase())) return no('declined');
+      const t = host.now(), recent = (asked.get(key(app)) ?? []).filter(x => t - x < LIMITS.bindsMs);
       const waiting = bindings.asks.some(x => same(x.app, app) && same(x.label, req.label));
       if (!waiting && bindings.asks.length >= LIMITS.binds) return no('busy');
       if (!waiting && recent.length >= LIMITS.newBinds) return no('rate-limited');
-      const a = bindings.ask({ app, label: req.label, ...(req.buddy !== undefined ? { buddy: req.buddy } : {}) });
+      const a = bindings.ask({ ask: host.nonce(), app, label: req.label, ...(req.buddy !== undefined ? { buddy: req.buddy } : {}) });
       if (a === 'busy') return no('busy');
-      if (a === 'added') { asked.set(k, [...recent, t]); host.asked(); }
+      if (a === 'added') { asked.set(key(app), [...recent, t]); host.asked(); }
       return done(id, { asked: true });
     }
 
-    const b = host.buddies().find(x => x.id === buddy);
+    const b = host.buddies().find(x => x.id === req.buddy);
     if (!b) return no('no-buddy');
+    const lease = leases.get(b.id);
     if (req.do === 'unbind') {
       if (!bound) return no('not-bound');
       unbind(b.id);
@@ -168,7 +211,7 @@ export function createCore(host: CoreHost, bindings: Bindings, events: Events) {
     }
     if (req.do === 'clear') {
       if (!scopes.talk) return no('talk-off');
-      const l = lines.get(b.id), cleared = !!l && same(l.app, app) && (req.bubble === undefined || l.key === req.bubble) && host.now() < l.until;
+      const l = lines.get(b.id), cleared = !!l && l.app === app && (req.bubble === undefined || l.key === req.bubble) && host.now() < l.until;
       if (cleared) { lines.delete(b.id); host.unsay(b.id, app, req.bubble); }
       return done(id, { cleared });
     }
@@ -186,10 +229,11 @@ export function createCore(host: CoreHost, bindings: Bindings, events: Events) {
       return done(id);
     }
     if (req.do === 'pose') {
-      /* On a buddy who isn't bound to it, an app can only wave, as in version 1, with talk on. */
+      /* A wave is a greeting, on any buddy, so it's Lines and waves', bound or not. On a buddy who isn't
+         bound to it, a wave is all an app can ask for, as in version 1. */
+      if (req.pose === 'wave' && !scopes.talk) return no('talk-off');
       if (!bound) {
         if (req.pose !== 'wave') return no(bindings.owner(b.id) ? 'bound-elsewhere' : 'not-bound');
-        if (!scopes.talk) return no('talk-off');
         if (!b.wave) return no('cant-do');
         host.play(b.id, PLAY_OF.wave);
         return done(id);
@@ -201,17 +245,18 @@ export function createCore(host: CoreHost, bindings: Bindings, events: Events) {
     /* hold */
     if (!bound) return no(bindings.owner(b.id) ? 'bound-elsewhere' : 'not-bound');
     if (!b.poses.includes(req.pose)) return no('cant-do');
-    if (!renewal || lease!.ms !== req.lease * 1000) {
+    const again = lease !== undefined && same(lease.app, app) && lease.pose === req.pose;
+    if (!again || lease.ms !== req.lease * 1000) {
       leases.set(bound.app, b.id, req.pose, req.lease);
-      if (!renewal) host.hold(b.id, req.pose);
+      if (!again) host.hold(b.id, req.pose);
       arm();
     }
     return done(id, { lease: req.lease });
   }
   /* A line's time, and whether it's new: one with the same bubble id as the app's line still up on her
      replaces it in place, and isn't a new line. */
-  function sayLine(req: Extract<Request2, { do: 'say' }>) {
-    const l = lines.get(req.buddy), fresh = !(req.bubble !== undefined && l && same(l.app, req.app) && l.key === req.bubble && host.now() < l.until);
+  function sayLine(req: Extract<Request2, { do: 'say' }>, app: string) {
+    const l = lines.get(req.buddy), fresh = !(req.bubble !== undefined && l && l.app === app && l.key === req.bubble && host.now() < l.until);
     const ms = req.seconds !== undefined ? req.seconds * 1000 : Math.max(LIMITS.sayMin * 1000, Math.min(LIMITS.sayMax * 1000, 2000 + [...req.text].length * 40));
     return { fresh, ms };
   }
@@ -238,25 +283,37 @@ export function createCore(host: CoreHost, bindings: Bindings, events: Events) {
   function lost(b: Binding) {
     const l = leases.get(b.buddy);
     if (l && same(l.app, b.app)) endHold(b.buddy, 'person');
+    host.drop(b.buddy);
     tell(b.app, { e: 'unbound', buddy: b.buddy, label: b.label });
   }
+  /* This app's events go, and its file: numbering starts again, under a new `run`. */
+  function mute(app: string) { events.forget(app); host.cleared(app); }
 
   return {
     leases,
     get limits() { return limits; },
-    /* A request, as raw JSON from any road, and its reply, or null when there's nobody to reply to. */
+    /* A request, as raw JSON from any road, and its reply, or null when there's nobody to reply to.
+       Every request is counted before anything else is done with it: one from an app the person
+       allowed against that app's limits, any other at the door, whatever name it gives. */
     async handle(raw: string): Promise<Reply2 | null> {
+      sweep();
       const p = parse2(raw), id = p.ok ? p.req.id : p.id;
-      if (!limits.door()) { host.note('api 2: refused rate-limited, everyone'); return id ? refused(id, 'rate-limited') : null; }
+      const app = p.ok && host.consent(p.req.app) === 'allow' ? host.name(p.req.app) : null;
+      const free = p.ok && app !== null && freeRenewal(p.req, app);
+      const through = free || (app !== null ? limits.enter(app, bindings.of(app).length) : limits.door());
+      if (!through) { limited(); return id ? refused(id, 'rate-limited') : null; }
+      if (hushed) unhush();
       if (!p.ok) { host.note(`api 2: refused ${p.error}${p.id ? '' : ', no reply'}`); return p.id ? refused(p.id, p.error) : null; }
-      const r = await decide(p.req);
+      const r = await decide(p.req, app, free);
       host.note(`api 2 ${p.req.do}: ${r.ok ? 'done' : r.error}`);
       return r;
     },
 
-    /* The person, in the Manager. A bind question answered with a buddy, or null for Not now. */
-    answer(app: string, label: string, buddy: string | null) {
-      const a = bindings.take(app, label);
+    /* The person, in the Manager: the bind question with this id answered with a buddy, or null for
+       Not now. An answer to a question that's gone (answered already, or asked again since under a
+       new id) does nothing. */
+    answer(ask: string, buddy: string | null) {
+      const a = bindings.take(ask);
       if (!a) return false;
       if (buddy === null || !allowed(a.app)) { decline(a.app, a.label); tell(a.app, { e: 'bind-declined', label: a.label }); host.saved(); return true; }
       const r = bindings.bind(a.app, a.label, buddy);
@@ -268,16 +325,28 @@ export function createCore(host: CoreHost, bindings: Bindings, events: Events) {
     },
     unbind,
     badge(buddy: string, on: boolean) { if (bindings.badge(buddy, on)) host.saved(); },
-    /* An app removed, or turned off: its holds end, its questions go, and it's told it lost each
-       buddy, though it's no longer allowed to hear it. Its bindings go only when removed. */
-    forget(app: string, bindingsToo: boolean) {
+    /* An app's events turned off: what it had goes, file and all. */
+    mute,
+    /* An app's asking turned off: its questions go. */
+    unask(app: string) { if (bindings.dropAsks(app).length) host.saved(); },
+    /* An app removed: its holds end, its questions and bindings go, and so does everything kept for it,
+       its events file too. */
+    forget(app: string) {
       for (const l of leases.all) if (same(l.app, app)) endHold(l.buddy, 'person');
       bindings.dropAsks(app);
-      if (bindingsToo) bindings.forget(app);
+      for (const b of bindings.forget(app)) host.drop(b.buddy);
+      spoke.delete(key(app)); asked.delete(key(app)); declined.delete(key(app));
+      mute(app);
       host.saved();
     },
-    /* The API turned off: every hold ends and every question goes. Bindings stay. */
-    off() { for (const l of leases.all) endHold(l.buddy, 'person'); bindings.dropAsks(); host.saved(); },
+    /* The API turned off: every hold ends, every question goes, and every app's events, file and all.
+       Bindings stay. */
+    off() {
+      for (const l of leases.all) endHold(l.buddy, 'person');
+      bindings.dropAsks();
+      events.forgetAll(); host.cleared();
+      host.saved();
+    },
     /* She was deleted: her app hears, and loses her. */
     removed(buddy: string) {
       const b = bindings.owner(buddy);
@@ -285,6 +354,13 @@ export function createCore(host: CoreHost, bindings: Bindings, events: Events) {
       unbind(buddy);
       lines.delete(buddy);
     },
+    /* Her art changed: a hold in a pose she has no art of her own for any more ends. */
+    art() {
+      const all = host.buddies();
+      for (const l of leases.all) if (!all.find(b => b.id === l.buddy)?.poses.includes(l.pose)) endHold(l.buddy, 'art');
+    },
+    /* A version 1 line went up on her, over whatever an app had there. */
+    said(buddy: string) { lines.delete(buddy); },
 
     /* What the person did to one copy, from the world. Picking her up, or a hold the world couldn't
        start because she was in the person's hand, ends the hold. */
@@ -311,14 +387,14 @@ export function createCore(host: CoreHost, bindings: Bindings, events: Events) {
         const before = was.out.get(b.buddy) ?? 0, after = now.out.get(b.buddy) ?? 0;
         if (before && !after) { endHold(b.buddy, 'person'); tell(b.app, { e: 'sent-home', buddy: b.buddy }); }
         else if (!before && after) tell(b.app, { e: 'called-out', buddy: b.buddy });
-        /* a copy called while she's held holds too */
-        else if (after > before) { const l = leases.get(b.buddy); if (l) host.hold(b.buddy, l.pose); }
         const name = now.names.get(b.buddy), had = was.names.get(b.buddy);
         if (name !== undefined && had !== undefined && name !== had) tell(b.app, { e: 'library-changed', buddy: b.buddy, name });
       }
     },
     started() { tellAll({ e: 'app-started' }); },
-    quitting() { tellAll({ e: 'app-quitting' }); }
+    /* Nothing more is written: an app learns Desktop Buddies is gone when its events stop and a request
+       starts it, as phase A can't promise to write anything in the time a quit gives. */
+    quitting() { closing = true; }
   };
 }
 export type Core = ReturnType<typeof createCore>;

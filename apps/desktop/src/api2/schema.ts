@@ -82,10 +82,40 @@ const KEYS: Record<Action, { must: readonly string[]; may: readonly string[] }> 
 const has = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
 const BUDDY = /^[A-Za-z0-9_-]{1,64}$/;
 const BUBBLE = /^[a-z0-9_-]{1,32}$/;
-/* A label is shown to the person, so it's letters, marks and digits in any script, with . _ - and
-   single spaces between words: no controls, no invisible or direction-changing characters. */
-const LABEL = /^[\p{L}\p{M}\p{N}._-]+( [\p{L}\p{M}\p{N}._-]+)*$/u;
-export const validLabel = (l: unknown): l is string => typeof l === 'string' && [...l].length <= LIMITS.label && LABEL.test(l);
+/* A label is shown to the person, so it's letters and digits in any script, each with at most four
+   marks on it, with . _ - and single spaces between words: no controls, nothing invisible, nothing
+   that changes the text's direction, and no mark on nothing. It's kept as NFC, so two labels that
+   look the same are the same. */
+const UNIT = '(?:[\\p{L}\\p{N}]\\p{M}{0,4}|[._-])';
+const LABEL = new RegExp(`^${UNIT}+(?: ${UNIT}+)*$`, 'u');
+const INVISIBLE = /\p{Default_Ignorable_Code_Point}/u;
+export const validLabel = (l: unknown): l is string => typeof l === 'string' && [...l].length <= LIMITS.label && l === l.normalize('NFC') && LABEL.test(l) && !INVISIBLE.test(l);
+
+/* Whether the JSON text of an object has a key twice at its top level, which JSON.parse would quietly
+   settle by keeping the last. Keys are compared as JSON reads them, escapes and all. */
+const COLON = /[ \t\r\n]*:/y;
+export function twiceKeyed(raw: string): boolean {
+  const seen = new Set<string>();
+  let depth = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i];
+    if (c === '"') {
+      let j = i + 1;
+      while (j < raw.length && raw[j] !== '"') j += raw[j] === '\\' ? 2 : 1;
+      const token = raw.slice(i, j + 1);
+      COLON.lastIndex = j + 1;
+      if (depth === 1 && COLON.test(raw)) {
+        let k: string;
+        try { k = JSON.parse(token) as string; } catch { return true; }
+        if (seen.has(k)) return true;
+        seen.add(k);
+      }
+      i = j;
+    } else if (c === '{' || c === '[') depth++;
+    else if (c === '}' || c === ']') depth--;
+  }
+  return false;
+}
 const whole = (n: unknown, lo: number, hi: number): n is number => typeof n === 'number' && Number.isInteger(n) && n >= lo && n <= hi;
 
 /* The version a raw request says, if it's JSON of an object with a `v` at all, so the road can hand
@@ -105,9 +135,11 @@ export function parse2(raw: string): Parsed2 {
   try { o = JSON.parse(raw); } catch { return { ok: false, error: 'bad-request' }; }
   if (o === null || typeof o !== 'object' || Array.isArray(o)) return { ok: false, error: 'bad-request' };
   const r = o as Record<string, unknown>;
+  /* Each key once: with two, the first never reaches a check. Nothing in a request is nested. */
+  const flat = Object.values(r).every(v => v === null || typeof v !== 'object');
   const id = has(r, 'id') && typeof r.id === 'string' && ID.test(r.id) ? r.id : undefined;
   const no = (error: Error2): Parsed2 => ({ ok: false, error, ...(id ? { id } : {}) });
-  if (!id || r.v !== 2 || !validApp(r.app)) return no('bad-request');
+  if (!id || r.v !== 2 || !validApp(r.app) || !flat || twiceKeyed(raw)) return no('bad-request');
   if (typeof r.do !== 'string') return no('bad-request');
   if (!has(KEYS, r.do)) return no('unknown-action');
   const act = r.do as Action, { must, may } = KEYS[act], own = Object.keys(r);
@@ -115,9 +147,11 @@ export function parse2(raw: string): Parsed2 {
   const app = r.app as string;
   if (act === 'hello' || act === 'list') return { ok: true, req: { id, app, do: act } };
   if (act === 'bind') {
-    if (!validLabel(r.label)) return no('bad-request');
+    if (typeof r.label !== 'string') return no('bad-request');
+    const label = r.label.normalize('NFC');
+    if (!validLabel(label)) return no('bad-request');
     if (has(r, 'buddy') && (typeof r.buddy !== 'string' || !BUDDY.test(r.buddy))) return no('bad-request');
-    return { ok: true, req: { id, app, do: 'bind', label: r.label, ...(has(r, 'buddy') ? { buddy: r.buddy as string } : {}) } };
+    return { ok: true, req: { id, app, do: 'bind', label, ...(has(r, 'buddy') ? { buddy: r.buddy as string } : {}) } };
   }
   if (typeof r.buddy !== 'string' || !BUDDY.test(r.buddy)) return no('bad-request');
   const buddy = r.buddy;

@@ -23,11 +23,15 @@ export function createPet(world: WorldState, data: BuddyData) {
      she comes down after it, and a hold the person ended. */
   const tell = (what: Told) => world.heard?.(data.id, what);
   let thrown = false;
+  /* A pose another app asked for that waits in P.next for her to land. */
+  let appNext: string | null = null;
   function emit(event: string, arg?: Arg) {
     if (event === 'grabbed') {
       thrown = false; tell('picked-up');
       /* The person always wins: picking her up ends any hold, at once. */
       if (P.hold) { P.hold = null; tell('hold-ended'); }
+      if (appNext !== null && P.next === appNext) P.next = null;
+      appNext = null;
     }
     else if (event === 'clicked') tell('clicked');
     else if (event === 'released') { thrown = true; tell('thrown'); }
@@ -78,10 +82,22 @@ export function createPet(world: WorldState, data: BuddyData) {
   }
 
   runner.go('air');
-  return {
+  const pet = {
     id: data.id, P, update, tick, go: runner.go,
-    /* The hold is only ever hold()'s, so nothing asked for by name can leave her in it with no pose. */
-    act(a: string) { if (a !== HOLD) runner.act(a); },
+    /* The hold is only ever hold()'s, so nothing asked for by name can leave her in it with no pose.
+       `app`: another app asked for it, so drop() takes it back if it's still waiting for her to land. */
+    act(a: string, app = false) {
+      if (a === HOLD) return;
+      runner.act(a);
+      if (app) appNext = P.next === a ? a : null;
+    },
+    /* Nothing another app asked for goes on with her: its hold ends, and a pose it asked for that's
+       waiting for her to land won't start. The person won, or the app lost her. */
+    drop() {
+      if (appNext !== null && P.next === appNext) P.next = null;
+      appNext = null;
+      pet.hold(null);
+    },
     say: (t: string, from = '', o?: AppLine) => voice.say(t, from, o), unsay: voice.unsay,
     /* Another app holds her in a pose, or lets go with null. In someone's hand she can't be: the person
        wins, so that hold ends as it starts. Off the floor she gets there first, as any act does. */
@@ -96,9 +112,11 @@ export function createPet(world: WorldState, data: BuddyData) {
     faceTo(x: number) { P.dir = x < P.x ? -1 : 1; },
     /* Drawn where she lands at once, so a paused world shows her there too. */
     bring(at: { x: number; y: number }) { hands.drop(); body.bring(at); look.render(runner.pose(), runner.anim(), runner.once(), 0, runner.entry()); },
-    /* Wave says its own hello, so bye comes after. A host removes the pet GOODBYE_MS later. */
-    farewell() { if (P.surf === 'floor') runner.go('wave'); voice.say(voice.line('bye')); }
+    /* Wave says its own hello, so bye comes after. A host removes the pet GOODBYE_MS later. Sent home
+       is the person's: nothing another app asked for goes on with her. */
+    farewell() { pet.drop(); if (P.surf === 'floor') runner.go('wave'); voice.say(voice.line('bye')); }
   };
+  return pet;
 }
 export type Pet = ReturnType<typeof createPet>;
 /* What a buddy tells whoever runs the world. */

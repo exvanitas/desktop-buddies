@@ -192,6 +192,8 @@ export interface OverlayIO {
   gone?(from: string, text: string, at: { ms: number; by: Held; pose: string }): void;
   /* The pose an image of hers is from; its file name when this isn't given. */
   poseOf?(name: string): string;
+  /* Her decoded image is seen, from a pose it wasn't last told from: the pose, by poseOf. */
+  shown?(pose: string): void;
 }
 /* What a bubble holds: nothing shown, one of her own lines, or an app's. */
 export type Held = { kind: 'hidden' } | { kind: 'own'; text: string } | { kind: 'app'; from: string; text: string };
@@ -318,18 +320,22 @@ export function watchOverlay(root: Element, io: OverlayIO, look: Look = platform
     });
   };
   const isWaveNow = (img: HTMLImageElement) => io.isWave(imageName(img.getAttribute('src') ?? ''));
+  /* the pose her image was last told as showing */
+  const shownPose = new WeakMap<Element, string>();
+  const poseOfImage = (img: HTMLImageElement) => io.poseOf ? io.poseOf(imageName(img.getAttribute('src') ?? '')) : '';
+  const newPose = (img: HTMLImageElement) => !!io.shown && !!io.poseOf && shownPose.get(img) !== poseOfImage(img);
+  /* One judgment of her image at a time, for both: a wave starting, and the pose she's shown in. */
   const image = (img: HTMLImageElement) => {
-    if (!isWaveNow(img)) { waving.set(img, false); return; }
-    if (waving.get(img)) return;
+    if (!isWaveNow(img)) waving.set(img, false);
+    if (!(isWaveNow(img) && !waving.get(img)) && !newPose(img)) return;
     once(img, async () => {
-      if (waving.get(img)) return;
       await look.settle([img]);
-      if (!isWaveNow(img) || waving.get(img) || !decoded(img)) return;
+      if (!decoded(img)) return;
       const s = look.seen(img);
       if (s === 'unknown') return unknown();
       if (s !== 'yes') return;
-      waving.set(img, true);
-      io.waved(++waves);
+      if (isWaveNow(img) && !waving.get(img)) { waving.set(img, true); io.waved(++waves); }
+      if (newPose(img)) { const p = poseOfImage(img); shownPose.set(img, p); io.shown!(p); }
     });
   };
   const pet = (p: Element) => {

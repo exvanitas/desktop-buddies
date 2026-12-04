@@ -5,7 +5,7 @@ import type { BindAsk, Binding } from '../api2/bindings';
 import type { ApiApp, Scope } from '../manager-api';
 import { button, h } from '@buddies/peel/dom';
 
-export interface AskingIO { answer(app: string, allow: boolean): void; bind(app: string, label: string, buddy: string | null): void }
+export interface AskingIO { answer(app: string, allow: boolean): void; bind(ask: string, buddy: string | null): void }
 export interface ApiSettingIO { setOn(on: boolean): void; forget(app: string): void; scope(app: string, scope: Scope, on: boolean): void; unbind(buddy: string): void; badge(buddy: string, on: boolean): void }
 export interface ApiView { on: boolean; apps: ApiApp[]; asking: string[]; bindings: Binding[]; binds: BindAsk[]; ready: boolean; buddies: { id: string; name: string }[] }
 
@@ -42,7 +42,7 @@ export function createAsking(io: AskingIO) {
   /* Pick or confirm a buddy for this label. One already bound says to which app, and picking her moves
      her: that app loses her and is told. */
   function bindAsk(a: BindAsk, v: ApiView) {
-    const k = `${a.app.toLowerCase()}\n${a.label.toLowerCase()}`;
+    const k = a.ask;
     const free = v.buddies.filter(b => !v.bindings.some(x => x.buddy === b.id));
     const first = picked.get(k) ?? (a.buddy && v.buddies.some(b => b.id === a.buddy) ? a.buddy : free[0]?.id ?? v.buddies[0]?.id ?? '');
     const pick = h('select', { class: 'bind-pick', 'aria-label': `Buddy for ${a.label}` }, ...v.buddies.map(b => {
@@ -55,8 +55,8 @@ export function createAsking(io: AskingIO) {
       h('p', {}, h('b', { dir: 'auto' }, bindWords(a.app, a.label)),
         'It can play her poses and hold her in one for a minute at a time. You can take her back any time in Settings.'),
       v.buddies.length ? pick : h('small', {}, 'There are no buddies to give it.'),
-      button('Bind', () => { picked.delete(k); io.bind(a.app, a.label, pick.value); }, { class: 'btn sm go', disabled: !v.ready || !v.buddies.length }),
-      button('Not now', () => { picked.delete(k); io.bind(a.app, a.label, null); }, { class: 'btn sm', disabled: !v.ready }));
+      button('Bind', () => { picked.delete(k); io.bind(a.ask, pick.value); }, { class: 'btn sm go', disabled: !v.ready || !v.buddies.length }),
+      button('Not now', () => { picked.delete(k); io.bind(a.ask, null); }, { class: 'btn sm', disabled: !v.ready }));
   }
 }
 

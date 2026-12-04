@@ -190,13 +190,14 @@ function overlay(isWave: (name: string) => boolean = () => false) {
   const root = document.createElement('div');
   document.body.replaceChildren(root);
   const view = createView({ root, input, viewport: { x: 0, y: 0, scale: 1, w: 1920, h: 1040 } });
-  const said: string[] = [], waves: number[] = [], cannot: string[] = [], tags: string[] = [], lines: string[] = [];
+  const said: string[] = [], waves: number[] = [], cannot: string[] = [], tags: string[] = [], lines: string[] = [], shown: string[] = [];
   const answers = new Map<Element, Seen>();
   let all: Seen = 'yes', clock = 0;
   const look: Look = { settle: async () => {}, seen: el => answers.get(el) ?? all };
   const w = watchOverlay(root, {
     said: (f, t) => said.push(`${hex(f)} ${hex(t)}`), waved: n => waves.push(n), isWave, cannot: why => cannot.push(why), tags: (n, of) => tags.push(`${n} ${of}`),
-    up: (f, t, at) => lines.push(lineUp(f, t, at)), gone: (f, t, at) => lines.push(lineGone(f, t, at)), poseOf: name => name === 'w1.webp' ? 'wave' : name === 's.webp' ? 'base' : name
+    up: (f, t, at) => lines.push(lineUp(f, t, at)), gone: (f, t, at) => lines.push(lineGone(f, t, at)), poseOf: name => name === 'w1.webp' ? 'wave' : name === 's.webp' ? 'base' : name === 't1.webp' || name === 't2.webp' ? 'think' : name,
+    shown: p => shown.push(p)
   }, look, () => clock);
   const settle = async () => { for (let i = 0; i < 8; i++) { await tick(); w.flush(); } };
   const show = async (f: Frame) => { view.apply(f); await settle(); };
@@ -210,7 +211,7 @@ function overlay(isWave: (name: string) => boolean = () => false) {
     await settle();
   };
   const recheck = async () => { w.recheck(); await settle(); };
-  return { root, view, said, waves, cannot, tags, lines, answers, set all(s: Seen) { all = s; }, set clock(t: number) { clock = t; }, w, show, picture, img, bubble, recheck };
+  return { root, view, said, waves, cannot, tags, lines, shown, answers, set all(s: Seen) { all = s; }, set clock(t: number) { clock = t; }, w, show, picture, img, bubble, recheck };
 }
 const LINE = 'He said "hi" \\ café \u{1F44B} a | b end\\';
 const SAID = `${hex('E2E Check')} ${hex(LINE)}`;
@@ -335,6 +336,21 @@ test('each wave is counted as it starts, once a decoded wave image is seen', asy
   }
   assert.deepStrictEqual(o.waves, [1, 2]);
   assert.strictEqual(imageName('http://asset.localhost/library/o/w%201.webp?v=3'), 'w 1.webp');
+  o.w.stop();
+});
+
+test('the pose her image is drawn from is told when it changes, once it\'s decoded and seen, as a held pose is checked', async () => {
+  const o = overlay(isW);
+  for (const src of ['library/o/s.webp', 'library/o/t1.webp', 'library/o/t2.webp', 'library/o/w1.webp', 'library/o/t1.webp']) {
+    await o.show(pet({}, src));
+    await o.picture(true);
+  }
+  assert.deepStrictEqual(o.shown, ['base', 'think', 'wave', 'think'], 'frames of one pose are one');
+  assert.deepStrictEqual(o.waves, [1], 'and a wave is still counted');
+  o.all = 'no';
+  await o.show(pet({}, 'library/o/s.webp'));
+  await o.picture(true);
+  assert.deepStrictEqual(o.shown.at(-1), 'think', 'not seen: not told');
   o.w.stop();
 });
 

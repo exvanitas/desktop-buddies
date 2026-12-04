@@ -134,7 +134,7 @@ export function mountView(root: HTMLElement, client: ManagerClient, io: ViewIO) 
     setOn: on => act(() => client.setApi(on)), forget: app => act(() => client.forgetApp(app)),
     scope: (app, scope, on) => act(() => client.setScope(app, scope, on)), unbind: buddy => act(() => client.unbind(buddy)), badge: (buddy, on) => act(() => client.setBadge(buddy, on))
   });
-  const asking = createAsking({ answer: (app, allow) => act(() => client.answerApp(app, allow)), bind: (app, label, buddy) => act(() => client.answerBind(app, label, buddy)) });
+  const asking = createAsking({ answer: (app, allow) => act(() => client.answerApp(app, allow)), bind: (ask, buddy) => act(() => client.answerBind(ask, buddy)) });
   /* After Replace, a note says she was. After Keep both, the new one is brought into view. A
      failure lands in the misprints, and a disk that wouldn't take it asks again. */
   const replacing = createReplacing({

@@ -1498,7 +1498,7 @@ test('answered apps are listed in Settings, each with Remove', async () => {
 
 /* Version 2: binding a buddy to an app, and an allowed app's switches */
 
-const BIND = { app: 'Familiar', label: 'Antares' };
+const BIND = { ask: 'b7', app: 'Familiar', label: 'Antares' };
 test('a bind question asks at the top: pick or confirm a buddy, Bind or Not now', async () => {
   const v = await scripted({ buddies: [row('Olive', 1), row('Pip')], api: API_ON({ apps: [{ name: 'Familiar', allow: true }], binds: [{ ...BIND, buddy: 'pip' }] }) });
   assert.deepStrictEqual(v.words('.ask.bind b'), ['Familiar asks for a buddy to drive, as Antares']);
@@ -1507,9 +1507,9 @@ test('a bind question asks at the top: pick or confirm a buddy, Bind or Not now'
   assert.deepStrictEqual([...pick.options].map(o => o.textContent), ['Olive', 'Pip']);
   pick.value = 'olive'; pick.dispatchEvent(new Event('change'));
   await click(v.button('Bind', '.ask.bind'));
-  assert.deepStrictEqual(v.sent, [{ k: 'api-bind', app: 'Familiar', label: 'Antares', buddy: 'olive' }]);
+  assert.deepStrictEqual(v.sent, [{ k: 'api-bind', ask: 'b7', buddy: 'olive' }]);
   await click(v.button('Not now', '.ask.bind'));
-  assert.deepStrictEqual(v.sent.at(-1), { k: 'api-bind', app: 'Familiar', label: 'Antares', buddy: null });
+  assert.deepStrictEqual(v.sent.at(-1), { k: 'api-bind', ask: 'b7', buddy: null });
 });
 
 test('a bind question says who has a buddy already, keeps the pick through a redraw, and goes when off', async () => {
@@ -1546,7 +1546,7 @@ test('an allowed app\'s switches and its buddies are under its name in Settings'
 });
 
 test('a label is only ever text', async () => {
-  const v = await scripted({ buddies: [row('Olive', 1)], api: API_ON({ apps: [{ name: 'A', allow: true }], binds: [{ app: 'A', label: '<img src=x onerror=alert(1)>' }],
+  const v = await scripted({ buddies: [row('Olive', 1)], api: API_ON({ apps: [{ name: 'A', allow: true }], binds: [{ ask: 'b1', app: 'A', label: '<img src=x onerror=alert(1)>' }],
     bindings: [{ app: 'A', label: '<b>x</b>', buddy: 'olive', badge: true }] }) });
   assert.strictEqual(v.all('.ask img').length, 0);
   await click(v.button('Settings'));

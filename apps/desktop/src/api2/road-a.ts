@@ -5,30 +5,33 @@
 import { createReplies } from '../api-replies';
 import type { Reply } from '../local-api';
 import type { Shell } from '../shell';
-import { eventsPath, type EventsFile } from './events';
+import { EVENTS, eventsPath, type EventsFile } from './events';
 import { parse2, refused, versionOf, type Reply2 } from './schema';
 
-/* Whole files, newest wins: each path has at most one write in flight, and a newer body for it
-   replaces one waiting, so there are never more waiting than there are paths. */
-export function createLatest(io: { shell: Pick<Shell, 'dataWrite'>; note(line: string): void }) {
-  const waiting = new Map<string, string>(), flying = new Map<string, Promise<void>>();
+/* Whole files, newest wins: each path has at most one write or delete in flight, and a newer one for
+   it replaces one waiting, so there are never more waiting than there are paths, and a delete can
+   never land after a later write. */
+export function createLatest(io: { shell: Pick<Shell, 'dataWrite' | 'dataDelete'>; note(line: string): void }) {
+  /* a body to write, or null to delete */
+  const waiting = new Map<string, string | null>(), flying = new Map<string, Promise<void>>();
   function fly(path: string) {
     const p = (async () => {
       for (;;) {
-        const body = waiting.get(path);
-        if (body === undefined) { flying.delete(path); return; }
+        if (!waiting.has(path)) { flying.delete(path); return; }
+        const body = waiting.get(path)!;
         waiting.delete(path);
-        try { await io.shell.dataWrite(path, body); }
-        catch (e) { io.note(`api 2: couldn't write events: ${e}`); }
+        if (body !== null) { try { await io.shell.dataWrite(path, body); } catch (e) { io.note(`api 2: couldn't write events: ${e}`); } }
+        /* A delete that fails is tried again when Desktop Buddies next starts (tidyEvents). */
+        else { try { await io.shell.dataDelete(path); } catch (e) { io.note(`api 2: couldn't delete events: ${e}`); } }
       }
     })();
     flying.set(path, p);
     return p;
   }
+  const put = (path: string, body: string | null) => { waiting.set(path, body); return flying.get(path) ?? fly(path); };
   return {
-    write(path: string, body: string) { waiting.set(path, body); return flying.get(path) ?? fly(path); },
-    /* Nothing waiting for it is written: the file is going. */
-    drop(path: string) { waiting.delete(path); },
+    write: (path: string, body: string) => put(path, body),
+    remove: (path: string) => put(path, null),
     get settled() { return Promise.all([...flying.values()]).then(() => {}); },
     get waiting() { return waiting.size; }
   };
@@ -54,12 +57,10 @@ export function createRoadA(io: RoadIO) {
     },
     /* An app's events changed. */
     events(app: string, file: EventsFile) { void files.write(eventsPath(app), JSON.stringify(file)); },
-    /* An app removed: its file goes. */
-    forget(app: string) {
-      const path = eventsPath(app);
-      files.drop(path);
-      void files.settled.then(() => io.shell.dataDelete(path)).catch(() => {});
-    },
+    /* An app's events are gone: its file goes, after whatever was written to it before. */
+    forget(app: string) { void files.remove(eventsPath(app)); },
+    /* An events file by its name in api/events. */
+    remove(name: string) { void files.remove(`${EVENTS}/${name}`); },
     get settled() { return Promise.all([replies.settled, files.settled]).then(() => {}); }
   };
 }

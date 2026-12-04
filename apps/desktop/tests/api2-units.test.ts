@@ -20,6 +20,7 @@ test('a lease: at most a minute, renewed by the app that holds her, ended by its
   clock.t = 34_999;
   assert.deepStrictEqual(l.expired(), []);
   clock.t = 35_000;
+  assert.strictEqual(l.renew('App', 'olive'), false, 'its time is up: nothing brings it back');
   assert.deepStrictEqual(l.expired().map(x => x.buddy), ['olive']);
   assert.strictEqual(l.get('olive'), undefined);
   assert.strictEqual(l.next(), null);
@@ -46,11 +47,11 @@ test('a lease renewal is free once in ten seconds, and the pose and app can chan
 
 test('limits: per app grows with its buddies, per buddy, and lines a minute', () => {
   const clock = { t: 0 }, lim = createLimits(() => clock.t);
-  for (let i = 0; i < LIMITS.perApp; i++) assert.strictEqual(lim.take({ app: 'A', bound: 0 }), null);
-  assert.strictEqual(lim.take({ app: 'a', bound: 0 }), 'rate-limited', 'by its name in any case');
-  assert.strictEqual(lim.take({ app: 'A', bound: 1 }), null, 'one buddy bound: twice as many');
+  for (let i = 0; i < LIMITS.perApp; i++) assert.strictEqual(lim.enter('A', 0), true);
+  assert.strictEqual(lim.enter('a', 0), false, 'by its name in any case');
+  assert.strictEqual(lim.enter('A', 1), true, 'one buddy bound: twice as many');
   clock.t = 60_000;
-  assert.strictEqual(lim.take({ app: 'A', bound: 0 }), null, 'a minute later');
+  assert.strictEqual(lim.enter('A', 0), true, 'a minute later');
   /* a bound buddy has her own */
   clock.t = 120_000;
   for (let i = 0; i < LIMITS.perBuddy; i++) assert.strictEqual(lim.take({ app: 'B', bound: 3, buddy: 'olive' }), null);
@@ -62,6 +63,13 @@ test('limits: per app grows with its buddies, per buddy, and lines a minute', ()
   assert.strictEqual(lim.take({ app: 'C', bound: 0, line: 'olive' }), 'rate-limited');
   assert.strictEqual(lim.take({ app: 'C', bound: 0, line: 'pip' }), null, 'each buddy has her own lines');
   assert.strictEqual(lim.take({ app: 'C', bound: 0 }), null, 'and other requests go on');
+});
+
+test('limits: made-up names at the door never shut out an app the person allowed', () => {
+  const clock = { t: 0 }, lim = createLimits(() => clock.t);
+  for (let i = 0; i < LIMITS.all; i++) assert.strictEqual(lim.door(), true);
+  assert.strictEqual(lim.door(), false);
+  assert.strictEqual(lim.enter('Allowed', 0), true);
 });
 
 test('limits: the whole screen\'s lines, and the door for everyone', () => {
@@ -80,13 +88,14 @@ test('limits: when several apps are busy, each gets an equal part, split across 
   const clock = { t: 0 }, lim = createLimits(() => clock.t);
   /* one greedy app with every binding it can have */
   let greedy = 0;
-  for (let i = 0; i < 400; i++) if (lim.take({ app: 'Greedy', bound: 12, buddy: `b${i % 12}` }) === null) greedy++;
+  for (let i = 0; i < 400; i++) if (lim.enter('Greedy', 12) && lim.take({ app: 'Greedy', bound: 12, buddy: `b${i % 12}` }) === null) greedy++;
   assert.strictEqual(greedy, LIMITS.all, 'alone, it gets everyone\'s share');
-  /* a second app arrives: the greedy one is past its half, the newcomer isn't */
+  /* a second app arrives after the greedy one used all of it: the greedy one is past its half, the
+     newcomer gets its half at once */
   assert.strictEqual(lim.share('Polite'), LIMITS.all / 2);
-  assert.strictEqual(lim.take({ app: 'Greedy', bound: 12, buddy: 'b0' }), 'rate-limited');
+  assert.strictEqual(lim.enter('Greedy', 12), false);
   let polite = 0;
-  for (let i = 0; i < 100; i++) if (lim.take({ app: 'Polite', bound: 1, buddy: 'olive' }) === null) polite++;
+  for (let i = 0; i < 100; i++) if (lim.enter('Polite', 1) && lim.take({ app: 'Polite', bound: 1, buddy: 'olive' }) === null) polite++;
   assert.strictEqual(polite, LIMITS.perBuddy, 'it gets its own, up to its buddy\'s limit');
   /* counters go as they expire */
   clock.t = 120_000;
@@ -99,16 +108,24 @@ test('events: numbered per app, the last 256 kept, a new run says so, and a file
   ev.add('Familiar', { e: 'app-started' });
   ev.add('familiar', { e: 'clicked', buddy: 'olive', copy: 0 });
   ev.add('Other', { e: 'paused' });
-  assert.deepStrictEqual(files.get('familiar'), { v: 2, run: 'r1', first: 1, last: 2, events: [{ n: 1, t: 5, e: 'app-started' }, { n: 2, t: 5, e: 'clicked', buddy: 'olive', copy: 0 }] });
+  assert.deepStrictEqual(files.get('familiar'), { v: 2, run: 'r1.1', first: 1, last: 2, events: [{ n: 1, t: 5, e: 'app-started' }, { n: 2, t: 5, e: 'clicked', buddy: 'olive', copy: 0 }] });
   assert.deepStrictEqual(files.get('other')!.events.map(e => e.n), [1], 'each app counts its own');
   for (let i = 0; i < 300; i++) ev.add('Familiar', { e: 'clicked', buddy: 'olive', copy: 0 });
   const f = files.get('familiar')!;
   assert.strictEqual(f.events.length, 256);
   assert.strictEqual(f.first, 47); assert.strictEqual(f.last, 302);
   assert.deepStrictEqual(f.events.map(e => e.n), Array.from({ length: 256 }, (_, i) => 47 + i), 'in order, with no gaps');
-  ev.clear('Familiar');
-  assert.deepStrictEqual(ev.file('Familiar'), { v: 2, run: 'r1', first: 303, last: 302, events: [] }, 'cleared, numbering goes on');
   for (const k of Object.keys(f)) assert.ok((EVENT_KEYS as readonly string[]).includes(k), k);
+  /* forgotten: it goes, and if it hears anything again it starts at 1, under a new run */
+  const run = f.run;
+  ev.forget('FAMILIAR');
+  assert.strictEqual(ev.file('Familiar'), null);
+  assert.strictEqual(ev.apps, 1);
+  ev.add('Familiar', { e: 'paused' });
+  assert.strictEqual(files.get('familiar')!.last, 1);
+  assert.notStrictEqual(files.get('familiar')!.run, run);
+  ev.forgetAll();
+  assert.strictEqual(ev.apps, 0);
   /* the file's name */
   assert.strictEqual(eventsName('Familiar'), '66616d696c696172');
   assert.strictEqual(eventsPath('Claude Code'), 'api/events/636c6175646520636f6465.json');
@@ -144,15 +161,18 @@ test('bindings: one app per buddy, at most twelve an app, and only what the pers
 
 test('bind questions: one per app and label, at most three waiting, answered once', () => {
   const b = createBindings();
-  assert.strictEqual(b.ask({ app: 'A', label: 'One' }), 'added');
-  assert.strictEqual(b.ask({ app: 'a', label: 'one', buddy: 'x' }), 'asked', 'the same question, waiting already');
-  assert.strictEqual(b.ask({ app: 'A', label: 'Two' }), 'added');
-  assert.strictEqual(b.ask({ app: 'B', label: 'One' }), 'added');
-  assert.strictEqual(b.ask({ app: 'C', label: 'One' }), 'busy');
+  assert.strictEqual(b.ask({ ask: 'q1', app: 'A', label: 'One' }), 'added');
+  assert.strictEqual(b.ask({ ask: 'q2', app: 'a', label: 'one', buddy: 'x' }), 'asked', 'the same question, waiting already');
+  assert.strictEqual(b.ask({ ask: 'q3', app: 'A', label: 'Two' }), 'added');
+  assert.strictEqual(b.ask({ ask: 'q4', app: 'B', label: 'One' }), 'added');
+  assert.strictEqual(b.ask({ ask: 'q5', app: 'C', label: 'One' }), 'busy');
   assert.strictEqual(b.asks.length, 3);
-  assert.deepStrictEqual(b.take('a', 'ONE'), { app: 'A', label: 'One' });
-  assert.strictEqual(b.take('A', 'One'), undefined, 'once');
-  assert.deepStrictEqual(b.dropAsks('A').map(a => a.label), ['Two']);
+  assert.strictEqual(b.take('q2'), undefined, 'only by the id of the question that waits');
+  assert.deepStrictEqual(b.take('q1'), { ask: 'q1', app: 'A', label: 'One' });
+  assert.strictEqual(b.take('q1'), undefined, 'once');
+  assert.strictEqual(b.ask({ ask: 'q6', app: 'A', label: 'One' }), 'added', 'asked again, a new question');
+  assert.strictEqual(b.take('q1'), undefined, 'an answer to the old one is no answer to it');
+  assert.deepStrictEqual(b.dropAsks('A').map(a => a.label), ['Two', 'One']);
   assert.deepStrictEqual(b.dropAsks().map(a => a.app), ['B']);
 });
 

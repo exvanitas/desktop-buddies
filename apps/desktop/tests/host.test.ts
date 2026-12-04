@@ -801,33 +801,127 @@ test('an act for a buddy whose id is all is hers alone; everyone has its own mes
 
 /* The local API, version 2: the world holds a copy in a pose, says where copies are, and tells
    whoever started it what the person did, with where she came down after a throw. */
-test('version 2: hold and let go, where each copy is, and what the person did, told to the hub', () => {
-  const clock = { t: 0 }, told: unknown[] = [];
+/* A world with one buddy who has her own Think, standing on the floor, and what it tells the hub.
+   Each step lets what was told after it go, as a worker's tick does. */
+async function v2desk() {
+  const clock = { t: 0 }, told: { k: string; [k: string]: unknown }[] = [], timers: { at: number; f: () => void }[] = [];
   const host = createHost({
     random: mulberry32(5), now: () => clock.t, note: () => {}, tell: m => told.push(JSON.parse(JSON.stringify(m))),
-    after: () => 0, cancel() {}, every: () => () => {}
+    after: (ms, f) => { timers.push({ at: clock.t + ms, f }); return timers.length; }, cancel(id) { const t = timers[id - 1]; if (t) t.f = () => {}; }, every: () => () => {}
   });
   const hub: Port = { postMessage() {} };
   host.connect(hub);
-  host.message(hub, { k: 'start', all: AREAS, pets: [{ ...BUDDY('b0'), poses: { think: { frames: [{ src: 'data:image/png;base64,T', bb: { x0: 0, y0: 0, x1: 1, y1: 1 } }] } } }] });
-  const pet = host.sim!.pets.get('b0')!;
-  for (let i = 0; i < 400; i++) { clock.t += 16; host.sim!.advance(clock.t); }
+  const olive = { ...BUDDY('b0'), poses: { think: { frames: [{ src: 'data:image/png;base64,T', bb: { x0: 0, y0: 0, x1: 1, y1: 1 } }] } } };
+  host.message(hub, { k: 'start', all: AREAS, pets: [olive] });
+  const run = async (n: number) => {
+    for (let i = 0; i < n; i++) {
+      clock.t += 16; host.sim!.advance(clock.t);
+      for (const t of timers.filter(x => x.at <= clock.t)) { timers.splice(timers.indexOf(t), 1); t.f(); }
+      await Promise.resolve();
+    }
+  };
+  await run(400);
+  const send = (m: Message) => host.message(hub, m);
+  return { host, hub, told, run, send, olive, pet: () => host.sim!.pets.get('b0') };
+}
+
+test('version 2: hold and let go, where each copy is, and what the person did, told to the hub', async () => {
+  const { host, told, run, send, pet: her } = await v2desk();
+  const pet = her()!;
   assert.strictEqual(pet.P.surf, 'floor');
-  host.message(hub, { k: 'hold', id: 'b0', pose: 'think' });
-  for (let i = 0; i < 30; i++) { clock.t += 16; host.sim!.advance(clock.t); }
-  host.message(hub, { k: 'where', n: 7, ids: ['b0', 'nobody'] });
-  const w = told.pop() as { k: string; n: number; list: { id: string; doing: string; monitor: number; w: number }[] };
+  send({ k: 'hold', id: 'b0', pose: 'think' });
+  await run(30);
+  send({ k: 'where', n: 7, ids: ['b0', 'nobody'] });
+  const w = told.pop() as unknown as { k: string; n: number; list: { id: string; doing: string; monitor: number; w: number }[] };
   assert.strictEqual(w.k, 'where'); assert.strictEqual(w.n, 7);
   assert.deepStrictEqual(w.list.map(x => [x.id, x.doing, x.monitor]), [['b0', 'holding', 0]], 'only copies that are there');
   assert.ok(w.list[0]!.w > 0);
-  host.message(hub, { k: 'hold', id: 'b0', pose: null });
+  send({ k: 'hold', id: 'b0', pose: null });
   assert.notStrictEqual(pet.P.state, 'posed');
   /* picked up, thrown, down */
-  host.message(hub, { k: 'down', id: 'b0', x: pet.P.x, y: pet.P.y - 50, from: 0 });
-  host.message(hub, { k: 'cursor', x: pet.P.x + 200, y: 300, down: true });
-  host.message(hub, { k: 'cursor', x: pet.P.x + 220, y: 300, down: false });
-  for (let i = 0; i < 400; i++) { clock.t += 16; host.sim!.advance(clock.t); }
-  const heard = told.filter((m): m is { k: 'heard'; what: string; where?: { monitor: number } } => (m as { k: string }).k === 'heard');
+  send({ k: 'down', id: 'b0', x: pet.P.x, y: pet.P.y - 50, from: 0 });
+  send({ k: 'cursor', x: pet.P.x + 200, y: 300, down: true });
+  send({ k: 'cursor', x: pet.P.x + 220, y: 300, down: false });
+  await run(400);
+  void host;
+  const heard = told.filter(m => m.k === 'heard') as unknown as { what: string; where?: { monitor: number; doing: string } }[];
   assert.deepStrictEqual(heard.map(m => m.what), ['picked-up', 'thrown', 'landed']);
   assert.strictEqual(heard[2]!.where!.monitor, 0, 'where she came down');
+  assert.ok(!['air', 'thrown', 'fall'].includes(heard[2]!.where!.doing), `what she does once down, not in the air: ${heard[2]!.where!.doing}`);
 });
+
+test('version 2: sent home ends her hold where she lives, so calling her back in her goodbye finds her free', async () => {
+  const { run, send, olive, pet } = await v2desk();
+  send({ k: 'hold', id: 'b0', pose: 'think' });
+  await run(30);
+  assert.strictEqual(pet()!.P.state, 'posed');
+  send({ k: 'dismiss', id: 'b0' }); /* the hub took her off its roster; it said nothing about the hold */
+  assert.strictEqual(pet()!.P.hold, null, 'her goodbye isn\'t held');
+  await run(10);
+  send({ k: 'hold', id: 'b0', pose: null }); /* the hub ends the lease */
+  send({ k: 'pets', pets: [olive] }); /* called back before she's gone */
+  await run(200);
+  assert.strictEqual(pet()!.P.hold, null);
+  assert.notStrictEqual(pet()!.P.state, 'posed');
+});
+
+test('version 2: one copy sent home and called back while the hold goes on holds again; the others never let go', async () => {
+  const { run, send, olive, pet } = await v2desk();
+  const two = [olive, { ...olive, id: 'b0~1' }];
+  send({ k: 'pets', pets: two });
+  await run(400);
+  send({ k: 'hold', id: 'b0', pose: 'think' });
+  await run(30);
+  send({ k: 'dismiss', id: 'b0~1' });
+  send({ k: 'pets', pets: [olive] });
+  await run(10);
+  send({ k: 'pets', pets: two });
+  await run(400);
+  assert.strictEqual(pet()!.P.hold, 'think');
+});
+
+test('version 2: picking up one copy lets every copy go at once, before the hub hears', async () => {
+  const { run, send, olive, told, host } = await v2desk();
+  send({ k: 'pets', pets: [olive, { ...olive, id: 'b0~1' }] });
+  await run(400);
+  send({ k: 'hold', id: 'b0', pose: 'think' });
+  await run(30);
+  const one = host.sim!.pets.get('b0')!, other = host.sim!.pets.get('b0~1')!;
+  assert.strictEqual(other.P.hold, 'think');
+  send({ k: 'down', id: 'b0', x: one.P.x, y: one.P.y - 50, from: 0 });
+  send({ k: 'cursor', x: one.P.x + 40, y: one.P.y - 40, down: true });
+  for (let i = 0; i < 20 && one.P.state !== 'held'; i++) { send({ k: 'cursor', x: one.P.x + 40 + i * 5, y: one.P.y - 40, down: true }); await run(1); }
+  assert.strictEqual(one.P.state, 'held');
+  assert.strictEqual(other.P.hold, null);
+  assert.ok(!told.some(m => m.k === 'heard'), 'nothing told yet: the world let go first');
+  await run(1);
+  assert.ok(told.some(m => m.k === 'heard' && m.what === 'picked-up'), JSON.stringify(told));
+  send({ k: 'pets', pets: [olive, { ...olive, id: 'b0~1' }] }); /* any redraw holds nobody again */
+  assert.strictEqual(other.P.hold, null);
+});
+
+test('version 2: a pose an app asked for while she was in the air doesn\'t start after the app lost her', async () => {
+  const { run, send, pet } = await v2desk();
+  const p = pet()!;
+  send({ k: 'down', id: 'b0', x: p.P.x, y: p.P.y - 50, from: 0 });
+  send({ k: 'cursor', x: p.P.x, y: 200, down: true });
+  send({ k: 'cursor', x: p.P.x, y: 200, down: false });
+  await run(1);
+  assert.notStrictEqual(p.P.surf, 'floor');
+  send({ k: 'pose', id: 'b0', a: 'think' });
+  assert.strictEqual(p.P.next, 'think', 'waiting for her to land');
+  send({ k: 'drop', id: 'b0' });
+  assert.strictEqual(p.P.next, null);
+  const seen: string[] = [];
+  for (let i = 0; i < 300 && seen.at(-1) !== 'idle'; i++) { await run(1); if (seen.at(-1) !== p.P.state) seen.push(p.P.state); }
+  assert.ok(!seen.includes('think') && seen.includes('idle'), seen.join(' '));
+  /* the person's own act waits for her to land as it always has */
+  send({ k: 'down', id: 'b0', x: p.P.x, y: p.P.y - 50, from: 0 });
+  send({ k: 'cursor', x: p.P.x, y: 200, down: true });
+  send({ k: 'cursor', x: p.P.x, y: 200, down: false });
+  await run(1);
+  send({ k: 'act', id: 'b0', a: 'think' });
+  send({ k: 'drop', id: 'b0' });
+  assert.strictEqual(p.P.next, 'think', 'drop takes back only what an app asked for');
+});
+

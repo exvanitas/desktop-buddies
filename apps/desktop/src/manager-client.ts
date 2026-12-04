@@ -147,7 +147,7 @@ export function createManagerClient(io: ClientIO) {
     /* Version 2: one of an allowed app's switches; a bind question answered with the buddy picked or
        confirmed, or null for Not now; a buddy freed; the badge on a bound buddy's lines. */
     setScope: (app: string, scope: Scope, on: boolean) => send({ k: 'api-scope', app, scope, on }),
-    answerBind: (app: string, label: string, buddy: string | null) => send({ k: 'api-bind', app, label, buddy }),
+    answerBind: (ask: string, buddy: string | null) => send({ k: 'api-bind', ask, buddy }),
     unbind: (buddy: string) => send({ k: 'api-unbind', buddy }),
     setBadge: (buddy: string, on: boolean) => send({ k: 'api-badge', buddy, on }),
 

@@ -27,7 +27,11 @@ export type Message =
 | { k: 'pause'; on: boolean }
 | { k: 'say'; id: string; text: string; from: string; o?: AppLine } /* a line another app asked for, marked with its name */
 | { k: 'unsay'; id: string; from: string; key?: string } /* that app's line taken back */
-| { k: 'hold'; id: string; pose: string | null } /* another app holds this copy in a pose, or lets go */
+/* Another app's, by her library id, for every copy of her: holding her in a pose or letting go, a
+   pose played once, and nothing of the app's going on with her any more (Pet.drop) */
+| { k: 'hold'; id: string; pose: string | null }
+| { k: 'pose'; id: string; a: string }
+| { k: 'drop'; id: string }
 | { k: 'where'; n: number; ids: string[] } /* where these copies are: answered with `where` */
 | ({ k: 'look' } & Look)
 | ({ k: 'cursor' } & Cursor)
@@ -124,12 +128,39 @@ export function createHost(io: HostIO) {
   let windows: Extract<Message, { k: 'windows' }> | null = null, windowsStale = false;
   const homes = new Map<string, string>(), leaving = new Map<string, number>(); /* who's saying goodbye, and the timer that ends it */
   const world = () => sim!;
+  /* The person wins here, where she lives. Which buddies another app holds, and in what pose, by
+     library id: every copy of her that's here and not saying goodbye holds it, one called out later
+     too. Sending a copy home ends its hold (Pet.farewell); picking one up ends the hold on all of
+     them, before the hub has heard. */
+  const held = new Map<string, string>();
+  const buddyOf = (id: string) => id.split('~')[0]!;
+  const copiesHere = (buddy: string) => [...world().pets.values()].filter(p => buddyOf(p.id) === buddy);
+  function holdNow() {
+    for (const p of world().pets.values()) {
+      const pose = held.get(buddyOf(p.id));
+      if (pose !== undefined && !leaving.has(p.id) && p.P.hold !== pose) p.hold(pose);
+    }
+  }
+  function appHold(buddy: string, pose: string | null) {
+    if (pose === null) { held.delete(buddy); for (const p of copiesHere(buddy)) p.hold(null); return; }
+    held.set(buddy, pose);
+    holdNow();
+  }
+  /* What the person did to a copy, told to the hub after the tick it happened in, so where she came
+     down is where she's drawn. */
+  const told: FromWorld[] = [];
+  function heard(id: string, what: Told) {
+    if ((what === 'picked-up' || what === 'hold-ended') && held.has(buddyOf(id))) appHold(buddyOf(id), null);
+    if (!told.length) queueMicrotask(() => { for (const m of told.splice(0)) io.tell?.(m.k === 'heard' && m.what === 'landed' ? { ...m, ...spot(m.id) ?? {} } : m); });
+    told.push({ k: 'heard', id, what });
+  }
 
   function sync(next: BuddyData[]) {
     pets = next;
     const quiet = new Set(look.quiet);
     world().sync({ pets, bubbles: true, names: look.names, chatter: 'normal', talk: look.talk, quiet: pets.filter(p => quiet.has(p.id.split('~')[0]!)).map(p => p.id) });
     if (drag && !world().pets.has(drag.id)) { drag = null; hold.end(); }
+    if (held.size) holdNow();
   }
 
   /* The hub's list. A buddy called back in time stays, and one still saying goodbye to a list that
@@ -152,8 +183,7 @@ export function createHost(io: HostIO) {
     sim = createSim({
       terrain: createTerrain(m.all.map(toRect)), pace: lively,
       random: io.random, now: io.now, after: later, cancel: io.cancel,
-      /* where she came down goes with landed */
-      heard: (id, what) => io.tell?.({ k: 'heard', id, what, ...(what === 'landed' ? spot(id) ?? {} : {}) } as FromWorld)
+      heard
     });
     sync(m.pets);
     for (const [port, s] of ports) place(port, s);
@@ -322,7 +352,9 @@ export function createHost(io: HostIO) {
     else if (m.k === 'act') world().act(m.id, m.a);
     else if (m.k === 'say') world().say(m.id, m.text, m.from, m.o);
     else if (m.k === 'unsay') world().unsay(m.id, m.from, m.key);
-    else if (m.k === 'hold') world().hold(m.id, m.pose);
+    else if (m.k === 'hold') appHold(m.id, m.pose);
+    else if (m.k === 'pose') { for (const p of copiesHere(m.id)) if (!leaving.has(p.id)) p.act(m.a, true); }
+    else if (m.k === 'drop') { held.delete(m.id); for (const p of copiesHere(m.id)) p.drop(); }
     else if (m.k === 'where') io.tell?.({ k: 'where', n: m.n, list: m.ids.flatMap(id => { const s = spot(id); return s ? [{ id, ...s.where }] : []; }) });
     else if (m.k === 'act-all') world().actAll(m.a);
   }

@@ -75,6 +75,28 @@ test('every refusal of a request\'s shape, with the id kept when it can be repli
 test('labels: any script, shown as text, with nothing invisible or direction-changing', () => {
   for (const l of ['Antares', 'Zoë', 'Олива', 'オリーブ', 'agent-7', 'v1.2 build', 'a_b']) assert.ok(validLabel(l), l);
   for (const l of ['', ' a', 'a ', 'a  b', 'a\tb', 'a‍b', 'a⁦b', 'a﻿b', 'a/b', 'a:b', '😀', 'x'.repeat(41)]) assert.ok(!validLabel(l), JSON.stringify(l));
+  /* marks that show nothing, a mark on nothing, a pile of them, and letters that are invisible */
+  for (const l of ['a\u034fb', 'Ante\u034f', '\u0301a', 'a\u0301\u0301\u0301\u0301\u0301', 'a\u3164b', 'a\u115fb', 'a\ufe0fb', 'a\u180bb']) assert.ok(!validLabel(l), JSON.stringify(l));
+  for (const l of ['Zoe\u0308', 'Ti\u1ebfng', 'हिंदी']) assert.ok(validLabel(l.normalize('NFC')), l);
+  assert.ok(!validLabel('Zoe\u0308'), 'only as NFC');
+});
+
+test('a bind\'s label is kept as NFC, so two that look the same are one', () => {
+  const a = parse2(req({ do: 'bind', label: 'Zoe\u0308' })), b = parse2(req({ do: 'bind', label: 'Zo\u00eb' }));
+  assert.ok(a.ok && b.ok && a.req.do === 'bind' && b.req.do === 'bind');
+  assert.strictEqual(a.req.label, b.req.label);
+  assert.strictEqual(a.req.label, 'Zo\u00eb');
+});
+
+test('a key twice, however it\'s spelt, or anything nested, is refused: no first value slips past a check', () => {
+  const head = '{"v":2,"id":"abcdefgh-1","app":"Familiar","do":"hold","buddy":"olive","pose":"think",';
+  assert.strictEqual(error(head + '"lease":30}'), 'ok');
+  assert.strictEqual(error(head + '"lease":"x","lease":30}'), 'bad-request');
+  assert.strictEqual(error(head + '"lease":999,"le\\u0061se":30}'), 'bad-request');
+  assert.strictEqual(error('{"v":2,"v":2,"id":"abcdefgh-1","app":"Familiar","do":"hello"}'), 'bad-request');
+  assert.strictEqual(error('{"v":2,"id":"abcdefgh-1","app":"Familiar","do":"say","buddy":"olive","text":"a \\"lease\\": 1, \\"text\\": b"}'), 'ok', 'keys in a string are only text');
+  assert.strictEqual(error(req({ do: 'say', buddy: 'olive', text: { a: 1 } })), 'bad-request');
+  assert.strictEqual(error(req({ do: 'hold', buddy: 'olive', pose: 'think', lease: [30] })), 'bad-request');
 });
 
 test('the version a raw request says, for the road', () => {

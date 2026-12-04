@@ -53,8 +53,14 @@ const said = (s: Run, app = 'Familiar') => (events(s, app)?.events ?? []).map(e 
 async function bind(s: Run, label = 'Antares', buddy = OLIVE, app = 'Familiar') {
   assert.deepStrictEqual((await ask(s, { do: 'bind', label }, app))?.ok, true);
   assert.ok(s.state.api.binds.some(a => a.label === label), 'the question waits in the Manager');
-  assert.ok((await s.command({ k: 'api-bind', app, label, buddy })).ok);
+  assert.ok((await answer(s, app, label, buddy)).ok);
 }
+/* The person answers the bind question waiting for this app and label, by its own id. */
+const answer = (s: Run, app: string, label: string, buddy: string | null) => {
+  const q = s.state.api.binds.find(a => a.app.toLowerCase() === app.toLowerCase() && a.label === label);
+  assert.ok(q, `no question for ${app} ${label}`);
+  return s.command({ k: 'api-bind', ask: q.ask, buddy });
+};
 const holds = (s: Run) => s.sent.filter((m): m is Extract<Message, { k: 'hold' }> => m.k === 'hold');
 /* Timers the hub set from here on, to run when the test says time has passed. */
 const timersFrom = (s: Run) => { const n = s.timers.length; return async () => { for (const t of s.timers.splice(n)) t.f(); await s.done(); }; };
@@ -89,12 +95,12 @@ test('bind: the person picks in the Manager, the app hears, it lasts, and hello 
   const before = raised();
   const r = await ask(s, { do: 'bind', label: 'Antares', buddy: OLIVE });
   assert.deepStrictEqual(r && r.ok && r.asked, true);
-  assert.deepStrictEqual(s.state.api.binds, [{ app: 'Familiar', label: 'Antares', buddy: OLIVE }]);
+  assert.deepStrictEqual(s.state.api.binds.map(({ ask: _, ...q }) => q), [{ app: 'Familiar', label: 'Antares', buddy: OLIVE }]);
   assert.strictEqual(raised(), before + 1, 'the Manager comes forward to ask');
   assert.strictEqual((await ask(s, { do: 'bind', label: 'antares' }))!.ok, true, 'asking again is the same question');
   assert.strictEqual(s.state.api.binds.length, 1);
   assert.strictEqual(errorOf(await ask(s, { do: 'pose', buddy: OLIVE, pose: 'think' }) as never), 'not-bound', 'nothing yet');
-  await s.command({ k: 'api-bind', app: 'Familiar', label: 'Antares', buddy: OLIVE });
+  await answer(s, 'Familiar', 'Antares', OLIVE);
   assert.deepStrictEqual(s.state.api.binds, []);
   assert.deepStrictEqual(s.state.api.bindings, [{ app: 'Familiar', label: 'Antares', buddy: OLIVE, badge: true }]);
   assert.deepStrictEqual(said(s), ['bound ' + OLIVE + ' Antares']);
@@ -147,10 +153,10 @@ test('the person moves her to another app: the first loses her and is told', asy
   assert.strictEqual(errorOf(await ask(s, { do: 'hold', buddy: OLIVE, pose: 'think' }) as never), 'bound-elsewhere');
 });
 
-test('Not now, and an app past its twelve', async () => {
+test('Not now, three questions at most, and new ones paced', async () => {
   const s = await on();
   await ask(s, { do: 'bind', label: 'Antares' });
-  await s.command({ k: 'api-bind', app: 'Familiar', label: 'Antares', buddy: null });
+  await answer(s, 'Familiar', 'Antares', null);
   assert.deepStrictEqual(s.state.api.bindings, []);
   assert.deepStrictEqual(said(s), ['bind-declined Antares']);
   assert.strictEqual(errorOf(await ask(s, { do: 'bind', label: 'Antares' }) as never), 'declined', 'not asked again this run');
@@ -164,7 +170,7 @@ test('Not now, and an app past its twelve', async () => {
   const before = raised();
   for (let i = 0; i < 5; i++) assert.strictEqual(errorOf(await ask(s, { do: 'bind', label: 'A' }) as never), 'ok');
   assert.strictEqual(raised(), before);
-  await s.command({ k: 'api-bind', app: 'Familiar', label: 'A', buddy: null });
+  await answer(s, 'Familiar', 'A', null);
   assert.strictEqual(errorOf(await ask(s, { do: 'bind', label: 'E' }) as never), 'rate-limited', 'three new questions in ten minutes');
   s.clock.t += 600_000;
   assert.strictEqual(errorOf(await ask(s, { do: 'bind', label: 'E' }) as never), 'ok');
@@ -178,14 +184,14 @@ test('pose: once, only her own art, only on her own buddy, and a wave on anyone 
   const s = await on();
   s.sent.length = 0;
   assert.strictEqual(errorOf(await ask(s, { do: 'pose', buddy: OLIVE, pose: 'wave' }) as never), 'ok');
-  assert.deepStrictEqual(s.sent.filter(m => m.k === 'act'), [{ k: 'act', id: OLIVE, a: 'wave' }]);
+  assert.deepStrictEqual(s.sent.filter(m => m.k === 'pose'), [{ k: 'pose', id: OLIVE, a: 'wave' }]);
   assert.strictEqual(errorOf(await ask(s, { do: 'pose', buddy: OLIVE, pose: 'think' }) as never), 'not-bound');
   await bind(s);
   s.sent.length = 0;
   assert.strictEqual(errorOf(await ask(s, { do: 'pose', buddy: OLIVE, pose: 'think' }) as never), 'ok');
   assert.strictEqual(errorOf(await ask(s, { do: 'pose', buddy: OLIVE, pose: 'dance' }) as never), 'cant-do', 'she\'d only borrow it');
   assert.strictEqual(errorOf(await ask(s, { do: 'pose', buddy: OLIVE, pose: 'happy' }) as never), 'cant-do');
-  assert.deepStrictEqual(s.sent.filter(m => m.k === 'act'), [{ k: 'act', id: OLIVE, a: 'think' }]);
+  assert.deepStrictEqual(s.sent.filter(m => m.k === 'pose'), [{ k: 'pose', id: OLIVE, a: 'think' }]);
   await bind(s, 'Vega', 'pip');
   assert.strictEqual(errorOf(await ask(s, { do: 'pose', buddy: 'pip', pose: 'think' }) as never), 'not-out');
   await s.command({ k: 'hide', on: true });
@@ -200,16 +206,39 @@ test('hold: every copy, under a lease that any request of the app renews, and th
   const fire = timersFrom(s);
   const r = await ask(s, { do: 'hold', buddy: OLIVE, pose: 'think', lease: 20 });
   assert.deepStrictEqual(r && r.ok && r.lease, 20);
-  assert.deepStrictEqual(holds(s), [{ k: 'hold', id: OLIVE, pose: 'think' }, { k: 'hold', id: `${OLIVE}~1`, pose: 'think' }]);
+  assert.deepStrictEqual(holds(s), [{ k: 'hold', id: OLIVE, pose: 'think' }], 'by her id: the world holds every copy');
   s.clock.t += 15_000;
   assert.strictEqual(errorOf(await ask(s, { do: 'say', buddy: OLIVE, text: 'Thinking' }) as never), 'ok', 'a line renews it');
   s.clock.t += 15_000;
   await fire();
-  assert.strictEqual(holds(s).length, 2, 'still held, 30 s in, on a 20 s lease');
+  assert.strictEqual(holds(s).length, 1, 'still held, 30 s in, on a 20 s lease');
   s.clock.t += 5_001;
   await fire();
-  assert.deepStrictEqual(holds(s).slice(2), [{ k: 'hold', id: OLIVE, pose: null }, { k: 'hold', id: `${OLIVE}~1`, pose: null }]);
+  assert.deepStrictEqual(holds(s).slice(1), [{ k: 'hold', id: OLIVE, pose: null }]);
   assert.deepStrictEqual(said(s).slice(1), [`hold-ended ${OLIVE} lease`]);
+});
+
+test('a lease whose time is up stays ended: a request that comes before the timer can\'t bring it back', async () => {
+  const s = await on();
+  await bind(s);
+  await ask(s, { do: 'hold', buddy: OLIVE, pose: 'think', lease: 5 });
+  s.clock.t += 6_000; /* no timer has run */
+  s.sent.length = 0;
+  assert.strictEqual(errorOf(await ask(s, { do: 'say', buddy: OLIVE, text: 'Still here?' }) as never), 'ok');
+  assert.deepStrictEqual(holds(s), [{ k: 'hold', id: OLIVE, pose: null }]);
+  assert.deepStrictEqual(said(s).at(-1), `hold-ended ${OLIVE} lease`);
+});
+
+test('a refused request doesn\'t renew a lease', async () => {
+  const s = await on();
+  await bind(s);
+  const fire = timersFrom(s);
+  await ask(s, { do: 'hold', buddy: OLIVE, pose: 'think', lease: 10 });
+  s.clock.t += 8_000;
+  assert.strictEqual(errorOf(await ask(s, { do: 'pose', buddy: OLIVE, pose: 'dance' }) as never), 'cant-do');
+  s.clock.t += 2_001;
+  await fire();
+  assert.deepStrictEqual(said(s).at(-1), `hold-ended ${OLIVE} lease`, 'ended on its own time');
 });
 
 test('hold again: a new pose takes over at once; the same one only renews, free once in ten seconds', async () => {
@@ -226,8 +255,10 @@ test('hold again: a new pose takes over at once; the same one only renews, free 
   for (let i = 0; i < 12; i++) { s.clock.t += 10_000; assert.strictEqual(errorOf(await ask(s, { do: 'hold', buddy: OLIVE, pose: 'sit' }) as never), 'ok'); }
   for (let i = 0; i < LIMITS.perBuddy; i++) assert.strictEqual(errorOf(await ask(s, { do: 'pose', buddy: OLIVE, pose: 'wave' }) as never), 'ok', `request ${i}`);
   assert.strictEqual(errorOf(await ask(s, { do: 'pose', buddy: OLIVE, pose: 'wave' }) as never), 'rate-limited');
-  /* release */
+  /* release, a minute on: the lease ran out meanwhile, so hold again first */
   s.clock.t += 60_000;
+  assert.strictEqual(errorOf(await ask(s, { do: 'hold', buddy: OLIVE, pose: 'sit' }) as never), 'ok');
+  assert.deepStrictEqual(said(s).at(-1), `hold-ended ${OLIVE} lease`);
   s.sent.length = 0;
   assert.strictEqual(errorOf(await ask(s, { do: 'release', buddy: OLIVE }) as never), 'ok');
   assert.deepStrictEqual(holds(s), [{ k: 'hold', id: OLIVE, pose: null }]);
@@ -342,10 +373,47 @@ test('limits: per app, growing with its buddies, and everyone together at the do
   await bind(s);
   for (let i = 1; i < LIMITS.perApp * 2; i++) assert.strictEqual(errorOf(await ask(s, { do: 'hello' }) as never), 'ok', `request ${i}`);
   assert.strictEqual(errorOf(await ask(s, { do: 'hello' }) as never), 'rate-limited');
-  /* made-up names cost only the door */
+  /* made-up names share the door, and filling it never shuts out an app the person allowed */
   s.clock.t += 60_000;
   for (let i = 0; i < LIMITS.all; i++) await s.launch(JSON.stringify({ v: 2, id: `door-${i}-xxxx`, app: `Made up ${i % 50}`, do: 'hello' }));
-  assert.strictEqual(errorOf(await ask(s, { do: 'hello' }) as never), 'rate-limited', 'past everyone\'s');
+  assert.strictEqual(errorOf(await ask(s, { do: 'hello' }, 'Made up 51') as never), 'rate-limited', 'past everyone\'s');
+  assert.strictEqual(errorOf(await ask(s, { do: 'hello' }) as never), 'ok', 'an allowed app still gets through');
+});
+
+test('a flood past the limits is counted, not logged a line each', async () => {
+  const s = await on();
+  const logged = () => s.exe.calls.filter(c => c.cmd === 'log_line').length;
+  for (let i = 0; i < LIMITS.all; i++) await s.launch(JSON.stringify({ v: 2, id: `door-${i}-xxxx`, app: 'Made up', do: 'hello' }));
+  const before = logged();
+  for (let i = 0; i < 300; i++) await s.launch(JSON.stringify({ v: 2, id: `flood-${i}-xxxx`, app: 'Made up', do: 'hello' }));
+  assert.ok(logged() - before <= 1, `${logged() - before} log lines for 300 refused`);
+  await ask(s, { do: 'hello' });
+  assert.ok(s.exe.calls.some(c => c.cmd === 'log_line' && /api 2: 299 more refused rate-limited/.test(JSON.stringify(c.args))), 'then how many, once');
+});
+
+test('one name for an app everywhere: a line, its bubble id and clear, whatever case a request spells it in', async () => {
+  const s = await on();
+  await bind(s);
+  s.sent.length = 0;
+  for (let i = 0; i < 8; i++) assert.strictEqual(errorOf(await ask(s, { do: 'say', buddy: OLIVE, text: `Timer ${i}`, bubble: 'timer' }, i % 2 ? 'FAMILIAR' : 'familiar') as never), 'ok');
+  const lines = s.sent.filter((m): m is Extract<Message, { k: 'say' }> => m.k === 'say');
+  assert.deepStrictEqual([...new Set(lines.map(m => m.from))], ['Familiar'], 'the badge says the name the person allowed');
+  const c = await ask(s, { do: 'clear', buddy: OLIVE, bubble: 'timer' }, 'fAmIlIaR');
+  assert.deepStrictEqual(c && c.ok && c.cleared, true);
+  assert.deepStrictEqual(s.sent.filter(m => m.k === 'unsay'), [{ k: 'unsay', id: OLIVE, from: 'Familiar', key: 'timer' }]);
+});
+
+test('a version 1 line over an app\'s: the next with its bubble id is a new line, not a free one', async () => {
+  const s = await on(['Familiar', 'Other v1', 'Other v2']);
+  await bind(s);
+  /* each version 2 line goes up over a version 1 line, so each is new: four a minute */
+  for (let i = 0; i < LIMITS.lines; i++) {
+    assert.strictEqual(errorOf(await s.ask({ do: 'say', buddy: OLIVE, text: `From version 1, ${i}` }, 'Other v1')), 'ok');
+    assert.strictEqual(errorOf(await ask(s, { do: 'say', buddy: OLIVE, text: `Timer ${i}`, bubble: 'timer' }) as never), 'ok');
+  }
+  assert.strictEqual(errorOf(await ask(s, { do: 'say', buddy: OLIVE, text: 'In place', bubble: 'timer' }) as never), 'ok', 'in place, with nothing over it: free');
+  assert.strictEqual(errorOf(await s.ask({ do: 'say', buddy: OLIVE, text: 'From version 1, again' }, 'Other v2')), 'ok');
+  assert.strictEqual(errorOf(await ask(s, { do: 'say', buddy: OLIVE, text: 'Timer 5', bubble: 'timer' }) as never), 'rate-limited', 'a fifth new line this minute');
 });
 
 test('Remove: holds end, bindings go, and its events file is deleted', async () => {
@@ -423,11 +491,133 @@ test('version 1 carries on beside it, unchanged, and a cold start answers each i
   }
 });
 
-test('app-quitting goes to every app listening, and the hub never holds the quit for it', async () => {
+test('quitting: nothing more is written to any app\'s events, so nothing can hold up a save, and the hub never holds the quit', async () => {
+  const s = await on(['Familiar', 'Other', 'Third']);
+  await bind(s);
+  await bind(s, 'Vega', 'pip', 'Other');
+  await ask(s, { do: 'hello' }, 'Third');
+  await s.done(); await new Promise(r => setTimeout(r, 10)); await s.done();
+  const writes = () => s.exe.calls.filter(c => (c.cmd === 'data_write' || c.cmd === 'data_delete') && (c.path ?? JSON.stringify(c.args)).includes('api/events')).length;
+  const before = writes();
+  assert.ok(before > 0, 'events were written before');
+  await s.exe.shell.quit();
+  s.hub.world({ k: 'heard', id: OLIVE, what: 'clicked' });
+  await s.command({ k: 'pause', on: true });
+  await s.done(); await new Promise(r => setTimeout(r, 10)); await s.done();
+  assert.strictEqual(writes(), before);
+  assert.ok(!said(s).includes('app-quitting'));
+  assert.ok(!s.exe.calls.some(c => c.cmd === 'quit_wait' || c.cmd === 'quit_ready'));
+});
+
+/* Round 1 of review: each of these failed before its fix. */
+
+test('an unbind while a settings write is out still reaches the disk, without another change to carry it', async () => {
   const s = await on();
   await bind(s);
-  await s.exe.shell.quit();
-  await s.done(); await new Promise(r => setTimeout(r, 10)); await s.done();
-  assert.deepStrictEqual(said(s).at(-1), 'app-quitting');
-  assert.ok(!s.exe.calls.some(c => c.cmd === 'quit_wait' || c.cmd === 'quit_ready'));
+  const go = s.exe.hold('data_write');
+  void s.command({ k: 'walk', on: false }); /* any change, whose write waits */
+  await new Promise(r => setTimeout(r, 5));
+  assert.strictEqual(s.exe.calls.at(-1)!.path, 'settings.json', 'the write out is the settings');
+  assert.ok(JSON.parse(text(s.exe.files.get('settings.json')!)).apiBound, 'bound, on disk');
+  /* the unbind, answered while the write is still out */
+  s.exe.emit('second-launch', { args: ['--api', JSON.stringify({ v: 2, id: 'unbind-in-flight', app: 'Familiar', do: 'unbind', buddy: OLIVE })] });
+  await new Promise(r => setTimeout(r, 20));
+  assert.strictEqual(reply(s, 'unbind-in-flight')?.ok, true, 'answered at once');
+  go();
+  await s.done(); await new Promise(r => setTimeout(r, 5)); await s.done();
+  assert.strictEqual(JSON.parse(text(s.exe.files.get('settings.json')!)).apiBound, undefined, 'the unbind is on disk');
+});
+
+test('a stale Bind click can\'t answer the question asked again since: answers name their own question', async () => {
+  const s = await on();
+  await ask(s, { do: 'bind', label: 'Antares' });
+  const first = s.state.api.binds[0]!.ask;
+  assert.ok((await s.command({ k: 'api-bind', ask: first, buddy: OLIVE })).ok);
+  assert.strictEqual(errorOf(await ask(s, { do: 'unbind', buddy: OLIVE }) as never), 'ok');
+  s.clock.t += 1;
+  await ask(s, { do: 'bind', label: 'Antares' });
+  const second = s.state.api.binds[0]!.ask;
+  assert.notStrictEqual(second, first);
+  await s.command({ k: 'api-bind', ask: first, buddy: OLIVE }); /* the double click, late */
+  assert.deepStrictEqual(s.state.api.bindings, [], 'nothing bound without its own answer');
+  assert.strictEqual(s.state.api.binds.length, 1, 'the new question still waits');
+});
+
+test('bind naming a buddy of its own counts against her limit', async () => {
+  const s = await on();
+  await bind(s);
+  for (let i = 0; i < LIMITS.perBuddy; i++) assert.strictEqual(errorOf(await ask(s, { do: 'bind', label: 'Antares', buddy: OLIVE }) as never), 'ok');
+  assert.strictEqual(errorOf(await ask(s, { do: 'bind', label: 'Antares', buddy: OLIVE }) as never), 'rate-limited');
+});
+
+test('Lines and waves off: no wave even on its own buddy', async () => {
+  const s = await on();
+  await bind(s);
+  await s.command({ k: 'api-scope', app: 'Familiar', scope: 'talk', on: false });
+  assert.strictEqual(errorOf(await ask(s, { do: 'pose', buddy: OLIVE, pose: 'wave' }) as never), 'talk-off');
+  assert.strictEqual(errorOf(await ask(s, { do: 'pose', buddy: OLIVE, pose: 'think' }) as never), 'ok', 'her other poses aren\'t lines or waves');
+});
+
+test('her art for a held pose goes: the hold ends, and the app hears why', async () => {
+  const think = { frames: [{ at: 0, bb: box }], fps: 8, anim: { src: 'think.avif', n: 1 } };
+  const s = await on(['Familiar'], async e => {
+    await library(e);
+    const m = JSON.parse(text(e.files.get(`library/${OLIVE}/buddy.json`)!));
+    m.version = 3; m.buddy.poses.think = think;
+    await e.shell.dataWrite(`library/${OLIVE}/buddy.json`, JSON.stringify(m));
+  });
+  await bind(s);
+  assert.strictEqual(errorOf(await ask(s, { do: 'hold', buddy: OLIVE, pose: 'think' }) as never), 'ok');
+  s.sent.length = 0;
+  s.wire().post({ k: 'avif-broken', src: `library/${OLIVE}/think.avif` }); await s.done();
+  assert.deepStrictEqual(holds(s), [{ k: 'hold', id: OLIVE, pose: null }]);
+  assert.deepStrictEqual(said(s).at(-1), `hold-ended ${OLIVE} art`);
+  assert.strictEqual(errorOf(await ask(s, { do: 'hold', buddy: OLIVE, pose: 'think' }) as never), 'cant-do');
+});
+
+test('revoked: with the API off nothing is heard and every events file goes; events off deletes that app\'s', async () => {
+  const s = await on(['Familiar', 'Other']);
+  await bind(s);
+  await ask(s, { do: 'hello' }, 'Other');
+  await s.command({ k: 'hide', on: true }); await s.command({ k: 'hide', on: false });
+  assert.ok(events(s) && events(s, 'Other'));
+  await s.command({ k: 'api-scope', app: 'Other', scope: 'events', on: false });
+  await new Promise(r => setTimeout(r, 5)); await s.done();
+  assert.strictEqual(events(s, 'Other'), undefined, 'its file goes with its events');
+  assert.ok(events(s));
+  await s.command({ k: 'api', on: false });
+  await new Promise(r => setTimeout(r, 5)); await s.done();
+  assert.strictEqual(events(s), undefined);
+  const writes = s.exe.calls.length;
+  s.hub.world({ k: 'heard', id: OLIVE, what: 'clicked' }); await s.done();
+  assert.ok(!s.exe.calls.slice(writes).some(c => c.cmd === 'data_write' && (c.path ?? '').includes('api/events')), 'nothing heard while off');
+  /* on again: numbering starts again, under a new run */
+  await s.command({ k: 'api', on: true });
+  s.clock.t += 1000;
+  s.hub.world({ k: 'heard', id: OLIVE, what: 'clicked' }); await s.done();
+  assert.deepStrictEqual(events(s)!.events.map(e => [e.n, e.e]), [[1, 'clicked']]);
+});
+
+test('an events file no app is listening for goes when Desktop Buddies starts: left from before, or a delete that failed', async () => {
+  const s = await setup({}, async e => {
+    await library(e);
+    await e.shell.dataWrite('settings.json', JSON.stringify({ out: [OLIVE], api: true, apiApps: [{ name: 'Familiar', allow: true }, { name: 'Quiet', allow: true, events: false }] }));
+    for (const app of ['Familiar', 'Quiet', 'Removed long ago']) await e.shell.dataWrite(eventsPath(app), '{}');
+  });
+  await new Promise(r => setTimeout(r, 5)); await s.done();
+  assert.ok(s.exe.files.has(eventsPath('Familiar')));
+  assert.ok(!s.exe.files.has(eventsPath('Quiet')));
+  assert.ok(!s.exe.files.has(eventsPath('Removed long ago')));
+});
+
+test('an app with twelve buddies bound gets too-many, and the Manager is never asked', async () => {
+  const ids = Array.from({ length: 13 }, (_, i) => `bud${i}`);
+  const s = await on(['Familiar'], async e => {
+    for (const id of ids) await e.shell.dataWrite(`library/${id}/buddy.json`, manifest(id, id.toUpperCase()));
+    await e.shell.dataWrite('settings.json', JSON.stringify({ out: [], apiBound: ids.slice(0, 12).map((buddy, i) => ({ app: 'Familiar', label: `L${i}`, buddy })) }));
+  });
+  assert.strictEqual(s.state.api.bindings.length, LIMITS.bindings);
+  assert.strictEqual(errorOf(await ask(s, { do: 'bind', label: 'Thirteen' }) as never), 'too-many');
+  assert.deepStrictEqual(s.state.api.binds, []);
+  assert.strictEqual(errorOf(await ask(s, { do: 'bind', label: 'L3' }) as never), 'ok', 'one it has is answered with her');
 });

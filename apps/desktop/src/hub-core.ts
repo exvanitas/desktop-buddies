@@ -8,7 +8,7 @@ import { badFile, broke, changedSinceDelete, changedSinceImport, gone, keptAsNew
 import type { Area, FromWorld, Message } from './host';
 import { bindingsIn, bindingsOut, createBindings, type Binding } from './api2/bindings';
 import { copyOf, createCore, type HubBuddy } from './api2/core';
-import { createEvents } from './api2/events';
+import { EVENTS, createEvents, eventsPath } from './api2/events';
 import { createRoadA, notRunning2 } from './api2/road-a';
 import { API_POSES, versionOf, type Where } from './api2/schema';
 import { createBuddyMenu } from './buddy-menu';
@@ -189,7 +189,10 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
      at a time, so a late answer can't undo a later wish. null: nothing yet, or the last call failed. */
   let raiseWant: boolean | null = null, raiseSent: boolean | null = null, raiseBusy = false;
   /* Wanted and not done yet, tried with everything else until it is. */
-  let wantManager = false, unsaved = false, trayStale = false;
+  let wantManager = false, trayStale = false;
+  /* Settings changed (`dirty` counts each change) and how far the last finished write got (`clean`):
+     a write that was already out when something changed doesn't count it as saved. */
+  let dirty = 0, clean = 0;
   /* The tray icon goes by the newest monitor list, numbered as each one arrived, so one the exe sent
      before its answer at start-up can't replay after it. Its last try is kept apart from the menu:
      a menu retry never sends it again, and one that failed is tried again only at another scale. */
@@ -258,7 +261,8 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     if (copies !== null) return shelf.length ? Array.from({ length: copies }, (_, i) => data(shelf[0]!, 'b' + i)) : [];
     return shelf.flatMap(b => Array.from({ length: roster.count(b.id) }, (_, i) => data(b, copyId(b.id, i))));
   }
-  const sendPets = () => send({ k: 'pets', pets: pets() });
+  /* Her art can change under a hold: one in a pose she has no art of her own for any more ends. */
+  const sendPets = () => { send({ k: 'pets', pets: pets() }); core.art(); };
 
   /* The tray and the Manager both read this, so they can't tell different stories. */
   const rows = (): BuddyRow[] => shelf.map(b => {
@@ -300,8 +304,9 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     catch (e) { note(`tray icon failed: ${icon.file}: ${reason(e)}`); }
   }
   async function saveSettings() {
+    const upTo = dirty;
     await shell.dataWrite(SETTINGS, JSON.stringify({ out: roster.list(), ...(noSeed ? { noSeed } : {}), ...(walk ? {} : { walk }), ...(exclude.length ? { exclude } : {}), ...(apiOn ? { api: true } : {}), ...(apiApps.length ? { apiApps } : {}), ...(bindings.list.length ? { apiBound: bindingsOut(bindings.list) as Binding[] } : {}), ...(names ? {} : { names }), ...(talk ? {} : { talk }), ...(quiet.length ? { quiet } : {}), ...(look ? { look } : {}) } satisfies Settings));
-    unsaved = false;
+    clean = Math.max(clean, upTo);
   }
   /* No file is a first run, and nothing else is. A read says nothing structured about why it failed,
      so the listing decides, and either one failing throws, to be tried again. A file that reads but
@@ -327,7 +332,7 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     else {
       if (found === null) return;
       look = firstLook(lookFrom, found.length > 0, savedPage);
-      if (!partial) unsaved = true;
+      if (!partial) dirty++;
       note(`look chosen: ${look.palette} ${look.mode}, ${look.palette === 'warm' ? 'a fresh install' : 'kept from before palettes'}`);
     }
     lookFrom = null;
@@ -402,7 +407,7 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     /* After anything above that can change who's out. */
     const want = wantWindows();
     if (want !== watching) await attempt(watchWindows(want));
-    if (unsaved) await attempt(saveSettings());
+    if (dirty !== clean) await attempt(saveSettings());
     if (trayStale) await attempt(tray());
     else { const icon = iconDue(); if (icon) await trayIcon(icon); }
     return ok;
@@ -488,7 +493,7 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
 
   /* The end of every change: everyone hears, and what can't be applied now gets retried. */
   async function changed() { trayStale = true; publish(); await catchUp(); }
-  async function outChanged(): Promise<Answer<never>> { unsaved = true; await changed(); return OK; }
+  async function outChanged(): Promise<Answer<never>> { dirty++; await changed(); return OK; }
   /* Failures are kept for whoever opens the Manager next, because the one that asked may be gone. */
   function refuse(p: Problem) {
     const failure = { ...p, id: `f${++failed}` };
@@ -542,7 +547,7 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     if (!replaced && found === null) addedHere.add(p.id);
     revisions.changed(p.id);
     await landed(p.id);
-    if (call && restored && !roster.count(p.id)) { roster.add(p.id); unsaved = true; }
+    if (call && restored && !roster.count(p.id)) { roster.add(p.id); dirty++; }
     sendPets();
     await changed();
     /* It's on disk and it keeps being tried, but nobody can see it, so it isn't a success yet. */
@@ -819,7 +824,7 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     ask: app => askApp(app),
     buddies: () => shelf.map(b => ({ id: b.id, name: b.name, out: roster.count(b.id) > 0, copies: roster.count(b.id), can: API_ACTIONS.filter(a => canDo(b.buddy, a)) })),
     act: (id: string, a: ApiAction) => actOn(id, a),
-    say: (id, text, app) => { if (roster.count(id)) send({ k: 'say', id: copyId(id, 0), text, from: app }); }
+    say: (id, text, app) => { if (roster.count(id)) { core.said(id); send({ k: 'say', id: copyId(id, 0), text, from: app }); } }
   });
   /* Version 2: bindings the person confirmed, poses, holds, lines with a bubble id, and events back.
      Its own limits; consent, the switch and pause are version 1's. */
@@ -849,17 +854,31 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
   const road = createRoadA({ shell, note, v1: raw => api.handle(raw), v2: raw => core.handle(raw) });
   const events = createEvents({ wall, run: randomStart().toString(36), changed: (app, file) => road.events(app, file) });
   let bindings = createBindings();
+  /* Bind question ids count on from a random start, as import questions do. */
+  let bindAsks = randomStart();
+  /* Every events file that isn't an app's that's listening goes: one left from a run before, one whose
+     delete failed, and every one when the API is off. */
+  async function tidyEvents() {
+    const list = await shell.dataList(EVENTS).catch(() => []);
+    const keep = new Set(apiOn ? apiApps.filter(a => a.allow && a.events !== false).map(a => eventsPath(a.name).slice(EVENTS.length + 1)) : []);
+    for (const e of list) if (!keep.has(e.name) && /^[0-9a-f]+\.json$/.test(e.name)) road.remove(e.name);
+  }
   const makeCore = () => createCore({
     now, note, after, on: () => apiOn, ready: () => restored && stocked, paused: () => paused, hidden: () => hidden, consent, ask: askApp,
     scopes: app => { const a = appOf(app); return { talk: a?.talk !== false, events: a?.events !== false, bind: a?.bind !== false }; },
     buddies: () => shelf.map((b): HubBuddy => { const own = shown(b.buddy); return { id: b.id, name: b.name, copies: roster.count(b.id), poses: API_POSES.filter(p => hasArt(own, p)), wave: canDo(own, 'wave') }; }),
-    play: (id, behaviour) => actOn(id, behaviour),
-    hold: (id, pose) => { for (const copy of copiesOf(id)) send({ k: 'hold', id: copy, pose }); },
+    name: app => appOf(app)?.name ?? app,
+    /* By her id: the world finds every copy of her, those saying goodbye too. */
+    play: (id, behaviour) => send({ k: 'pose', id, a: behaviour }),
+    hold: (id, pose) => send({ k: 'hold', id, pose }),
+    drop: id => send({ k: 'drop', id }),
+    nonce: () => `b${++bindAsks}`,
+    cleared: app => { if (app === undefined) void later(tidyEvents, 'tidying events'); else road.forget(app); },
     say: (id, text, app, o) => { if (roster.count(id)) send({ k: 'say', id: copyId(id, 0), text, from: app, o }); },
     unsay: (id, app, key) => { if (roster.count(id)) send({ k: 'unsay', id: copyId(id, 0), from: app, ...(key !== undefined ? { key } : {}) }); },
     where,
     asked: () => { publish(); void later(showManager, 'showing the Manager'); },
-    saved: () => { unsaved = true; publish(); void later(catchUp, 'saving the bindings'); }
+    saved: () => { dirty++; publish(); void later(catchUp, 'saving the bindings'); }
   }, bindings, events);
   let core = makeCore();
   /* What the world tells the hub. */
@@ -999,25 +1018,24 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     }),
     /* Its holds and questions end, its bindings go, and so does its events file. */
     'api-forget': ({ app }) => whenRestored(async () => {
-      core.forget(app, true);
-      events.clear(app);
-      road.forget(app);
+      core.forget(appOf(app)?.name ?? app);
       apiApps = apiApps.filter(a => !same(app)(a.name));
       return outChanged();
     }),
     /* Off ends what that switch covered, at once: talk off takes nothing back that's showing, and ends
-       nothing else; bind off ends the app's questions. */
+       nothing else; events off clears what it had, file and all; bind off ends the app's questions. */
     'api-scope': ({ app, scope, on }) => whenRestored(async () => {
       const a = appOf(app);
       if (!a || !(['talk', 'events', 'bind'] as Scope[]).includes(scope)) return OK;
       const { [scope]: _, ...rest } = a;
       apiApps = apiApps.map(x => x === a ? on ? rest : { ...rest, [scope]: false } : x);
-      if (!on && scope === 'bind') core.forget(app, false);
+      if (!on && scope === 'bind') core.unask(a.name);
+      if (!on && scope === 'events') core.mute(a.name);
       return outChanged();
     }),
-    'api-bind': ({ app, label, buddy }) => whenRestored(async () => {
+    'api-bind': ({ ask, buddy }) => whenRestored(async () => {
       if (buddy !== null && !shelf.some(b => b.id === buddy)) return refuse(gone(buddy));
-      core.answer(app, label, buddy);
+      core.answer(ask, buddy);
       return outChanged();
     }),
     'api-unbind': ({ buddy }) => whenRestored(async () => { core.unbind(buddy); return outChanged(); }),
@@ -1187,7 +1205,7 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
       });
 
       stocked = await stock();
-      if (restored) core.started();
+      if (restored) { core.started(); void later(tidyEvents, 'tidying events'); }
       await shell.on('quitting', quitting);
       autostart = await shell.autostart();
       await readFiles();

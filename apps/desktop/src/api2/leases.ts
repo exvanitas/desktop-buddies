@@ -17,10 +17,11 @@ export function createLeases(now: () => number) {
       held.set(buddy, l);
       return l;
     },
-    /* A request of the holding app on her: its lease starts again. */
+    /* A request of the holding app on her: its lease starts again, unless its time is up already, which
+       nothing brings back. */
     renew(app: string, buddy: string) {
       const l = held.get(buddy);
-      if (!l || l.app.toLowerCase() !== app.toLowerCase()) return false;
+      if (!l || l.app.toLowerCase() !== app.toLowerCase() || now() >= l.until) return false;
       l.until = now() + l.ms;
       return true;
     },

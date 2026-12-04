@@ -82,7 +82,8 @@ export type Command =
 | { k: 'api-forget'; app: string } /* asks again next time */
 | { k: 'api-scope'; app: string; scope: Scope; on: boolean } /* one of an app's switches */
 /* A bind question answered: the buddy the person picked or confirmed, or null for Not now. */
-| { k: 'api-bind'; app: string; label: string; buddy: string | null }
+/* A bind question answered, by its own id: a buddy, or null for Not now. */
+| { k: 'api-bind'; ask: string; buddy: string | null }
 | { k: 'api-unbind'; buddy: string } /* she's free again */
 | { k: 'api-badge'; buddy: string; on: boolean } /* the "From <app>" badge on a bound buddy's lines */
 | { k: 'maker'; id?: string } /* who to edit, or none for a new buddy */

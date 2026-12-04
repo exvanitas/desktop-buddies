@@ -486,9 +486,13 @@ try {
         if (-not $pose) {
           Note "v2 hold skipped: she has no art of her own for any pose an app may ask for"
         } else {
+          $mark = (Read-Log $log).Length
           $r = Send2 $driver 'hold' ($bj + ',"pose":' + (J $pose) + ',"lease":5')
           Expect 'v2.hold' ((Err $r) -eq 'ok' -and $r.lease -eq 5) "$(Err $r) $pose"
           Expect 'v2.holding_in_list' (Wait-For 'her hold' { $m = Mine (Send2 $driver 'list') $her.id; $m -and @($m.where | Where-Object { $_.doing -eq 'holding' }).Count -gt 0 } 6) $pose
+          # What the overlay draws: her decoded image, seen, from the pose she's held in.
+          $shownRecord = 'PROBE SHOWN "' + $pose + '"'
+          Expect 'v2.hold_drawn' (Wait-For 'the held pose drawn' { $t = Read-Log $log; $t.Length -gt $mark -and $t.Substring($mark).Contains($shownRecord) } 6) "want $shownRecord$(if ((Read-Log $log).Substring($mark) -match 'PROBE SHOWN [^\r\n]*') { '; last: ' + $Matches[0] })"
           Expect 'v2.lease_ends_it' (Wait-For 'the lease' { (Said-Events $evPath) -contains 'hold-ended:lease' } 15) ((Said-Events $evPath) -join ' ')
           $r = Send $asker 'act' ($bj + ',"action":"wave"')
           Expect 'v2.v1_wave_still_works' ((Err $r) -eq 'ok') (Err $r)
