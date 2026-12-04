@@ -249,15 +249,19 @@ describe('stills of her poses', () => {
     const rules = await fileRules();
     expect(() => publishBuddy(JSON.stringify(file), path.join(tmp, 'stills-none'), '/b', rules, { stills: ['wave'], python: 'false' })).toThrow(/SITE_PYTHON to a Python with Pillow 11\.3 or later/);
   });
-  withAvif('takes frame `at` out of an animated AVIF, cropped to her box, and the stage gets a WebP per frame', async () => {
-    const dir = path.join(tmp, 'stills-avif');
-    const { buddy, stills } = publishBuddy(JSON.stringify(file), dir, '/b', await fileRules(), { stills: ['wave'] });
+  withAvif('takes frame `at` out of an animated AVIF, cropped to her box, and writes the animation again with only the frames she uses', async () => {
+    const dir = path.join(tmp, 'stills-avif'), rules = await fileRules();
+    const { buddy, stills } = publishBuddy(JSON.stringify(file), dir, '/b', rules, { stills: ['wave'] });
     expect(stills.wave).toMatchObject({ w: 10, h: 10 });
     expect(stills.wave.src).toMatch(/^\/b\/still-[0-9a-f]{16}\.webp$/);
     expect(fs.readFileSync(path.join(dir, path.basename(stills.wave.src))).subarray(8, 12).toString()).toBe('WEBP');
-    expect(buddy.poses.wave.anim).toBeUndefined();
-    expect(buddy.poses.wave.frames[0]).toMatchObject({ src: expect.stringMatching(/^\/b\/[0-9a-f]{16}-1\.webp$/), bb: { x0: 0.5 } });
-    expect(buddy.poses.wave.frames[0].at).toBeUndefined();
-    expect(fs.readdirSync(dir).filter(f => !f.endsWith('.webp') && f !== 'buddy.json')).toEqual([]);
+    /* her one wave frame was picture 1 of 2: now picture 0, in an AVIF the build wrote, twice over, since
+       one picture alone would make a still AVIF the app doesn't play */
+    expect(buddy.poses.wave.anim).toMatchObject({ src: expect.stringMatching(/^\/b\/[0-9a-f]{16}\.avif$/), n: 2 });
+    expect(buddy.poses.wave.frames).toEqual([{ at: 0, bb: { x0: 0.5, y0: 0, x1: 1, y1: 1 } }]);
+    const ours = fs.readFileSync(path.join(dir, path.basename(buddy.poses.wave.anim.src)));
+    expect(ours.equals(avif)).toBe(false);
+    expect(rules.avifHeader(new Uint8Array(ours.buffer, ours.byteOffset, ours.length))).toMatchObject({ frames: 2, alpha: true });
+    expect(fs.readdirSync(dir).filter(f => !/\.(webp|avif)$/.test(f) && f !== 'buddy.json')).toEqual([]);
   });
 });

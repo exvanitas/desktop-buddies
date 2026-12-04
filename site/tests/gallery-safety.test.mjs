@@ -157,7 +157,7 @@ describe('every picture a browser loads is ours', () => {
     const dir = fs.mkdtempSync(path.join(tmp, 'wide-'));
     const wide = path.join(dir, 'wide.png');
     fs.writeFileSync(wide, png(4096, 1));
-    const work = { limits: { seconds: 30, memory: 1024 ** 3, side: 2048, pixels: 2048 * 2048 }, jobs: [{ kind: 'image', in: wide, out: path.join(dir, 'out.webp') }] };
+    const work = { limits: { cpu: 30, memory: 1024 ** 3, threads: 2, side: 2048, pixels: 2048 * 2048 }, jobs: [{ kind: 'image', in: wide, out: path.join(dir, 'out.webp') }] };
     let said = '';
     try { execFileSync(PYTHON, [path.join(import.meta.dirname, '..', 'reencode.py')], { input: JSON.stringify(work), stdio: ['pipe', 'pipe', 'pipe'] }); }
     catch (e) { said = String(e.stderr); }
@@ -174,9 +174,14 @@ describe('every buddy the site publishes is held to the app\'s caps', () => {
   });
   const avif = fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'two.avif'));
   const animated = { app: 'desktop-buddies', version: 3, buddy: { name: 'T', base: { src: JSON.parse(SAMPLE.toString('utf8')).buddy.base.src }, poses: { wave: { frames: [{ at: 0, bb: {} }, { at: 1, bb: {} }], anim: { src: 'data:image/avif;base64,' + avif.toString('base64'), n: 2 } } } } };
-  withAvif('an animated pose plays from a WebP per frame', async () => {
-    const r = publishBuddy(JSON.stringify(animated), path.join(tmp, 'u-ok'), '/u', await fileRules());
-    expect(r.pictures).toBe(3);
+  withAvif('an animated pose plays from an AVIF the build wrote, never from hers', async () => {
+    const dir = path.join(tmp, 'u-ok'), rules = await fileRules();
+    const r = publishBuddy(JSON.stringify(animated), dir, '/u', rules);
+    expect(r.pictures).toBe(2);
+    const ours = fs.readFileSync(path.join(dir, path.basename(r.buddy.poses.wave.anim.src)));
+    expect(ours.equals(avif)).toBe(false);
+    expect(rules.avifHeader(new Uint8Array(ours.buffer, ours.byteOffset, ours.length)).frames).toBe(2);
+    expect(r.buddy.poses.wave.frames.map(f => f.at)).toEqual([0, 1]);
   });
   it('walks each pose\'s animation header first, and refuses one that isn\'t an AVIF it can play', async () => {
     const rules = await fileRules(), s = spy('header');

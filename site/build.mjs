@@ -238,18 +238,24 @@ export function heldFrame(frames) {
   return frames[best];
 }
 
-/* The budget for remaking one buddy's pictures: wall and CPU seconds, and address space. */
-export const REENCODE = { seconds: 120, memory: 3 * 1024 ** 3 };
+/* The budget for remaking one buddy's pictures: CPU seconds (all its threads together), wall seconds,
+   address space, and how many threads the AVIF decoder and encoder may each use. Rumi, the biggest so
+   far (43 poses, 2.7 MB of animation), takes about 28 s of CPU at 2 threads, and 45 s of wall time on a
+   busy machine: the CPU limit is four times that, and the wall limit leaves room for a slow machine. */
+export const REENCODE = { cpu: 120, wall: 300, memory: 3 * 1024 ** 3, threads: 2 };
+/* how her animations are written again: AVIF quality and encoder speed (0 slowest, 10 fastest) */
+export const AVIF_OUT = { quality: 70, speed: 6 };
 
 /* A checked buddy's pictures, made again by us for the pages: every picture the browser will load comes
    from reencode.py, which decodes her file's pictures within a time and memory budget and writes them
-   as WebP. Her file's own picture bytes are never served; the file itself is only the download.
+   again: a picture as WebP, an animation as an animated AVIF of only the frames her poses use (AVIF_OUT),
+   with each frame's `at` renumbered to match. Her file's own picture bytes are never served; the file
+   itself is only the download.
 
    Before anything is decoded, each picture is held to the reader's cap for one image and each pose's
-   animated AVIF to the app's header walk (avifHeader), with the picture count the pose says. A pose
-   kept as an animated AVIF comes out as a picture per frame it uses, so the stage only ever loads WebP,
-   and plays on any browser. `stills` are the poses the pages show as still pictures: each pose's held
-   frame, cropped to her box when it came from an AVIF; 'stand' falls back to her main image.
+   animated AVIF to the app's header walk (avifHeader), with the picture count the pose says. `stills`
+   are the poses the pages show as still pictures, as WebP: each pose's held frame, cropped to her box
+   when it came from an AVIF; 'stand' falls back to her main image.
 
    Writes her pictures and buddy.json into `dir`, served at `at`. Returns { buddy, stills, pictures }. */
 export function publishBuddy(text, dir, at, r, o = {}) {
@@ -291,7 +297,10 @@ export function publishBuddy(text, dir, at, r, o = {}) {
     });
     return { k, p, frames };
   });
-  const name = (pic, at) => `${pic.key}${at === undefined ? '' : `-${at}`}.webp`;
+  const name = pic => `${pic.key}${pic.pictures === undefined ? '.webp' : '.avif'}`;
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'buddy-raw-'));
+  /* a still's source: a picture we made, or an animation's frame, kept losslessly in tmp */
+  const source = (pic, n) => n === undefined ? path.join(dir, name(pic)) : path.join(tmp, `${pic.key}-${n}.png`);
 
   /* the stills: each asked-for pose's held frame */
   const stills = {}, stillJobs = [];
@@ -300,15 +309,15 @@ export function publishBuddy(text, dir, at, r, o = {}) {
     let from, bb;
     if (pose && pose.frames.length) {
       const held = heldFrame(pose.p.frames), x = pose.frames[pose.p.frames.indexOf(held)];
-      from = name(x.pic, held.at); bb = held.at !== undefined ? held.bb : null;
-    } else if (key === 'stand') from = name(base);
+      from = source(x.pic, held.at); bb = held.at !== undefined ? held.bb : null;
+      if (held.at !== undefined) (x.pic.held ||= new Set()).add(held.at);
+    } else if (key === 'stand') from = source(base);
     else continue;
-    const out = `still-${sha256(JSON.stringify([from, bb])).slice(0, 16)}.webp`;
+    const out = `still-${sha256(JSON.stringify([path.basename(from), bb])).slice(0, 16)}.webp`;
     stills[key] = { file: out };
     if (!stillJobs.some(j => j.file === out)) stillJobs.push({ file: out, from, bb });
   }
 
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'buddy-raw-'));
   let sizes;
   try {
     const jobs = [];
@@ -316,36 +325,46 @@ export function publishBuddy(text, dir, at, r, o = {}) {
       const input = path.join(tmp, e.key + e.ext);
       fs.writeFileSync(input, e.buf);
       if (e.pictures === undefined) jobs.push({ kind: 'image', in: input, out: path.join(dir, name(e)) });
-      else { const ats = [...e.at].sort((x, y) => x - y); jobs.push({ kind: 'avif', in: input, frames: e.pictures, at: ats, out: ats.map(a => path.join(dir, name(e, a))) }); }
+      else {
+        e.keep = [...e.at].sort((x, y) => x - y);
+        /* one picture would be written as a still AVIF, which isn't an animation the app plays: twice */
+        if (e.keep.length === 1) e.keep.push(e.keep[0]);
+        const held = [...(e.held || [])].sort((x, y) => x - y);
+        jobs.push({ kind: 'avif', in: input, frames: e.pictures, keep: e.keep, out: path.join(dir, name(e)), ...AVIF_OUT, held: held.map(n => [n, source(e, n)]) });
+      }
     }
-    for (const s of stillJobs) jobs.push({ kind: 'still', from: path.join(dir, s.from), ...(s.bb ? { bb: s.bb } : {}), out: path.join(dir, s.file) });
+    for (const s of stillJobs) jobs.push({ kind: 'still', from: s.from, ...(s.bb ? { bb: s.bb } : {}), out: path.join(dir, s.file) });
     fs.mkdirSync(dir, { recursive: true });
     const limits = { ...REENCODE, ...o.limits, side: r.CAPS.side, pixels: r.CAPS.side * r.CAPS.side };
     sizes = reencode({ limits, jobs }, o.python || process.env.SITE_PYTHON || 'python3', limits);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 
-  /* her JSON, pointing at our pictures only: an AVIF pose becomes a picture per frame */
+  /* her JSON, pointing at our pictures only: an animation holds the frames she uses, renumbered */
   b.base = { ...b.base, src: `${at}/${name(base)}` };
   for (const { k, p, frames } of poses) {
-    const { anim, ...rest } = p;
-    b.poses[k] = { ...rest, frames: frames.map(({ f, pic }) => { const { at: n, src, ...more } = f; return { ...more, src: `${at}/${name(pic, n)}` }; }) };
+    const pic = p.anim ? raw.get(p.anim.src) : null;
+    b.poses[k] = {
+      ...p, ...(pic ? { anim: { ...p.anim, src: `${at}/${name(pic)}`, n: pic.keep.length } } : {}),
+      frames: frames.map(({ f, pic: x }) => f.at !== undefined ? { ...f, at: x.keep.indexOf(f.at) } : { ...f, src: `${at}/${name(x)}` })
+    };
   }
   fs.writeFileSync(path.join(dir, 'buddy.json'), JSON.stringify(b));
   for (const [key, s] of Object.entries(stills)) {
     const wh = sizes[path.join(dir, s.file)];
     stills[key] = { src: `${at}/${s.file}`, ...(wh ? { w: wh[0], h: wh[1] } : {}) };
   }
-  return { buddy: b, stills, pictures: Object.keys(sizes).length };
+  return { buddy: b, stills, pictures: Object.keys(sizes).filter(f => path.dirname(f) === dir).length };
 }
 
-/* Runs reencode.py on `work`, killed past its seconds. Returns its sizes, by output path. */
+/* Runs reencode.py on `work`, killed past its wall seconds. Returns its sizes, by output path. */
 function reencode(work, python, limits) {
   try {
-    const out = execFileSync(python, [path.join(SITE, 'reencode.py')], { input: JSON.stringify(work), encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], timeout: limits.seconds * 1000 + 5000, killSignal: 'SIGKILL', maxBuffer: 64e6 });
+    const out = execFileSync(python, [path.join(SITE, 'reencode.py')], { input: JSON.stringify(work), encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], timeout: limits.wall * 1000, killSignal: 'SIGKILL', maxBuffer: 64e6 });
     return JSON.parse(out).sizes;
   } catch (e) {
     const said = String(e.stderr || '').trim().split('\n').pop();
-    const why = e.signal ? `stopped past ${limits.seconds} s of its time` : said || e.code || `exit ${e.status}`;
+    /* SIGXCPU past its CPU seconds, SIGKILL past its wall seconds or its hard CPU limit */
+    const why = e.signal ? `stopped by ${e.signal}, past ${limits.cpu} s of CPU or ${limits.wall} s of time` : said || e.code || `exit ${e.status}`;
     /* a Python that can't run it at all, or has no Pillow for what she holds */
     const fix = e.status === 3 || !said || e.code === 'ENOENT' ? ' Set SITE_PYTHON to a Python with Pillow 11.3 or later.' : '';
     throw new Error(`couldn't make her pictures with ${python} (${why}).${fix}`);

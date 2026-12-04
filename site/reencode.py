@@ -1,22 +1,24 @@
 #!/usr/bin/env python3
 """Every picture a page shows of a buddy, made by us: decoded from her file's pictures, within a time and
-memory budget, and written again as WebP. A browser never decodes a picture as it came in a .buddy file;
-the file itself goes only into the download.
+memory budget, and written again. A browser never decodes a picture as it came in a .buddy file; the file
+itself goes only into the download.
 
 Run by site/build.mjs, one process per buddy, with the work as JSON on stdin:
-  {"limits": {"seconds": 120, "memory": 3221225472, "side": 2048, "pixels": 16777216},
+  {"limits": {"cpu": 300, "memory": 3221225472, "threads": 2, "side": 2048, "pixels": 4194304},
    "jobs": [
      {"kind": "image", "in": "<raw picture>", "out": "<file.webp>"},
-     {"kind": "avif", "in": "<raw animated AVIF>", "frames": 12, "at": [0, 3], "out": ["<a.webp>", "<b.webp>"]},
-     {"kind": "still", "from": "<a webp this run wrote>", "bb": {"x0": .., "y0": .., "x1": .., "y1": ..}, "out": "<file.webp>"}]}
-`image` writes one picture again (an animated GIF, WebP or PNG stays animated). `avif` writes
-the pictures `at` of a pose's animated AVIF, each its own WebP. `still` crops one of this run's own
-pictures to her box. Prints {"sizes": {"<out>": [w, h], ...}}.
+     {"kind": "avif", "in": "<raw animated AVIF>", "frames": 12, "keep": [0, 3, 4], "out": "<file.avif>",
+      "quality": 70, "speed": 6, "held": [[3, "<frame.png>"]]},
+     {"kind": "still", "from": "<a picture this run wrote>", "bb": {"x0": .., "y0": .., "x1": .., "y1": ..}, "out": "<file.webp>"}]}
+`image` writes one picture again as WebP (an animated GIF, WebP or PNG stays animated). `avif` decodes
+every picture of an animated AVIF and writes the ones in `keep`, in that order, as a new animated AVIF,
+and the `held` ones as lossless PNG for stills. `still` crops one of this run's own pictures to her box,
+as WebP. Prints {"sizes": {"<out>": [w, h], ...}}.
 
-The process limits itself before it decodes anything: address space (`memory`), CPU time (`seconds`), and
-Pillow's decompression-bomb check at `pixels` per picture, as an error. Any picture wider or taller than
-`side`, or an AVIF that doesn't hold the pictures it says, stops it. The build also kills it after
-`seconds` of wall time.
+The process limits itself before it decodes anything: address space (`memory`), CPU seconds over all its
+threads (`cpu`), AVIF decoding and encoding to `threads` threads each, and Pillow's decompression-bomb
+check at `pixels` per picture, as an error. Any picture wider or taller than `side`, or an AVIF that
+doesn't hold the pictures it says, stops it. The build also kills it after its wall seconds.
 
 Pillow with WebP is enough for pictures; an animated AVIF needs Pillow 11.3 or later. Exits 3, saying so,
 when this Python can't read what it's given.
@@ -27,7 +29,7 @@ import json, resource, sys, warnings
 def limit(limits):
     mem = int(limits['memory'])
     resource.setrlimit(resource.RLIMIT_AS, (mem, mem))
-    sec = int(limits['seconds'])
+    sec = int(limits['cpu'])
     resource.setrlimit(resource.RLIMIT_CPU, (sec, sec + 5))
 
 
@@ -42,9 +44,12 @@ def main():
     if not features.check('webp'):
         print('this Python has no WebP in Pillow', file=sys.stderr)
         sys.exit(3)
-    if any(j['kind'] == 'avif' for j in work['jobs']) and not features.check('avif'):
-        print('this Python has no AVIF in Pillow (needs Pillow 11.3 or later)', file=sys.stderr)
-        sys.exit(3)
+    if any(j['kind'] == 'avif' for j in work['jobs']):
+        if not features.check('avif'):
+            print('this Python has no AVIF in Pillow (needs Pillow 11.3 or later)', file=sys.stderr)
+            sys.exit(3)
+        from PIL import AvifImagePlugin
+        AvifImagePlugin.DEFAULT_MAX_THREADS = int(limits['threads'])
 
     sizes, made = {}, set()
 
@@ -75,19 +80,30 @@ def main():
             sizes[job['out']] = list(size)
             made.add(job['out'])
         elif kind == 'avif':
+            keep = [int(a) for a in job['keep']]
             with Image.open(job['in']) as im:
                 n = getattr(im, 'n_frames', 1)
                 if n != int(job['frames']):
                     raise SystemExit(f"{job['in']}: holds {n} pictures, says {job['frames']}")
-                for at, out in zip(job['at'], job['out']):
-                    if not 0 <= int(at) < n:
-                        raise SystemExit(f"{job['in']}: picture {at} of {n}")
-                    im.seek(int(at))
+                if not keep or any(not 0 <= a < n for a in keep):
+                    raise SystemExit(f"{job['in']}: pictures {keep} of {n}")
+                pics, times = {}, {}
+                for a in range(n):
+                    im.seek(a)
                     fits(im, job['in'])
-                    pic = im.convert('RGBA')
-                    pic.save(out, 'WEBP', quality=90, method=4)
-                    sizes[out] = list(pic.size)
-                    made.add(out)
+                    if a in keep:
+                        pics[a] = im.convert('RGBA')
+                        times[a] = im.info.get('duration', 100)
+            first = pics[keep[0]]
+            first.save(job['out'], 'AVIF', save_all=True, append_images=[pics[a] for a in keep[1:]],
+                       duration=[times[a] for a in keep], quality=int(job['quality']), speed=int(job['speed']))
+            sizes[job['out']] = list(first.size)
+            for a, out in job.get('held', []):
+                if a not in pics:
+                    raise SystemExit(f"{job['in']}: a still of picture {a}, which no pose uses")
+                pics[a].save(out, 'PNG', compress_level=1)
+                sizes[out] = list(pics[a].size)
+                made.add(out)
         elif kind == 'still':
             if job['from'] not in made:
                 raise SystemExit(f"a still from {job['from']}, which this run didn't make")
