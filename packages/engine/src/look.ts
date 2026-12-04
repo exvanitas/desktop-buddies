@@ -90,7 +90,7 @@ export function createLook(world: WorldState, me: Character, P: PetState, { bubb
     const s = here(), onWall = !!s && s.kind === 'wall', n = onWall ? s.normal.x : 0, k = P.k;
     const at = drawnAt();
     /* Sitting on a window's edge, her seat is on its corner, her legs past it. */
-    const perch = P.state === 'perch' && !P.clip && r.exact && key === LEDGE_POSE && !!s && s.kind === 'floor' ? ledge() : null, seat = perch && seatOf(me.data);
+    const perch = P.state === 'perch' && !P.clip && r.exact && key === LEDGE_POSE && !!s && s.kind === 'floor' ? ledge(P.dir) : null, seat = perch && seatOf(me.data);
     let rot = 0, oy, ox = at.x, oyS = at.y, face = P.dir;
     if (P.state === 'held') { oy = bb.y0 * Sz + ch * .12; ox = P.hx; oyS = P.hy; }
     else if (perch && seat) { oy = seat.seat * Sz; ox = perch.corner.x; oyS = perch.corner.y; face = perch.dir; }

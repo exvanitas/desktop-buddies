@@ -19,8 +19,8 @@ export interface Rule {
   cue?: string;
   to?: string;
   arg?: Arg;
-  /* a coin toss for `arg.dir`, a duration from the pace table, or a line to enter with */
-  dir?: 'either';
+  /* `arg.dir` by a coin toss, or turned from the way she faces, a duration from the pace table, or a line to enter with */
+  dir?: 'either' | 'back';
   dur?: string;
   lineOf?: string;
 }
@@ -84,8 +84,8 @@ export interface Motion<A> {
   tick?(actor: A, dt: number): void;
   pose?(actor: A): string;
 }
-/* what the runner keeps on the buddy */
-export interface Playing { state: string; t: number; dur: number; arg: Arg | null; next: string | null; clip: { pose: string; then: () => void } | null }
+/* what the runner keeps on the buddy, and the way she faces */
+export interface Playing { state: string; t: number; dur: number; arg: Arg | null; next: string | null; clip: { pose: string; then: () => void } | null; dir?: number }
 
 export interface Actor {
   P: Playing;
@@ -212,10 +212,11 @@ export function createRunner<A extends Actor>(book: Book, parts: Parts<A>, actor
     if (has(book.behaviours, name)) return go(name, arg);
     parts.moves[name]!(actor);
   }
-  function argOf(r: { arg?: Arg; dir?: 'either'; dur?: string; lineOf?: string }) {
+  function argOf(r: { arg?: Arg; dir?: 'either' | 'back'; dur?: string; lineOf?: string }) {
     if (!r.arg && !r.dir && !r.dur && !r.lineOf) return undefined;
     const a: Arg = { ...r.arg };
-    if (r.dir) a.dir = actor.random() < .5 ? -1 : 1;
+    if (r.dir === 'back') a.dir = (actor.P.dir || 1) < 0 ? 1 : -1;
+    else if (r.dir) a.dir = actor.random() < .5 ? -1 : 1;
     if (r.dur) a.dur = actor.duration(r.dur) as number;
     if (r.lineOf) a.line = actor.line(r.lineOf);
     return a;

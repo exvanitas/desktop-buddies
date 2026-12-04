@@ -70,7 +70,7 @@ export const BOOK: Book = {
     hang: { on: ['ceil'], calm: true, main: { pose: 'hang', hold: 'hang', anim: 'dangle' }, then: 'pick' },
     /* Walked to the end of a window's top, she sits on its edge now and then, legs over the side, and
        then goes back along it or hops off. Asked for, only where she could have come to it herself. */
-    perch: { on: ['floor'], when: 'canPerch', calm: true, main: { pose: 'dangle_legs', motion: 'perch', hold: 'perch' }, then: [{ chanceOf: 'edgeLeap', to: 'leapOff' }, { to: 'walk' }] },
+    perch: { on: ['floor'], when: 'canPerch', calm: true, main: { pose: 'dangle_legs', motion: 'perch', hold: 'perch' }, then: [{ chanceOf: 'edgeLeap', to: 'leapOff' }, { to: 'walk', dir: 'back' }] },
 
     /* air and held */
     air: {

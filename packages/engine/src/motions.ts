@@ -139,8 +139,9 @@ export const MOTIONS: Record<string, Motion<Actor>> = {
      loses it (a window put in front of her legs, say), she's drawn standing at once, not moved there
      through whatever took the room. */
   perch: {
-    start(c, a) { const l = c.ledge(); c.P.dir = l ? l.dir : a && a.dir || c.P.dir; },
-    tick(c) { if (!c.ledge()) { c.P.ease = { n: 0 }; c.P.dur = 0; } }
+    start(c, a) { const l = c.ledge(a && a.dir || 0); c.P.dir = l ? l.dir : a && a.dir || c.P.dir; },
+    /* the corner she's sat on, facing out, still has room for her */
+    tick(c) { if (!c.ledge(c.P.dir)) { c.P.ease = { n: 0 }; c.P.dur = 0; } }
   },
   air: {
     start(c) { c.P.on = null; },

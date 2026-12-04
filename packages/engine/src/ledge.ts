@@ -27,12 +27,13 @@ function shown(data: Pick<Buddy, 'poses' | 'base'>, key: PoseKey): Box {
 
 /* Her seat in her Dangle legs art: `seat`, down her picture as a share of it. `legs` and `up`, how far
    her drawing reaches below and above it, with her floor lift, and `half`, how far it reaches to
-   either side of the middle of her picture, where it's placed: shares of her size. The file has no
+   either side of where it's placed on the corner: shares of her size. `mid`, that place across her
+   picture, as a share of it: its middle, moved as far as her main image is off the middle of its own. The file has no
    seat of its own, so it's found from her Sit art: from the top of her art down to her seat, she's as
    tall as she is sitting. Null without art of her own for it, or when that leaves her seat outside
    her art or no legs to hang: she never sits on an edge then, rather than be drawn wrong. Worked out
    each time it's asked, so an edit to her art counts at once. */
-export function seatOf(data: Pick<Buddy, 'poses' | 'base' | 'lift'>): { seat: number; legs: number; up: number; half: number } | null {
+export function seatOf(data: Pick<Buddy, 'poses' | 'base' | 'lift'>): { seat: number; legs: number; up: number; half: number; mid: number } | null {
   const own = data.poses[LEDGE_POSE];
   if (!own || !own.frames.length) return null;
   const d = shown(data, LEDGE_POSE), sit = shown(data, 'sit');
@@ -42,7 +43,7 @@ export function seatOf(data: Pick<Buddy, 'poses' | 'base' | 'lift'>): { seat: nu
   /* the look puts the middle of her picture, moved as her main image's middle is, on the corner */
   const main = data.base.bb, mid = .5 + ((main.x0 + main.x1) / 2 - .5) / d.scale;
   const half = Math.max(Math.abs(d.bb.x0 - mid), Math.abs(d.bb.x1 - mid)) * d.scale;
-  return legs < MIN_LEGS || up <= 0 ? null : { seat, legs, up, half };
+  return legs < MIN_LEGS || up <= 0 ? null : { seat, legs, up, half, mid };
 }
 
 /* Her, as a corner is checked for her, in px where she is: her drawing sitting (how far it reaches

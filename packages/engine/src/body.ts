@@ -87,7 +87,8 @@ export function createBody(world: WorldState, me: Character, P: PetState, { betw
       if (!end && !onWindow(s)) return settle();
       on.t = t; settle();
       if (!end) { P.dir = -P.dir; return; }
-      if (P.state === 'walk' && onWindow(s) && ledge() && random() < pace.weights.edgeSit!) { P.dir = low ? -1 : 1; emit('perch', { dir: P.dir }); return; }
+      /* only at the end she was walking to: set down by one end and walking away, she's only kept off it */
+      if (P.state === 'walk' && onWindow(s) && P.dir === (low ? -1 : 1) && ledge(P.dir) && random() < pace.weights.edgeSit!) { emit('perch', { dir: P.dir }); return; }
       if ((P.state === 'walk' || P.state === 'run') && onWindow(s) && random() < pace.weights.edgeLeap!) { P.dir = low ? -1 : 1; return leapOff(); }
       if (wantWall || (P.state === 'walk' && random() < .2)) return !mountWall(s, end);
       P.dir = -P.dir;
@@ -96,13 +97,15 @@ export function createBody(world: WorldState, me: Character, P: PetState, { betw
   }
   /* The corner at the end of a window's top she's at, if it has room for her to sit on it with her
      legs over the side: which end, and the corner. Null anywhere else, or without her art for it.
-     Asked of the terrain as it is now, which can have changed since her footing was last checked:
-     a request can come between ticks. */
-  function ledge() {
+     `end` asks for one end (-1 left, 1 right); without it, the end she faces first, then the other,
+     so on a top barely wider than her she takes the one she faces. Asked of the terrain as it is now,
+     which can have changed since her footing was last checked: a request can come between ticks. */
+  function ledge(end = 0) {
     const s = P.on && terrain.surfaceById(P.on.surface.id), win = s && terrain.rectById(s.owner);
     if (!s || s.kind !== 'floor' || !win || win.kind !== 'window') return null;
     const seat = seatOf(me.data); if (!seat) return null;
-    const t = P.on!.t, m = bw() / 2 + 1, dir = t <= m ? -1 : t >= len(s) - m ? 1 : 0;
+    const t = P.on!.t, m = bw() / 2 + 1, at = (d: number) => d < 0 ? t <= m : t >= len(s) - m, face = P.dir < 0 ? -1 : 1;
+    const dir = end ? (at(end) ? end : 0) : at(face) ? face : at(-face) ? -face : 0;
     if (!dir) return null;
     const px = me.size * P.k;
     return ledgeAt(terrain, s, dir, { half: seat.half * px, up: seat.up * px, legs: seat.legs * px, side: bw() / 2, tall: bh(), k: P.k });

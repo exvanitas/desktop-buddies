@@ -29,14 +29,14 @@ export const signed = (px: number) => `${px > 0 ? '+' : ''}${px} px`;
 
 /* Dangle legs, as the engine draws it: her seat on a window's corner and her legs past it, the window
    behind her and the drop the way she faces. Without a seat the engine can place, the floor stays as it
-   is. The corner is under the middle of her picture, where the engine puts it, and stays there when
-   her lift moves her. */
+   is. The corner is where the engine puts it across her picture (its middle, moved as far as her main
+   image is off the middle of its own), and stays there when her lift moves her. */
 export function perchOn(live: HTMLElement, art: HTMLElement, p: Pick<MakerBuddy, 'poses' | 'base' | 'faces' | 'lift'>, s: Pick<Showing, 'bb' | 'scale'>, box: ArtBox) {
   art.querySelector(':scope > .ledge')?.remove();
   const seat = seatOf(p);
   delete live.dataset.perch;
   if (!seat) return;
-  const legs = Math.max(0, (s.bb.y1 - seat.seat) * box.side), mid = box.left + box.side / 2, px = (n: number) => `${Math.round(n * 10) / 10}px`;
+  const legs = Math.max(0, (s.bb.y1 - seat.seat) * box.side), mid = box.left + box.side * seat.mid, px = (n: number) => `${Math.round(n * 10) / 10}px`;
   const ledge = h('i', { class: 'ledge', 'aria-hidden': 'true' });
   ledge.style.bottom = px(legs);
   const lift = Math.round(liftAt(p, 'floor', box, s.scale) * 10) / 10;

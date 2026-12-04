@@ -11,6 +11,8 @@ import { createMakerView, everyoneSettings, type LookPort, type MakerViewHost, t
 import type { Look } from '@buddies/peel/theme';
 import { createPopover } from '@buddies/peel/popover';
 import { drawArt } from '../src/draw-art';
+import { boxOf } from '../src/art';
+import { perchOn } from '../src/floor';
 
 const BOX = { x0: .1, y0: .1, x1: .9, y1: 1 };
 const REF = { ow: 300, oh: 300, w: 300, h: 300, cx: 150, by: 280, side: 280 };
@@ -757,6 +759,22 @@ for (const faces of ['right', 'left'] as const) {
     assert.strictEqual(v.q<HTMLElement>('.tray .live')!.dataset.perch, faces, 'the drop is the way she faces');
     assert.ok(parseFloat(ledge.style.bottom) > 0, 'her legs hang below it');
     assert.notStrictEqual(ledge.style[faces], '', 'the corner is under her');
+  });
+}
+
+/* The engine draws every pose moved as far as her main image is off the middle of its picture, so the
+   corner under her is there too: here .3 across her picture, not its middle. */
+for (const [faces, scale] of [['right', 1], ['left', 1], ['right', 1.25]] as const) {
+  test(`Dangle legs puts the corner where the engine does when her main image is off the middle: art facing ${faces}, scale ${scale}`, () => {
+    const live = document.createElement('div'), art = document.createElement('div'); live.append(art);
+    const bb = { x0: .2, y0: .1, x1: .8, y1: 1 }, dl = { frames: [{ src: png('dl'), bb }], fps: 6, scale };
+    const p = buddy({ faces, base: { src: png('base'), bb: { x0: .1, y0: 0, x1: .5, y1: 1 } }, poses: { sit: SIT, dangle_legs: dl } });
+    const box = boxOf({ bb, scale, turn: 0 }, 200);
+    perchOn(live, art, p, { bb, scale }, box);
+    const ledge = art.querySelector<HTMLElement>('.ledge')!, at = box.left + box.side * (.5 + (.3 - .5) / scale);
+    const r = (n: number) => Math.round(n * 10) / 10;
+    if (faces === 'right') assert.strictEqual(parseFloat(ledge.style.right), r(box.w - at));
+    else assert.strictEqual(parseFloat(ledge.style.left), r(at));
   });
 }
 
