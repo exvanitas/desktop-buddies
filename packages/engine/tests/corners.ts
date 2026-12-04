@@ -99,10 +99,10 @@ export interface Run {
    ends reach as it's drawn. Without it, a turn is taken to be over a set time after it starts.
    `move`: her window moves `by` a tick for `ticks` ticks, starting `after` ticks into the turn.
    `monitors`: the monitors in place of the scene's one screen, from it and the window. */
-export function run(c: Corner, o: { w?: (rects: Rectangle[]) => TestWorld; easing?: { corner: boolean; tip: boolean; ends?: number | null }; move?: { by: Pt; after: number; ticks: number }; monitors?: (screen: Rect, win: Rect) => Rect[] } = {}): Run {
+export function run(c: Corner, o: { w?: (rects: Rectangle[]) => TestWorld; easing?: { corner: boolean; tip: boolean; ends?: number | null }; move?: { by: Pt; after: number; ticks: number }; monitors?: (screen: Rect, win: Rect) => (Rect & { scale?: number })[] } = {}): Run {
   const S = c.size;
-  const { screen: sr, win: wr } = scene(c), { data, bbs } = buddy(c), mons = o.monitors ? o.monitors(sr, wr) : [sr];
-  let rects = [...mons.map((m, i) => screen(i ? `s${i}` : 's', m.x, m.y, m.w, m.h)), windowRect('w', wr.x, wr.y, wr.w, wr.h, 1)];
+  const { screen: sr, win: wr } = scene(c), { data, bbs } = buddy(c), mons: (Rect & { scale?: number })[] = o.monitors ? o.monitors(sr, wr) : [sr];
+  let rects = [...mons.map((m, i) => screen(i ? `s${i}` : 's', m.x, m.y, m.w, m.h, m.scale ?? 1)), windowRect('w', wr.x, wr.y, wr.w, wr.h, 1)];
   const w = o.w ? o.w(rects) : world(rects), pet = w.add(data);
   w.run(5);
   const find = (kind: string, n?: number) => w.terrain.surfaces().find(s => s.owner === 'w' && s.kind === kind && (n === undefined || s.normal.x === n))!;
@@ -198,8 +198,10 @@ export function corners(o: { sizes?: number[]; rooms?: number[]; both?: boolean 
    - step: a second monitor past the tight edge, its edge a step at the corner, give or take half
      her size, so past the seam on the window's side of the step there's no monitor;
    - small: a third the size past the tight edge, flush with the corner's side of the screen or the
-     far one. */
-export type Layout = { name: string; monitors: (screen: Rect, win: Rect) => Rect[]; across: Pt };
+     far one;
+   - three: the screen in three, the seams half her size either side of the corner;
+   - a step further from the corner, a size and a half, and a step onto a monitor at 150%. */
+export type Layout = { name: string; monitors: (screen: Rect, win: Rect) => (Rect & { scale?: number })[]; across: Pt };
 export function layouts(c: Corner): Layout[] {
   const S = c.size, beside = c.gap < 5 * S, low = c.way === 'side-under' || c.way === 'under-side', right = c.side === 'right';
   const P = (w: Rect) => ({ x: right ? w.x + w.w : w.x, y: low ? w.y + w.h : w.y });
@@ -208,13 +210,17 @@ export function layouts(c: Corner): Layout[] {
     if (beside) { const x = Math.round(P(wr).x + d * S); return [{ ...sr, w: x - sr.x }, { ...sr, x, w: sr.x + sr.w - x }]; }
     const y = Math.round(P(wr).y + d * S); return [{ ...sr, h: y - sr.y }, { ...sr, y, h: sr.y + sr.h - y }];
   } });
-  for (const d of [-.5, .5]) out.push({ name: `step ${d}`, across, monitors: (sr, wr) => {
-    if (beside) { const y = Math.round(P(wr).y + d * S), x = right ? sr.x + sr.w : sr.x - sr.w; return [sr, { x, y: low ? y - sr.h : y, w: sr.w, h: sr.h }]; }
-    const x = Math.round(P(wr).x + d * S), y = low ? sr.y + sr.h : sr.y - sr.h; return [sr, { x: right ? x - sr.w : x, y, w: sr.w, h: sr.h }];
+  for (const [d, scale] of [[-.5, 1], [.5, 1], [-1.5, 1], [1.5, 1], [-.5, 1.5], [.5, 1.5]] as const) out.push({ name: `step${scale === 1 ? '' : '-scale'} ${d}`, across, monitors: (sr, wr) => {
+    if (beside) { const y = Math.round(P(wr).y + d * S), x = right ? sr.x + sr.w : sr.x - sr.w; return [sr, { x, y: low ? y - sr.h : y, w: sr.w, h: sr.h, scale }]; }
+    const x = Math.round(P(wr).x + d * S), y = low ? sr.y + sr.h : sr.y - sr.h; return [sr, { x: right ? x - sr.w : x, y, w: sr.w, h: sr.h, scale }];
   } });
   for (const far of [false, true]) out.push({ name: `small ${far ? 'far' : 'near'}`, across, monitors: sr => {
     if (beside) { const h = Math.round(sr.h / 3); return [sr, { x: right ? sr.x + sr.w : sr.x - sr.w / 2, y: low !== far ? sr.y + sr.h - h : sr.y, w: sr.w / 2, h }]; }
     const w = Math.round(sr.w / 3); return [sr, { x: right !== far ? sr.x + sr.w - w : sr.x, y: low ? sr.y + sr.h : sr.y - sr.h / 2, w, h: sr.h / 2 }];
+  } });
+  out.push({ name: 'three', across, monitors: (sr, wr) => {
+    if (beside) { const a = Math.round(P(wr).x - .5 * S), b = Math.round(P(wr).x + .5 * S); return [{ ...sr, w: a - sr.x }, { ...sr, x: a, w: b - a }, { ...sr, x: b, w: sr.x + sr.w - b }]; }
+    const a = Math.round(P(wr).y - .5 * S), b = Math.round(P(wr).y + .5 * S); return [{ ...sr, h: a - sr.y }, { ...sr, y: a, h: b - a }, { ...sr, y: b, h: sr.y + sr.h - b }];
   } });
   return out;
 }

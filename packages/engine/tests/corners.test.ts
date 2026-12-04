@@ -21,7 +21,7 @@ vi.mock('../src/ease', async real => {
     const r = ease.eased(...a); if (r && e.corner) { seen.corner = true; if (e.tip) seen.tip = true; } return r;
   } };
 });
-const { eased } = await import('../src/ease');
+const { eased, parts } = await import('../src/ease');
 type Easing = import('../src/ease').Easing;
 type Size = import('../src/ease').Size;
 
@@ -155,46 +155,40 @@ test('round snug corners and under moving windows, stepping past keeps the swing
   assert.deepStrictEqual(out, []);
 }, 300000);
 
-/* Two monitors, as people set them up (layouts in corners.ts): one screen split at the corner, a
-   second one past the tight edge that steps at the corner, or a smaller one there. The way is
-   planned on one monitor and kept to all of them as the swing is, and drawn in from the edges of
-   the monitor it was planned on. Off the monitors is measured at any point of her turned box (off.ts).
-   Measured over every tight corner at every size with every layout (14,336 runs), against eb20dfc's
-   swing on the same runs:
-   - stepping past keeps the envelope everywhere, still and moving;
-   - still, over these sampled rows, she's no further off the monitors past her ends than eb20dfc's
-     swing went: 0.95 px, its worst, in swing runs the same on both; no run stepping past goes
-     further than its eb20dfc run. The bound holds for these rows only: by an offset between
-     monitors, stepping past can reach 9.6 px past her ends (the named test below), where
-     eb20dfc's swing isn't drawn at all and she jumps;
-   - moving, a window carried 6 px a tick into a step or onto a smaller monitor takes her off the
-     monitors, the swing and stepping past both: within() knows one monitor. Off past her ends, as a
-     share of her size at 64 / 120 / 240 / 512 px, eb20dfc's swing went 0.419 / 0.229 / 0.234 / 0.13
-     and stepping past goes 0.557 / 0.332 / 0.272 / 0.13 (the 512 worst is the swing's, the same on
-     both). Disclosed: 113 runs stepping past go further off than the same run on eb20dfc, the worst
-     by 55.3 px, 8 of them by only 0.5 to 1.6 px. The way pokes out past the window's corner more
-     than her ends do, and a window carried into a gap with no monitor takes that part off first,
-     with nothing to draw her in from the step. The fix for both is an edge rule over all the
-     monitors, its own round (led item 2610). The bound is stepping past's measured worst at her
-     size, so it can't get worse.
-   The swing's own, and the same round's: a window carrying a corner across a seam flips the swing's
-   monitor and she jumps (92 to 110 px in a tick 48 to 68 px from the seam, the same on eb20dfc);
-   her far end climbing on by an offset takes stepping past 4.95 px past her ends, the swing 9.45. */
-const MULTI = { still: .95, moving: { 64: .56, 120: .34, 240: .28, 512: .13 } as Record<number, number> };
-test('on two monitors, stepping past keeps the envelope, and still she\'s no further off them than the swing', () => {
-  const draw = mulberry32(23), out: string[] = [], tight = corners({ rooms: [1.05, 1.3] }).filter(c => !roomy(c));
+/* More than one monitor, as people set them up (layouts in corners.ts): one screen split at the
+   corner, in two or in three; a second one past the tight edge that steps at the corner or further
+   from it, at the same scale or at 150%; or a smaller one there. A move round a corner keeps to one
+   part of the monitors for its whole length, the biggest rectangle on them that holds both her
+   ends, chosen as it starts (ease.ts, parts). Off the monitors is measured at any point of her
+   turned box (off.ts). Measured over every tight corner at every size with every layout, still and
+   with the window moving across, back and drifting (24,576 runs), against 7c2e3c7 on the same runs:
+   - no jumps: she moves at most 1.26 and turns at most 1.03 times the most round any corner with
+     room at her size, where 7c2e3c7 jumped in 474 runs (up to 16.9 times), 250 of them drawn not
+     at all (she was drawn where she was going);
+   - still, never further off the monitors than her ends: 0.46 px at most, against 0.95;
+   - moving, a window carried into a step or onto a smaller monitor takes her ends off the
+     monitors, and her with them: off past her ends, as a share of her size at 64 / 120 / 240 /
+     512 px, 0.557 / 0.332 / 0.272 / 0.13, as on 7c2e3c7 and no run further than there;
+   - into the window, still, more than a 25th of her size deeper than her ends or the same corner
+     with room in 16 runs (1,420 on 7c2e3c7, a seam drawing her in as a screen's edge would), up to
+     0.118 of it: a monitor above, stepped by the corner, where 7c2e3c7 jumped. With her window
+     moving, in 3,924 runs (7,366), up to 0.863 of it where 7c2e3c7 jumped, in a window dragged
+     6 px a tick into a step. On the monitors beats clear of the window, as on one monitor. */
+const MULTI = { past: { 64: .56, 120: .34, 240: .28, 512: .13 } as Record<number, number>, into: 1 / 8 };
+test('on more than one monitor, she never jumps going round a corner, and with her window still she\'s no further off them than her ends', () => {
+  const draw = mulberry32(23), out: string[] = [], tight = corners({ rooms: [1.05, 1.3] }).filter(c => !roomy(c)), twin = twins();
   const pick = <T,>(xs: T[]) => xs[Math.floor(draw() * xs.length)]!;
-  let tips = 0, moved = 0;
+  let moved = 0;
   const check = (c: Corner, name: string, r: Run, moving: boolean) => {
     if (!r.went || r.done < 0) return out.push(`${name}: didn't go round`);
     /* a NaN would pass every comparison below */
     if (!r.frames.every(f => Number.isFinite(f.rot) && f.pts.every(p => Number.isFinite(p.x) && Number.isFinite(p.y)))) return out.push(`${name}: drawn at a position or turn that isn't a number`);
-    const bound = moving ? MULTI.moving[c.size]! * c.size : MULTI.still;
+    const bound = moving ? MULTI.past[c.size]! * c.size : ENVELOPE.past;
     if (r.past > bound) out.push(`${name}: ${r.past.toFixed(1)} px further off the monitors than her ends`);
-    if (!r.tip) return;
-    tips++;
     const b = bar(c.size);
     if (r.rel.mid > ENVELOPE.step * b.mid || r.rel.move > ENVELOPE.step * b.move || r.turn > ENVELOPE.turn * b.turn) out.push(`${name}: moved ${r.rel.move.toFixed(1)} px, her middle ${r.rel.mid.toFixed(1)}, turned ${r.turn.toFixed(2)} degrees in a tick, against ${b.move.toFixed(1)}, ${b.mid.toFixed(1)} and ${b.turn.toFixed(2)} with room`);
+    const deeper = Math.max(...r.wins) - Math.max(r.ends.win, twin.get(key(c))!.deepest);
+    if (!moving && deeper > MULTI.into * c.size) out.push(`${name}: ${deeper.toFixed(1)} px deeper into the window`);
   };
   for (const c of tight) {
     const all = layouts(c);
@@ -207,42 +201,110 @@ test('on two monitors, stepping past keeps the envelope, and still she\'s no fur
     moved++;
     check(c, `${label(c)} on ${l.name}, her window moving ${how}`, run(c, { easing: seen, monitors: l.monitors, move }), true);
   }
-  assert.ok(tips >= 240 && moved === tight.length, `${tips} stepped past`);
+  assert.strictEqual(moved, tight.length);
   assert.deepStrictEqual(out, []);
 }, 300000);
+
+/* the frames two runs drew, the same to the hundredth of a pixel and of a degree */
+const same = (a: Run, b: Run) => a.frames.length === b.frames.length && a.frames.every((f, i) => f.pts.every((p, j) => Math.abs(p.x - b.frames[i]!.pts[j]!.x) < .01 && Math.abs(p.y - b.frames[i]!.pts[j]!.y) < .01) && Math.abs(f.rot - b.frames[i]!.rot) < .01);
 
 /* Carbon's seam: a 120 px buddy over a window's top-right corner, 108 px from the seam between two
    monitors side by side, while the window moves 8 px a tick across it. The monitor under the
    corner's point changed as it crossed, and the edges she was drawn in from with it: she moved
-   49 px in a tick, against 39 round the same corner with room. */
-test('stepping past while her window carries the corner across a seam between monitors, no snap', () => {
+   49 px in a tick, against 39 round the same corner with room. Side by side at the same height,
+   the two are one screen to her, the seam no edge at all. */
+test('two monitors side by side at the same height are one screen to her: a window carrying a corner across the seam draws her as on one', () => {
   const c: Corner = { way: 'top-side', side: 'right', size: 120, shape: 'square', art: 'main', gap: 428, above: 300, below: 120 };
-  const r = run(c, { easing: seen, monitors: () => [{ x: 0, y: 0, w: 1600, h: 900 }, { x: 1600, y: 0, w: 1600, h: 900 }], move: { by: { x: 8, y: 0 }, after: 0, ticks: 40 } });
-  const t = twins().get(key(c))!;
-  assert.ok(r.went && r.done >= 0 && r.tip, 'stepped past');
-  assert.ok(r.rel.mid <= t.mid && r.turn <= t.turn, `moved her middle ${r.rel.mid.toFixed(1)} px and turned ${r.turn.toFixed(2)} degrees in a tick, against ${t.mid.toFixed(1)} and ${t.turn.toFixed(2)} round the same corner with room`);
+  const move = { by: { x: 8, y: 0 }, after: 0, ticks: 40 };
+  const two = run(c, { easing: seen, monitors: () => [{ x: 0, y: 0, w: 1600, h: 900 }, { x: 1600, y: 0, w: 1600, h: 900 }], move });
+  const one = run(c, { easing: seen, monitors: () => [{ x: 0, y: 0, w: 3200, h: 900 }], move });
+  assert.ok(two.went && two.done >= 0, 'went round');
+  assert.ok(same(two, one), `drawn otherwise than on one screen: her middle ${two.rel.mid.toFixed(1)} px in a tick, against ${one.rel.mid.toFixed(1)}`);
+}, 120000);
+
+/* A seam near a window's corner was an edge to her: she was drawn in from it, over the window's
+   corner (up to 0.395 of her size deeper than with room, 908 still runs over a 25th), and as a
+   window carried the corner across it, the edges swapped under her and she jumped (up to 3.6
+   times the most with room). Split in two or in three, the screen is still one screen to her. */
+test('a screen split in two or three at a window\'s corner draws her round it as one screen does, still and with the window moving', () => {
+  const out: string[] = [];
+  for (const c of corners({ sizes: [120], rooms: [1.05] }).filter(c => !roomy(c))) {
+    const splits = layouts(c).filter(l => l.name.startsWith('split') || l.name === 'three');
+    for (const move of [undefined, { by: splits[0]!.across, after: 0, ticks: 20 }]) {
+      const one = run(c, { easing: seen, move });
+      for (const l of splits) if (!same(run(c, { easing: seen, monitors: l.monitors, move }), one)) out.push(`${label(c)} on ${l.name}${move ? ', her window moving' : ''}`);
+    }
+  }
+  assert.deepStrictEqual(out, []);
+}, 300000);
+
+/* A monitor above, its edge half her size short of a window's top-right corner, which is a
+   twentieth more than her size below the top. Going over the corner, her turned box reached past
+   the lower monitor's top where the upper one doesn't reach, further than her ends, which lean
+   onto the upper one: the swing wasn't drawn at all, and a 512 px buddy jumped 16.9 times the most
+   round a corner with room. What of her ends' reach past the part she keeps to is onto another
+   monitor isn't hers on the way: she swings on the monitors, a little over the window's corner. */
+test('a monitor above, stepped by a window\'s corner: she swings round it on the monitors, no jump', () => {
+  const c: Corner = { way: 'top-side', side: 'right', size: 512, shape: 'square', art: 'main', gap: 2560, above: 538, below: 2560 };
+  const step = layouts(c).find(l => l.name === 'step -0.5')!;
+  const r = run(c, { easing: seen, monitors: step.monitors }), b = bar(512), t = twins().get(key(c))!;
+  assert.ok(r.went && r.done >= 0, 'went round');
+  assert.ok(r.rel.mid <= ENVELOPE.step * b.mid && r.turn <= ENVELOPE.turn * b.turn, `her middle ${r.rel.mid.toFixed(1)} px, turned ${r.turn.toFixed(2)} degrees in a tick, against ${b.mid.toFixed(1)} and ${b.turn.toFixed(2)} with room`);
   assert.ok(r.past <= ENVELOPE.past, `${r.past.toFixed(1)} px further off the monitors than her ends`);
+  const deeper = Math.max(...r.wins) - Math.max(r.ends.win, t.deepest);
+  assert.ok(deeper <= MULTI.into * 512, `${deeper.toFixed(1)} px deeper into the window`);
+}, 120000);
+
+/* The same at 240 px, a monitor at 150% above, with her window dragged up into the step 6 px a
+   tick, or down away from it: she jumped 7.6 times the most round a corner with room. */
+test('a monitor at another scale above, stepped by a window\'s corner, the window dragged: no jump', () => {
+  const c: Corner = { way: 'top-side', side: 'right', size: 240, shape: 'square', art: 'main', gap: 1200, above: 252, below: 1200 };
+  const step = layouts(c).find(l => l.name === 'step-scale -0.5')!, b = bar(240);
+  for (const dy of [-6, 6]) {
+    const r = run(c, { easing: seen, monitors: step.monitors, move: { by: { x: 0, y: dy }, after: 0, ticks: 20 } });
+    assert.ok(r.went && r.done >= 0, 'went round');
+    assert.ok(r.rel.mid <= ENVELOPE.step * b.mid && r.turn <= ENVELOPE.turn * b.turn, `${dy}: her middle ${r.rel.mid.toFixed(1)} px, turned ${r.turn.toFixed(2)} degrees in a tick, against ${b.mid.toFixed(1)} and ${b.turn.toFixed(2)} with room`);
+    assert.ok(r.past <= MULTI.past[240]! * 240, `${dy}: ${r.past.toFixed(1)} px further off the monitors than her ends`);
+  }
 }, 120000);
 
 /* The trial's offset, at 240 px: two monitors side by side, the second 360 px lower, a window's
-   top-right corner 234 px from the first one's edge and 46 px below the step. The way between two
-   of its points runs through the gap past the step, where there's no monitor, so she's drawn 9.55 px
-   past her ends for part of the turn. eb20dfc's swing would go there too, so it isn't drawn at all:
-   she jumps 342.5 px in a tick. A jump is worse to see, so stepping past stays, smooth, and this
-   is held at what it measures. off() and within() check one monitor, and her box's corners only;
-   an edge rule over all the monitors (led item 2610) fixes both. */
-test('a 240 px buddy by an offset between two monitors steps past smoothly, at most 10 px past her ends', () => {
+   top-right corner 234 px from the first one's edge and 46 px below the step. Her far end leans
+   6 px onto the lower one. Stepping past was kept to the first monitor as far past its edge as her
+   ends reach, and between two of its points the way ran through the gap past the step, where
+   there's no monitor: 9.55 px past her ends (eb20dfc's swing went there too, and wasn't drawn at
+   all: a 342.5 px jump). Measured along her box's edges, not only its corners, that way goes off
+   the monitors, so she doesn't step past: she swings on them, as far over the window's corner as
+   a fifth of her size. On the monitors beats clear of the window. */
+test('a 240 px buddy by an offset between two monitors goes round on them, without a jump', () => {
   const c: Corner = { way: 'top-side', side: 'right', size: 240, shape: 'square', art: 'main', gap: 3840 - 1686, above: 406, below: 240 };
-  const r = run(c, { easing: seen, monitors: () => [{ x: 0, y: 0, w: 1920, h: 1080 }, { x: 1920, y: 360, w: 1920, h: 1080 }] }), b = bar(240);
-  assert.ok(r.went && r.done >= 0 && r.tip, 'stepped past');
+  const r = run(c, { easing: seen, monitors: () => [{ x: 0, y: 0, w: 1920, h: 1080 }, { x: 1920, y: 360, w: 1920, h: 1080 }] }), b = bar(240), t = twins().get(key(c))!;
+  assert.ok(r.went && r.done >= 0, 'went round');
   assert.ok(r.rel.mid <= ENVELOPE.step * b.mid && r.rel.move <= ENVELOPE.step * b.move && r.turn <= ENVELOPE.turn * b.turn, `moved ${r.rel.move.toFixed(1)} px, her middle ${r.rel.mid.toFixed(1)}, turned ${r.turn.toFixed(2)} degrees in a tick`);
-  assert.ok(r.past <= 10, `${r.past.toFixed(1)} px further off the monitors than her ends`);
+  assert.ok(r.past <= ENVELOPE.past, `${r.past.toFixed(1)} px further off the monitors than her ends`);
+  const deeper = Math.max(...r.wins) - Math.max(r.ends.win, t.deepest);
+  assert.ok(deeper <= 240 / 4, `${deeper.toFixed(1)} px deeper into the window`);
 }, 120000);
+
+/* The parts of the monitors a move keeps to. */
+test('the parts of the monitors: one screen however it\'s split, three where two meet at a step, none across a gap', () => {
+  const box = (x: number, y: number, w: number, h: number) => ({ x, y, w, h });
+  const sorted = (bs: ReturnType<typeof box>[]) => [...bs].sort((a, b) => a.x - b.x || a.y - b.y || a.w - b.w || a.h - b.h);
+  assert.deepStrictEqual(parts([box(0, 0, 1920, 1080)]), [box(0, 0, 1920, 1080)]);
+  assert.deepStrictEqual(parts([box(0, 0, 1920, 1080), box(1920, 0, 1920, 1080)]), [box(0, 0, 3840, 1080)]);
+  assert.deepStrictEqual(parts([box(0, 0, 800, 900), box(800, 0, 800, 900), box(1600, 0, 800, 900)]), [box(0, 0, 2400, 900)]);
+  assert.deepStrictEqual(sorted(parts([box(0, 0, 1920, 1080), box(1920, 360, 1920, 1080)])), sorted([box(0, 0, 1920, 1080), box(1920, 360, 1920, 1080), box(0, 360, 3840, 720)]));
+  /* one above the other, the lower narrower and inside the upper's width */
+  assert.deepStrictEqual(sorted(parts([box(0, 0, 3440, 1440), box(720, 1440, 1920, 1080)])), sorted([box(0, 0, 3440, 1440), box(720, 0, 1920, 2520)]));
+  /* a gap between them: each on its own */
+  assert.deepStrictEqual(sorted(parts([box(0, 0, 1920, 1080), box(2000, 0, 1920, 1080)])), sorted([box(0, 0, 1920, 1080), box(2000, 0, 1920, 1080)]));
+});
 
 /* Carbon's offset: two monitors side by side, the second 360 px lower, a window's top-right corner
    108 px from the first one's edge at the height of the step. The way had room on the first
    monitor past her ends' reach, which there is no monitor at all: she was drawn 6.9 px off both
-   with her ends on them. The swing refused that path, and now stepping past does too. */
+   with her ends on them. The swing refused that path and she jumped (170 px in a tick); now what of
+   her ends' reach is onto the lower monitor isn't hers on the way, and she swings on them. */
 test('a window by an offset between two monitors: she\'s never drawn off them with her ends on them', () => {
   const c: Corner = { way: 'top-side', side: 'right', size: 120, shape: 'square', art: 'main', gap: 1920 - 1812, above: 360, below: 240 };
   const r = run(c, { easing: seen, monitors: () => [{ x: 0, y: 0, w: 1920, h: 1080 }, { x: 1920, y: 360, w: 1920, h: 1080 }] });
