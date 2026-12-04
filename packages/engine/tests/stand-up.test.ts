@@ -72,6 +72,26 @@ test('the frame she ends on is the last of her last pass, wherever the ticks fal
   }
 });
 
+/* What's drawn from her last pass of Dizzy into Stand up holds no upright frame: once Dizzy's time is up
+   its last frame holds, so a tick landing exactly on its end doesn't flash the first frame of a pass
+   that never plays. Ticks of 1 and 3 land on 90; ticks of 2.4 step over it. */
+test('no upright frame is drawn between Dizzy and Stand up, wherever the ticks fall', () => {
+  for (const dt of [1, 3, 2.4]) {
+    const { pet } = onFloor({ stand: art('stand', [.9]), dizzy: art('dizzy', [.9, .9, .5]), stand_up: UP });
+    pet.go('dizzy'); pet.P.dur = 90;
+    const shown: string[] = [];
+    let landed = false;
+    for (let i = 0; i < 200 && pet.P.clip?.pose !== 'stand_up'; i++) {
+      pet.tick(dt); if (pet.P.t === 90) landed = true;
+      shown.push(pet.frame({ x: 0, y: 0, scale: 1 }).src!.split(',')[1]!);
+    }
+    assert.strictEqual(landed, dt !== 2.4, `ticks of ${dt}: one lands on the end exactly or none does`);
+    const last = shown.lastIndexOf('dizzy2');
+    assert.ok(last >= 0 && shown.length - last <= 2, `ticks of ${dt}: Dizzy ends lying down (${shown.slice(-3)})`);
+    assert.deepStrictEqual(shown.slice(last + 1), ['up0'], `ticks of ${dt}: then straight into Stand up`);
+  }
+});
+
 /* Only a pose that ends is judged by its last frame. Asked to sit while Stand shows a frame at 85% of
    her full height, she is standing, so she sits down. */
 test('a request made mid-pose judges the pose by its whole box', () => {
