@@ -2,6 +2,7 @@
    hand, up to the floor. Only the drawing eases. Where she is changes at once, so physics is the
    same whether a move is drawn eased or not. Time is the world's, counted in 60 Hz frames. */
 import type { Bounds, Point } from '@buddies/terrain';
+import { boxAt, offBy, onAny, ontoNearest } from './shown';
 
 /* A corner she goes round: its point, which way round she goes (1 clockwise, -1 not), the open
    sides of the surface she leaves and the one she comes onto, and whether it's an inner corner. */
@@ -20,18 +21,21 @@ export interface Easing {
   from: number; n: number; rot: number; c: Point; d: Point; corner: Corner | null; on: string | null; timed?: boolean;
   /* the monitors a corner's path has to stay on, and a surface she's leaving */
   room?: Bounds[]; away?: Away | null;
-  /* On more than one monitor, the part of them a corner's path is kept to, chosen as it starts;
-     and whether what of her ends' reach past it is onto another monitor is kept off the way,
-     where the way would otherwise go off them (see eased). */
-  box?: Bounds; onto?: boolean;
+  /* On more than one monitor: the part of them a corner's path is kept to, chosen as it starts, and
+     how far her ends reached past it then; whether a window carried both her ends off it and it
+     changed, and the step that made, gone over the rest of the way from `at` of it; whether what of
+     her ends' reach past it is onto another monitor is kept off the way, where the way would
+     otherwise go off them, from `ontoAt` of the way; and her ends where that was last looked at
+     (see eased). */
+  box?: Bounds; reach?: [number, number]; moved?: boolean; was?: { by: Point; at: number }; onto?: { at: Point; most?: [number, number] }; ontoAt?: number; seen?: [Point, Point];
   /* her drawn box when it started */
   size0?: Size;
   /* Round a corner with no room to swing, she steps past it and tips over, planned once as it
      starts: the way, from the corner's point, so it goes with the window; where it ends, from the
      corner's point, and her turn there; how many frames it takes; how fast she gets going, in
      frames of the way a frame each frame; and how far along it she's got and how fast she's going,
-     by when; and the monitor it was planned on. */
-  tip?: { way: { c: Point; rot: number; n: number }[]; end: { c: Point; rot: number }; all: number; a: number; at: number; v: number; now: number; on: Bounds };
+     when it started; and the monitor it was planned on. */
+  tip?: { way: { c: Point; rot: number; n: number }[]; end: { c: Point; rot: number }; all: number; a: number; t0: number; on: Bounds };
 }
 /* her drawn box, in world px, and her monitor's scale */
 export interface Size { w: number; h: number; k: number }
@@ -67,30 +71,8 @@ function clear(k: Corner, m: Point, rot: number, s: number, ends: [Point, number
 }
 
 /* How far a box of this size, turned this far, with its middle at m, reaches off the monitors:
-   the furthest any of its corners is from the nearest of them, and on more than one monitor any
-   point of its edges. None, and it's 0. */
-function off(m: Point, rot: number, size: Size, room: Bounds[]) {
-  if (!room.length) return 0;
-  const r = rot * DEG, u = { x: Math.sin(r) * size.h / 2, y: -Math.cos(r) * size.h / 2 }, v = { x: Math.cos(r) * size.w / 2, y: Math.sin(r) * size.w / 2 };
-  const away = (x: number, y: number) => Math.min(...room.map(b => Math.max(0, b.x - x, x - b.x - b.w, b.y - y, y - b.y - b.h)));
-  let worst = 0;
-  for (const [i, j] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) worst = Math.max(worst, away(m.x + i! * u.x + j! * v.x, m.y + i! * u.y + j! * v.y));
-  if (room.length < 2) return worst;
-  /* Where monitors meet, a point between two corners can be off them all while the corners
-     aren't: a box turned over a step. Along an edge, how far a point is off one monitor is the
-     most of five straight lines, and off them all, the least of those; the furthest along the
-     edge is at an end or where two monitors' lines cross. */
-  const at = [[1, 1], [1, -1], [-1, -1], [-1, 1]].map(([i, j]) => ({ x: m.x + i! * u.x + j! * v.x, y: m.y + i! * u.y + j! * v.y }));
-  for (let e = 0; e < 4; e++) {
-    const a = at[e]!, b = at[(e + 1) % 4]!, dx = b.x - a.x, dy = b.y - a.y;
-    const lines = room.map(q => [[0, 0], [-dx, q.x - a.x], [dx, a.x - q.x - q.w], [-dy, q.y - a.y], [dy, a.y - q.y - q.h]] as const);
-    for (let i = 0; i < room.length; i++) for (let j = i + 1; j < room.length; j++) for (const [k1, c1] of lines[i]!) for (const [k2, c2] of lines[j]!) {
-      const t = k1 === k2 ? -1 : (c2 - c1) / (k1 - k2);
-      if (t > 0 && t < 1) worst = Math.max(worst, away(a.x + t * dx, a.y + t * dy));
-    }
-  }
-  return worst;
-}
+   the furthest any point of it is from the nearest of them, exactly (cover). None, and it's 0. */
+const off = (m: Point, rot: number, size: Size, room: Bounds[]) => offBy(boxAt(m, rot, size), room);
 
 /* The monitor a corner is on: the one it's in, or failing that the nearest. */
 function monitorOf(p: Point, room: Bounds[]) {
@@ -102,12 +84,12 @@ function monitorOf(p: Point, room: Bounds[]) {
    than it does at the start and end, it's drawn in from that edge. Each edge on its own, so the
    correction never jumps. Kept on the monitor wins over kept off the corner's window: drawn over
    its corner a moment is better than drawn off the screen. `onto`: how far of each end's reach
-   past the edges isn't allowed to her on the way (allowed). */
-function within(b: Bounds, m: Point, rot: number, s: number, ends: [Point, number, Point, number], size: Size, size0: Size, onto?: [number, number]): Point {
+   past the edges isn't allowed to her on the way, from `from` of it (allowed). */
+function within(b: Bounds, m: Point, rot: number, s: number, ends: [Point, number, Point, number], size: Size, size0: Size, onto?: [number, number], from = 0): Point {
   const reach = (r: number, z: Size) => { const a = r * DEG, c = Math.abs(Math.cos(a)), n = Math.abs(Math.sin(a)); return { x: c * z.w / 2 + n * z.h / 2, y: n * z.w / 2 + c * z.h / 2 }; };
   const over = (c: Point, r: number, z: Size) => { const e = reach(r, z); return [b.x - (c.x - e.x), c.x + e.x - b.x - b.w, b.y - (c.y - e.y), c.y + e.y - b.y - b.h].map(v => Math.max(0, v)); };
   const [c0, r0, c1, r1] = ends, now = over(m, rot, size);
-  const o0 = allowed(over(c0, r0, size0), onto, 0, s), o1 = allowed(over(c1, r1, size), onto, 1, s);
+  const o0 = allowed(over(c0, r0, size0), onto, 0, s, size0.h, from), o1 = allowed(over(c1, r1, size), onto, 1, s, size.h, from);
   /* a hair's difference in the sums is no reason to move her */
   const by = now.map((v, i) => { const d = v - (o0[i]! * (1 - s) + o1[i]! * s); return d > 1e-6 ? d : 0; });
   return { x: m.x + by[0]! - by[1]!, y: m.y + by[2]! - by[3]! };
@@ -116,11 +98,26 @@ function within(b: Bounds, m: Point, rot: number, s: number, ends: [Point, numbe
 /* The parts of the monitors a move can be kept to: the biggest rectangles wholly on them, with
    edges on monitors' edges. Two monitors side by side at the same height make one the size of
    both, so a screen split in two is one screen here; where they meet at a step there are three
-   that overlap: each monitor, and the band across both. */
-export function parts(room: Bounds[]): Bounds[] {
+   that overlap: each monitor, and the band across both. A hole with monitors all round it no
+   wider or taller than `fill` counts as on them: kept off it, she'd be kept into a window for a
+   sliver of nothing she could fall into. */
+export function parts(room: Bounds[], fill = 0): Bounds[] {
   const xs = [...new Set(room.flatMap(b => [b.x, b.x + b.w]))].sort((a, b) => a - b), ys = [...new Set(room.flatMap(b => [b.y, b.y + b.h]))].sort((a, b) => a - b);
   /* each cell between those edges, whether it's on a monitor */
   const on = xs.slice(1).map((x, i) => ys.slice(1).map((y, j) => { const cx = (xs[i]! + x) / 2, cy = (ys[j]! + y) / 2; return room.some(b => cx > b.x && cx < b.x + b.w && cy > b.y && cy < b.y + b.h); }));
+  const nx = xs.length - 1, ny = ys.length - 1, seen = on.map(r => r.map(() => false));
+  for (let i = 0; i < nx && fill > 0; i++) for (let j = 0; j < ny; j++) {
+    if (on[i]![j] || seen[i]![j]) continue;
+    /* the cells off the monitors that touch this one, all of them */
+    const hole: [number, number][] = [[i, j]];
+    seen[i]![j] = true;
+    for (let h = 0; h < hole.length; h++) {
+      const [a, b] = hole[h]!;
+      for (const [p, q] of [[a - 1, b], [a + 1, b], [a, b - 1], [a, b + 1]] as const) if (p >= 0 && q >= 0 && p < nx && q < ny && !on[p]![q] && !seen[p]![q]) { seen[p]![q] = true; hole.push([p, q]); }
+    }
+    const i0 = Math.min(...hole.map(h => h[0])), i1 = Math.max(...hole.map(h => h[0])) + 1, j0 = Math.min(...hole.map(h => h[1])), j1 = Math.max(...hole.map(h => h[1])) + 1;
+    if (i0 > 0 && j0 > 0 && i1 < nx && j1 < ny && xs[i1]! - xs[i0]! <= fill && ys[j1]! - ys[j0]! <= fill) for (const [a, b] of hole) on[a]![b] = true;
+  }
   const all: Bounds[] = [];
   for (let i = 0; i < xs.length - 1; i++) for (let j = i + 1; j < xs.length; j++) for (let k = 0; k < ys.length - 1; k++) for (let l = k + 1; l < ys.length; l++) {
     let whole = true;
@@ -135,22 +132,26 @@ function reachPast(b: Bounds, m: Point, rot: number, z: Size) {
   return Math.max(0, b.x - (m.x - e.x), m.x + e.x - b.x - b.w, b.y - (m.y - e.y), m.y + e.y - b.y - b.h);
 }
 /* The part a move round a corner is kept to: the biggest that holds both her ends, or failing
-   that, the biggest of those that come nearest to. Chosen once, as the move starts, and kept, so
-   a window carrying the corner across a seam changes nothing about where she's drawn. */
-function partFor(room: Bounds[], ends: [Point, number, Point, number], size: Size, size0: Size): Bounds {
-  const [c0, r0, c1, r1] = ends, all = parts(room), reach = all.map(b => Math.max(reachPast(b, c0, r0, size0), reachPast(b, c1, r1, size))), least = Math.min(...reach);
+   that, the biggest of those that come nearest to. Chosen as the move starts and kept, so a window
+   carrying the corner across a seam changes nothing about where she's drawn. Holds is exactly:
+   a part a hair short of an end doesn't. A hole a quarter her size or less is part of them. */
+export function partFor(room: Bounds[], ends: [Point, number, Point, number], size: Size, size0: Size): Bounds {
+  const [c0, r0, c1, r1] = ends, all = parts(room, Math.min(Math.max(size.w, size.h), Math.max(size0.w, size0.h)) / 4), reach = all.map(b => Math.max(reachPast(b, c0, r0, size0), reachPast(b, c1, r1, size))), least = Math.min(...reach);
   let best: Bounds | null = null;
-  all.forEach((b, i) => { if (reach[i]! <= least + .5 && (!best || b.w * b.h > best.w * best.h)) best = b; });
+  all.forEach((b, i) => { if (reach[i]! <= least + 1e-6 && (!best || b.w * b.h > best.w * best.h)) best = b; });
   return best!;
 }
+const same = (a: Bounds, b: Bounds) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
 /* How far each end may reach past the part's edges on the way: as far as it does, less what's
    onto another monitor (`onto`), which comes off over the first eighth of the way from where she
    was drawn and goes back on over the last eighth to where she is, so both ends stay where she's
-   drawn. */
+   drawn: over more of the way where it's further than a quarter of her size, as much more as it's
+   further, up to half of it, so she's never long in going there. Found only part way, as a window
+   carries her ends, it comes off from `from` over half of what's left of the way. */
 const EIGHTH = 1 / 8;
-function allowed(o: number[], onto: [number, number] | undefined, end: 0 | 1, s: number) {
+function allowed(o: number[], onto: [number, number] | undefined, end: 0 | 1, s: number, z: number, from = 0) {
   if (!onto || !onto[end]) return o;
-  const by = onto[end] * Math.min(1, (end ? 1 - s : s) / EIGHTH);
+  const f = Math.min(1, (end ? 1 - s : s) / Math.min(.5, Math.max(EIGHTH, onto[end] / (2 * z)))), by = onto[end] * (from > 0 ? Math.min(f, smooth(Math.min(1, Math.max(0, s - from) / ((1 - from) / 2)))) : f);
   return o.map(v => Math.max(0, v - by));
 }
 
@@ -203,7 +204,7 @@ export function tipPath(k: Corner, ends: [Point, number, Point, number], size: S
   const rows: { r: number; f: Point; u: Point; q: number; lo: number; hi: number; fits: boolean }[] = [];
   for (let j = 0; j <= TIP; j++) {
     const s = j / TIP, r = a0 + (a1 - a0) * s, f = side(r), u = upOf(r), q = q0 + (q1 - q0) * s, e = reach(r + d0 + (d1 - d0) * s, size);
-    const e0 = allowed(E0, onto, 0, s), e1 = allowed(E1, onto, 1, s);
+    const e0 = allowed(E0, onto, 0, s, size0.h), e1 = allowed(E1, onto, 1, s, size.h);
     let lo = -Infinity, hi = Infinity;
     for (let i = 0; i < 4; i++) {
       const n = edges[i]!, a = sign * dot(n, f), room = at[i]! + e0[i]! * (1 - s) + e1[i]! * s - (n.x ? e.x : e.y) - dot(n, o) - q * dot(n, u);
@@ -268,16 +269,40 @@ export function eased(e: Easing, now: number, c: Point, rot: number, size: Size)
     const a = e.away;
     return { c: a ? clear({ pivot: a.p, wind: 0, na: a.n, nb: a.n, inner: true }, m, turn, s, [e.c, e.rot, c, rot], size, e.size0) : m, rot: turn };
   }
-  const k = e.corner, p = k.pivot, { a0, swing, r0, r1 } = swingOf(k, e.c, c), room = e.room || [], multi = room.length > 1;
+  const k = e.corner, p = k.pivot, { a0, swing, r0, r1 } = swingOf(k, e.c, c), room = (e.room || []).filter(b => b.w > 0 && b.h > 0), multi = room.length > 1;
   const ends: [Point, number, Point, number] = [e.c, e.rot, c, rot], size0 = e.size0 || size;
+  const reaches = (b: Bounds): [number, number] => [reachPast(b, e.c, e.rot, size0), reachPast(b, c, rot, size)];
   /* On one monitor, the monitor. On more, the part of them chosen as the move started: kept, so
      the edges she's drawn in from never change under her. Picked each tick by where the corner's
      point is, a window carrying the corner across a seam swapped them in a tick and she jumped. */
-  if (multi && !e.box) e.box = partFor(room, ends, size, size0);
-  const screen = multi ? e.box! : monitorOf(p, room);
+  if (multi && !e.box) { e.box = partFor(room, ends, size, size0); e.reach = reaches(e.box!); }
+  /* how far along the way she is this tick */
+  const t = e.tip, T = t ? Math.max(0, now - t.t0) : 0, sNow = t ? (t.all > 0 ? Math.min(t.all, tipAt(t.all, t.a, T)) / t.all : 1) : smooth(Math.max(0, u));
+  let screen = multi ? e.box! : monitorOf(p, room);
   /* how far each end reaches past the part onto another monitor, as it is this tick */
-  const ontoNow = (): [number, number] => [reachPast(screen!, e.c, e.rot, size0) - off(e.c, e.rot, size0, room), reachPast(screen!, c, rot, size) - off(c, rot, size, room)].map(v => Math.max(0, v)) as [number, number];
-  let onto = e.onto ? ontoNow() : undefined;
+  const ontoOf = (b: Bounds, d: Point = { x: 0, y: 0 }): [number, number] => {
+    const a = { x: e.c.x - d.x, y: e.c.y - d.y }, z = { x: c.x - d.x, y: c.y - d.y };
+    return [reachPast(b, a, e.rot, size0) - off(a, e.rot, size0, room), reachPast(b, z, rot, size) - off(z, rot, size, room)].map(v => Math.max(0, v)) as [number, number];
+  };
+  /* What of her ends' reach past the part is onto another monitor, as it is this tick, less what a
+     window has carried them since it was first kept off the way: a window that carries her ends
+     further onto the next monitor carries her with them, where held to the part she'd be left
+     behind; her own going on, her climbing, counts. */
+  let kept: [number, number] | undefined;
+  const ontoAt = () => {
+    const o = e.onto;
+    if (!o) return undefined;
+    if (!kept) { const v = ontoOf(screen!, { x: e.c.x - o.at.x, y: e.c.y - o.at.y }); kept = o.most ? v.map((x, i) => Math.min(x, o.most![i]!)) as [number, number] : v; }
+    return kept;
+  };
+  /* Kept on a part. Where the part changed part way, the step that made between where she was
+     drawn and where she's drawn now is drawn too, and goes over the rest of the way. */
+  const onPart = (b: Bounds, m: Point, turn: number, s: number) => {
+    const q = within(b, m, turn, s, ends, size, size0, ontoAt(), e.ontoAt), w = e.was;
+    if (!w || s >= 1) return q;
+    const f = 1 - smooth(Math.min(1, Math.max(0, s - w.at) / (1 - w.at)));
+    return { x: q.x + w.by.x * f, y: q.y + w.by.y * f };
+  };
   const swung = (s: number) => {
     const a = (a0 + swing * s) * DEG, r = r0 + (r1 - r0) * s, turn = rot + (e.rot - rot) * (1 - s);
     return { m: clear(k, { x: p.x + r * Math.cos(a), y: p.y + r * Math.sin(a) }, turn, s, ends, size, e.size0), turn };
@@ -288,7 +313,7 @@ export function eased(e: Easing, now: number, c: Point, rot: number, size: Size)
        turned box needs more room above its top than standing there does (about 170 px against 120
        for a 120 px buddy), and windows often sit closer to a screen's edge than that. Where that
        would draw her over the corner, she steps past it and tips over instead (tipPath). */
-    return { c: screen ? within(screen, m, turn, s, ends, size, size0, onto) : m, rot: turn };
+    return { c: screen ? onPart(screen, m, turn, s) : m, rot: turn };
   };
   /* Stepping past, the way is planned once, as the turn starts, in the window's frame: it's kept
      from the corner's point, so a window that moves carries all of it with her, as it carries the
@@ -301,22 +326,74 @@ export function eased(e: Easing, now: number, c: Point, rot: number, size: Size)
      further than her ends do, she's drawn in from it (within), a little at a time as she goes, so
      it never jumps. She goes along the way speeding up from a stop and slowing to one at the end, no
      faster than a point of it a frame: 17 px of her own size, or 80% of the fastest the swing with
-     room would turn her. The bar she keeps as drawn is the swing's own: in a tick, relative to her
-     window, she moves no more than 1.3 times and turns no more than 1.1 times the most round any
-     corner with room at her size, and she's no further off the screen past her ends than the swing
-     went (the corner tests). */
-  if (e.tip) {
-    const t = e.tip, dt = Math.max(0, now - t.now);
-    t.now = now;
-    if (dt) { t.v = Math.min(1, t.v + t.a * dt, Math.sqrt(2 * t.a * Math.max(0, t.all - t.at))); t.at = Math.min(t.all, t.at + t.v * dt); }
-    if (t.at >= t.all) return null;
-    /* the move lasts till she's there */
-    e.n = Math.max(e.n, now - e.from + (t.all - t.at) + 1 / t.a + 1);
-    const s = t.all > 0 ? t.at / t.all : 1, w = alongTip(t.way, t.at);
-    const m = { x: p.x + w.c.x + (c.x - p.x - t.end.c.x) * s, y: p.y + w.c.y + (c.y - p.y - t.end.c.y) * s }, turn = w.rot + norm(rot - t.end.rot) * s;
+     room would turn her. Where she is along it goes by the time since it started (tipAt), so ticks
+     of any length draw her at the same place at the same time. The bar she keeps as drawn is the
+     swing's own: in a tick, relative to her window, she moves no more than 1.3 times and turns no
+     more than 1.1 times the most round any corner with room at her size, and she's no further off
+     the screen past her ends than the swing went (the corner tests). */
+  const tipped = (s: number) => {
+    const w = alongTip(t!.way, s * t!.all);
+    const m = { x: p.x + w.c.x + (c.x - p.x - t!.end.c.x) * s, y: p.y + w.c.y + (c.y - p.y - t!.end.c.y) * s }, turn = w.rot + norm(rot - t!.end.rot) * s;
     /* Kept to the part the way was planned on: the monitor under the corner's point can change as
        a window carries it across a seam, and the edges she's drawn in from would change with it. */
-    return { c: within(t.on, m, turn, s, ends, size, size0, onto), rot: turn };
+    return { c: onPart(multi && e.moved ? e.box! : t!.on, m, turn, s), rot: turn };
+  };
+  const at = (s: number) => t ? tipped(s) : along(s);
+  /* A window that carries both her ends further off the part than they were as it was picked
+     leaves it holding neither: a part that holds them better takes over, and the step between
+     where she's drawn on the one and on the other goes over the rest of the way. Only then: an end
+     that reached past it from the start, onto the next monitor or over a gap, is no reason, and
+     nor is one part no better than the other, so they never swap back and forth. The step goes
+     no faster than 4% of her size a tick at its fastest; with too little of the way left for that
+     she stays on the part she's on, which her own end at the end of the way is drawn from anyway. */
+  if (multi && e.timed) {
+    const r = reaches(e.box!);
+    if (r[0] > e.reach![0] + .5 && r[1] > e.reach![1] + .5) {
+      const next = partFor(room, ends, size, size0)!, q = reaches(next);
+      if (!same(next, e.box!) && q[0] + q[1] < r[0] + r[1] - 1) {
+        const from = at(sNow).c, was = { box: e.box!, reach: e.reach, moved: e.moved, was: e.was };
+        const onto = e.onto; e.box = screen = next; e.reach = q; e.moved = true; e.was = undefined; kept = undefined; if (onto) e.onto = { at: { ...e.c } };
+        const to = at(sNow).c, by = { x: from.x - to.x, y: from.y - to.y }, left = t ? tipTime(t.all, t.a) - T : e.n * (1 - u);
+        if (1.5 * Math.hypot(by.x, by.y) <= .04 * size.h * left) e.was = { by, at: sNow };
+        else { e.box = screen = was.box; e.reach = was.reach; e.moved = was.moved; e.onto = onto; e.was = was.was; kept = undefined; }
+      }
+    }
+  }
+  /* Some of her is always on a monitor while her ends are: a way kept to a part of them, where an
+     end reaches onto the next monitor, can pass a gap between them, and a frame wholly in it is
+     moved the shortest way onto the nearest, 1 px onto it. */
+  const shown = (d: { c: Point; rot: number }) => {
+    if (!room.length || !onAny(boxAt(e.c, e.rot, size0), room) || !onAny(boxAt(c, rot, size), room)) return d;
+    const by = ontoNearest(boxAt(d.c, d.rot, size), room, 1);
+    return by ? { c: { x: d.c.x + by.x, y: d.c.y + by.y }, rot: d.rot } : d;
+  };
+  const near = () => Math.max(off(e.c, e.rot, size0, room), off(c, rot, size, room)) + 1 - .75;
+  /* A window that moves carries her ends with it, and with them where the rest of the way goes:
+     whether it would go off the monitors further than her ends is looked at again whenever they've
+     moved, from where she is on, and the same done as when it starts (below), eased in from here. */
+  if (multi && e.timed && !e.onto) {
+    const seen = e.seen;
+    if (!seen || Math.hypot(e.c.x - seen[0].x, e.c.y - seen[0].y) > .5 || Math.hypot(c.x - seen[1].x, c.y - seen[1].y) > .5) {
+      e.seen = [{ ...e.c }, { ...c }];
+      if (seen) {
+        const lim = near();
+        let away = false;
+        for (let i = 1; i <= PATH && !away; i++) { const s = sNow + (1 - sNow) * i / PATH, d = at(s); away = off(d.c, d.rot, size, room) > lim; }
+        if (away) {
+          /* no more than she can come off at 4% of her size a tick, at the fastest, in what's left */
+          const left = t ? tipTime(t.all, t.a) - T : e.n * (1 - u);
+          e.onto = { at: { ...e.c }, most: [.04 * size0.h * left / 3, .04 * size.h * left / 3] }; e.ontoAt = sNow; kept = undefined;
+          return eased(e, now, c, rot, size);
+        }
+      }
+    }
+  }
+  if (t) {
+    const total = tipTime(t.all, t.a);
+    if (T >= total) return null;
+    /* the move lasts till she's there */
+    e.n = Math.max(e.n, now - e.from + (total - T) + 1);
+    return shown(tipped(sNow));
   }
   /* The first time round: the way she goes, then how long it takes. Where the swing, drawn in from
      the screen's edge, would take her further into the window than she is at either end, she steps
@@ -324,9 +401,9 @@ export function eased(e: Easing, now: number, c: Point, rot: number, size: Size)
      frame of her own size. On one monitor, a path that takes her box further off it than she is at
      either end isn't drawn at all: she's drawn where she is. On more, it's kept on them (below). */
   if (!e.timed) {
-    e.timed = true;
-    const out = (s: number) => { const at = along(s); return off(at.c, at.rot, size, room); };
-    const far = Math.max(off(e.c, e.rot, size0, room), off(c, rot, size, room)) + 1, near = multi ? far - .75 : far;
+    e.timed = true; e.seen = [{ ...e.c }, { ...c }];
+    const out = (s: number) => { const d = along(s); return off(d.c, d.rot, size, room); };
+    const far = Math.max(off(e.c, e.rot, size0, room), off(c, rot, size, room)) + 1, lim = multi ? far - .75 : far;
     /* whether a way to step past was refused only for going off the monitors */
     let offWay = false;
     const stepPast = () => {
@@ -336,9 +413,9 @@ export function eased(e: Easing, now: number, c: Point, rot: number, size: Size)
         const d0 = Math.max(0, into(k, e.c, e.rot, size0)), d1 = Math.max(0, into(k, c, rot, size));
         let tight = false;
         for (let i = 0; i <= PATH && !tight; i++) {
-          const s = i / PATH, at = along(s), m = swung(s).m;
+          const s = i / PATH, d = along(s), m = swung(s).m;
           /* only where the screen's edge drew her in: elsewhere the swing is today's, untouched */
-          tight = Math.hypot(at.c.x - m.x, at.c.y - m.y) > 1e-6 && into(k, at.c, at.rot, size) > d0 * (1 - s) + d1 * s + .5;
+          tight = Math.hypot(d.c.x - m.x, d.c.y - m.y) > 1e-6 && into(k, d.c, d.rot, size) > d0 * (1 - s) + d1 * s + .5;
         }
         /* The swing with room would take n frames and turn her fastest at 1.5 times its average; she
            turns no faster than 80% of that, leaving room for her animation's own sway, and gets going
@@ -346,7 +423,7 @@ export function eased(e: Easing, now: number, c: Point, rot: number, size: Size)
            every turn. */
         let swing = 0;
         for (let i = 1; tight && i <= PATH; i++) { const a = swung((i - 1) / PATH).m, b = swung(i / PATH).m; swing += Math.hypot(b.x - a.x, b.y - a.y); }
-        const n = Math.max(e.n, swing / (20 * size.k)), rate = Math.max(1, 1.2 * Math.abs(norm(rot - e.rot)) / n), way = tight ? tipPath(k, ends, size, size0, screen!, rate, onto) : null;
+        const n = Math.max(e.n, swing / (20 * size.k)), rate = Math.max(1, 1.2 * Math.abs(norm(rot - e.rot)) / n), way = tight ? tipPath(k, ends, size, size0, screen!, rate, ontoAt()) : null;
         /* Its room is worked out on one part of the monitors, so it's kept to all of them as the
            swing is: no further off them than she is at either end, along her box's edges too. Where
            monitors meet at a step, the room past one's edge can have no monitor at all. Its first
@@ -354,9 +431,9 @@ export function eased(e: Easing, now: number, c: Point, rot: number, size: Size)
            planned at her size now. Her animation can change her box by a pixel or so from one tick to
            the next, and at a screen's edge that alone would refuse the way. */
         if (way && way.every(w => w.fits)) {
-          if (way.every((w, j) => off(w.c, w.rot, j ? size : size0, room) <= near)) {
+          if (way.every((w, j) => off(w.c, w.rot, j ? size : size0, room) <= lim)) {
             const from = (w: { c: Point; rot: number; n: number }) => ({ c: { x: w.c.x - p.x, y: w.c.y - p.y }, rot: w.rot, n: w.n }), last = way[way.length - 1]!;
-            e.tip = { way: way.map(from), end: { c: { x: last.c.x - p.x, y: last.c.y - p.y }, rot: last.rot }, all: way.reduce((a, w) => a + w.n, 0), a: Math.min(.5, 4 / n), at: 0, v: 0, now, on: screen! };
+            e.tip = { way: way.map(from), end: { c: { x: last.c.x - p.x, y: last.c.y - p.y }, rot: last.rot }, all: way.reduce((a, w) => a + w.n, 0), a: Math.min(.5, 4 / n), t0: now, on: screen! };
             return true;
           }
           offWay = true;
@@ -373,15 +450,41 @@ export function eased(e: Easing, now: number, c: Point, rot: number, size: Size)
        most, and is always drawn. Kept on the monitors wins over kept off the window, as ever. */
     if (multi) {
       let away = offWay;
-      for (let i = 1; i <= PATH && !away; i++) away = out(i / PATH) > near;
-      if (away) { e.onto = true; onto = ontoNow(); if (stepPast()) return eased(e, now, c, rot, size); }
+      for (let i = 1; i <= PATH && !away; i++) away = out(i / PATH) > lim;
+      if (away) { e.onto = { at: { ...e.c } }; kept = undefined; if (stepPast()) return eased(e, now, c, rot, size); }
     }
     let len = 0, was = along(0).c;
     for (let i = 1; i <= PATH; i++) {
       if (!multi && out(i / PATH) > far) { e.n = 0; return null; }
-      const at = along(i / PATH).c; len += Math.hypot(at.x - was.x, at.y - was.y); was = at;
+      const d = along(i / PATH).c; len += Math.hypot(d.x - was.x, d.y - was.y); was = d;
     }
     if (len / (20 * size.k) > e.n) { e.n = len / (20 * size.k); return eased(e, now, c, rot, size); }
   }
-  return along(smooth(Math.max(0, u)));
+  return shown(along(sNow));
 }
+
+/* Stepping past: how far along the way she's got this long after starting, getting going at `a`
+   frames of it a frame each frame up to one a frame, and slowing to a stop the same; and how long
+   the whole way takes. Exact for any length of tick. She sets off half a tick into getting going,
+   at half a tick's worth of speed, so at whole ticks she's where she was when she sped up by a
+   whole tick's worth at the start of each; and she gets there still slowing, a tick and a half short of a
+   stop, as she did when she slowed tick by tick. */
+const tipAt = (all: number, a: number, T: number) => Math.min(all, Math.max(0, rampAt(all + 1.5 * a + a / 8, a, T + .5) - a / 8));
+function tipTime(all: number, a: number) {
+  let lo = 0, hi = rampTime(all + 1.5 * a + a / 8, a);
+  for (let i = 0; i < 60; i++) { const mid = (lo + hi) / 2; if (rampAt(all + 1.5 * a + a / 8, a, mid) >= all + a / 8) hi = mid; else lo = mid; }
+  return hi - .5;
+}
+function rampAt(all: number, a: number, T: number) {
+  const ta = 1 / a, da = ta / 2;
+  if (all >= 2 * da) {
+    const total = 2 * ta + (all - 2 * da);
+    if (T <= ta) return a * T * T / 2;
+    if (T <= total - ta) return da + (T - ta);
+    const r = Math.max(0, total - T); return all - a * r * r / 2;
+  }
+  const tp = Math.sqrt(all / a);
+  if (T <= tp) return a * T * T / 2;
+  const r = Math.max(0, 2 * tp - T); return all - a * r * r / 2;
+}
+function rampTime(all: number, a: number) { const ta = 1 / a; return all >= ta ? 2 * ta + (all - ta) : 2 * Math.sqrt(all / a); }

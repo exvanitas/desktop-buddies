@@ -2,7 +2,7 @@
 import assert from 'node:assert';
 import { test } from 'vitest';
 import { lively, type Pet } from '../src/index';
-import { BUDDY, DESK, screen, world, type TestWorld } from './support';
+import { BUDDY, DESK, messy, screen, world, type TestWorld } from './support';
 
 const rest = (pet: Pet, state: Parameters<Pet['go']>[0] = 'sit') => { pet.go(state); pet.P.dur = 1e9; pet.P.chatT = 1e9; };
 const onFloor = (pet: Pet) => pet.P.surf === 'floor' && pet.P.state !== 'land';
@@ -320,3 +320,19 @@ for (const seed of [1, 2, 3, 4, 5, 6]) {
     assert.ok(trips < 60, `an occasional trip, not a commute: ${trips}`);
   });
 }
+
+test('with every monitor gone for a moment, unplugged or left with no area, the world waits, and she carries on when one comes back', () => {
+  for (let seed = 1; seed <= 6; seed++) {
+    const rects = messy(seed), w = world(rects, { seed }), pet = w.add(BUDDY());
+    for (let k = 0; k < 24; k++) {
+      w.run(17 + k);
+      const was = { x: pet.P.x, y: pet.P.y, tick: w.sim.world.tick };
+      w.sim.setRects(k % 2 ? [] : rects.map(r => r.kind === 'screen' ? { ...r, rect: { ...r.rect, w: 0, h: 0 } } : r));
+      w.run(5);
+      assert.deepStrictEqual({ x: pet.P.x, y: pet.P.y, tick: w.sim.world.tick }, was, `seed ${seed}, cut ${k}: the world went on with no monitor`);
+      w.sim.setRects(rects);
+      w.run(3);
+      assert.ok(Number.isFinite(pet.P.x) && Number.isFinite(pet.P.y), `seed ${seed}, cut ${k}: ${pet.P.x}, ${pet.P.y}`);
+    }
+  }
+});

@@ -79,7 +79,9 @@ export function createSim(opt: SimOptions) {
     pairCool.forEach((v, k) => pairCool.set(k, v - 1));
   }
 
-  function step(dt: number) { world.tick++; pets.forEach(p => p.tick(dt)); pairs(); fxStep(dt); }
+  /* With no monitor at all, for a moment as they're unplugged and plugged in, there's nowhere to
+     be: the world waits, as it was, for one to come back. */
+  function step(dt: number) { if (!terrain.screens().length) return; world.tick++; pets.forEach(p => p.tick(dt)); pairs(); fxStep(dt); }
   const pet = (id: string, f: (p: Pet) => void) => { const p = pets.get(id); if (p) f(p); };
 
   return {

@@ -140,7 +140,8 @@ export function createTerrain(rects: Rectangle[], opt?: TerrainOptions): Terrain
   let list: Rectangle[] = [], surfaces: Surface[] = [], byId = new Map<string, Surface>(), rectIds = new Map<string, Rectangle>(), pieces: Piece[] = [], bbox: Box | null = null;
 
   function set(next: Rectangle[]) {
-    list = next.slice(); rectIds = new Map(list.map(r => [r.id, r]));
+    /* A rectangle with no area, a monitor or a window, has no edges to stand on or keep to. */
+    list = next.filter(r => r.rect.w > 0 && r.rect.h > 0); rectIds = new Map(list.map(r => [r.id, r]));
     surfaces = [];
     const screens = list.filter(r => r.kind === 'screen' && r.terrain !== false);
     pieces = screens.map(r => Object.assign({ owner: r.id, name: '' }, box(r.rect))).concat(seams(screens, limit));

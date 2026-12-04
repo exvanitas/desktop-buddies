@@ -4,24 +4,29 @@
    anyway) and against the same corner with room all round. */
 import assert from 'node:assert';
 import { test, vi } from 'vitest';
-import { corners, depthInto, label, layouts, run, type Corner, type Run } from './corners';
+import { corners, depthInto, label, layouts, run, sampled, type Corner, type Run } from './corners';
 import { mulberry32 } from './support';
 
 /* every tick, whether she was drawn going round a corner, and stepping past it, and how far off the
-   screen her ends reached as it was drawn: where she was drawn as it started, and where she is */
-const seen = vi.hoisted(() => ({ corner: false, tip: false, ends: null as number | null }));
+   screen her ends reached as it was drawn: where she was drawn as it started, and where she is;
+   whether some of each was on a monitor; and how many ticks of the turn were left */
+const seen = vi.hoisted(() => ({ corner: false, tip: false, ends: null as number | null, endsOn: null as boolean | null, left: 0 }));
 vi.mock('../src/ease', async real => {
   const ease = await real<typeof import('../src/ease')>();
   /* how far a turned box reaches off the monitors, any point of it, as corners.ts measures her */
-  const { offAll, boxAt } = await import('./off');
+  const { offAll, boxAt, onAny } = await import('./off');
   const off = (m: { x: number; y: number }, rot: number, z: { w: number; h: number }, room: { x: number; y: number; w: number; h: number }[]) => offAll(boxAt(m, rot, z), room);
   return { ...ease, eased: (...a: Parameters<typeof ease.eased>) => {
     const e = a[0], room = e.room ?? [];
-    if (e.corner && room.length) seen.ends = Math.max(off(e.c, e.rot, e.size0 || a[4], room), off(a[2], a[3], a[4], room));
-    const r = ease.eased(...a); if (r && e.corner) { seen.corner = true; if (e.tip) seen.tip = true; } return r;
+    if (e.corner && room.length) {
+      seen.ends = Math.max(off(e.c, e.rot, e.size0 || a[4], room), off(a[2], a[3], a[4], room));
+      seen.endsOn = onAny(boxAt(e.c, e.rot, e.size0 || a[4]), room) && onAny(boxAt(a[2], a[3], a[4]), room);
+    }
+    const r = ease.eased(...a); if (r && e.corner) { seen.corner = true; seen.left = e.n - (a[1] - e.from); if (e.tip) seen.tip = true; } return r;
   } };
 });
-const { eased, parts } = await import('../src/ease');
+const { eased, parts, partFor } = await import('../src/ease');
+const { boxAt, offAll, onAny } = await import('./off');
 type Easing = import('../src/ease').Easing;
 type Size = import('../src/ease').Size;
 
@@ -157,53 +162,67 @@ test('round snug corners and under moving windows, stepping past keeps the swing
 
 /* More than one monitor, as people set them up (layouts in corners.ts): one screen split at the
    corner, in two or in three; a second one past the tight edge that steps at the corner or further
-   from it, at the same scale or at 150%; or a smaller one there. A move round a corner keeps to one
-   part of the monitors for its whole length, the biggest rectangle on them that holds both her
-   ends, chosen as it starts (ease.ts, parts). Off the monitors is measured at any point of her
-   turned box (off.ts). Measured over every tight corner at every size with every layout, still and
-   with the window moving across, back and drifting (24,576 runs), against 7c2e3c7 on the same runs:
-   - no jumps: she moves at most 1.26 and turns at most 1.03 times the most round any corner with
-     room at her size, where 7c2e3c7 jumped in 474 runs (up to 16.9 times), 250 of them drawn not
-     at all (she was drawn where she was going);
-   - still, never further off the monitors than her ends: 0.46 px at most, against 0.95;
-   - moving, a window carried into a step or onto a smaller monitor takes her ends off the
-     monitors, and her with them: off past her ends, as a share of her size at 64 / 120 / 240 /
-     512 px, 0.557 / 0.332 / 0.272 / 0.13, as on 7c2e3c7 and no run further than there;
-   - into the window, still, more than a 25th of her size deeper than her ends or the same corner
-     with room in 16 runs (1,420 on 7c2e3c7, a seam drawing her in as a screen's edge would), up to
-     0.118 of it: a monitor above, stepped by the corner, where 7c2e3c7 jumped. With her window
-     moving, in 3,924 runs (7,366), up to 0.863 of it where 7c2e3c7 jumped, in a window dragged
-     6 px a tick into a step. On the monitors beats clear of the window, as on one monitor. */
+   from it, at the same scale or at 150%; a smaller one there; two apart with a gap between; or four
+   round a small hole. A move round a corner keeps to one part of the monitors, the biggest
+   rectangle on them that holds both her ends, chosen as it starts (ease.ts, parts). Off the
+   monitors is measured exactly at any point of her turned box (shown.ts, the engine's own), and
+   each overlay draws her at its own scale. Measured over every tight corner at every size with
+   every layout, still and with the window moving across, back and drifting (28,672 runs), against
+   7c2e3c7 on the same runs:
+   - no jumps: she moves at most 1.29 and turns at most 1.08 times the most round any corner with
+     room at her size, where 7c2e3c7 jumped in 2,777 runs (up to 17.5 times), 2,402 of them drawn
+     at once where she was going;
+   - some of her on a monitor every tick her ends are, exactly, still and moving: 7c2e3c7 had 2
+     runs with ticks drawn wholly off them;
+   - still, never further off the monitors than her ends, 0.44 px at most, but over a gap or a hole
+     between them, at most half its width;
+   - where 7c2e3c7 drew her the whole way, still, no deeper into the window than it did by more
+     than 1.6 px. Moving, a window carried toward a step takes her ends off the monitors, and the
+     way is looked at again as it does: kept on the monitors, she goes deeper into the window than
+     7c2e3c7 in 836 of 18,226 runs, up to 49.7 px and a tenth of her size, and less far off them.
+   Stepping past now goes by time, so where a window drags her ends off the monitors as she
+   finishes, a tick sooner or later puts her off them further than 7c2e3c7 did in 57 runs, up to
+   21.3 px. The runs below are a draw of those, with what 7c2e3c7 drew on each recorded. */
 const MULTI = { past: { 64: .56, 120: .34, 240: .28, 512: .13 } as Record<number, number>, into: 1 / 8 };
-test('on more than one monitor, she never jumps going round a corner, and with her window still she\'s no further off them than her ends', () => {
-  const draw = mulberry32(23), out: string[] = [], tight = corners({ rooms: [1.05, 1.3] }).filter(c => !roomy(c)), twin = twins();
-  const pick = <T,>(xs: T[]) => xs[Math.floor(draw() * xs.length)]!;
-  let moved = 0;
-  const check = (c: Corner, name: string, r: Run, moving: boolean) => {
+/* what 7c2e3c7 drew on each of the runs below, in order: how far past her ends off the monitors,
+   how deep into the window, how deep her ends were, and whether it drew the turn at all */
+const TODAY = (await import('./multi-7c2e3c7.json')).default as [number, number, number, number][];
+test('on more than one monitor, she never jumps going round a corner, some of her is always on one, and she\'s no further off them or into the window than 7c2e3c7 drew her', () => {
+  const out: string[] = [], twin = twins(), runs = sampled();
+  assert.strictEqual(runs.length, TODAY.length);
+  let moved = 0, still = 0;
+  runs.forEach(({ c, name, layout, move }, i) => {
+    const r = run(c, { easing: seen, monitors: layout.monitors, move }), [past, win, endsWin, drawn] = TODAY[i]!, moving = !!move;
     if (!r.went || r.done < 0) return out.push(`${name}: didn't go round`);
     /* a NaN would pass every comparison below */
     if (!r.frames.every(f => Number.isFinite(f.rot) && f.pts.every(p => Number.isFinite(p.x) && Number.isFinite(p.y)))) return out.push(`${name}: drawn at a position or turn that isn't a number`);
-    const bound = moving ? MULTI.past[c.size]! * c.size : ENVELOPE.past;
-    if (r.past > bound) out.push(`${name}: ${r.past.toFixed(1)} px further off the monitors than her ends`);
+    /* drawn going round, to the end of the turn's time */
+    if (!r.eased) return out.push(`${name}: not drawn going round`);
+    if (r.cut) out.push(`${name}: the turn ended with its time left`);
+    if (r.wholly) out.push(`${name}: ${r.wholly} ticks drawn wholly off the monitors with her ends on them`);
+    /* Over a gap between monitors she goes over it, up to half its width off them. Moving, a window
+       carried into a step takes her ends off the monitors and her with them: no further than a
+       share of her size, or than 7c2e3c7 drew her give or take a pixel (stepping past now goes by
+       time, and ends a tick sooner or later than it did). */
+    const over = (layout.gap ?? 0) / 2;
+    const bound = Math.max(moving ? Math.max(MULTI.past[c.size]! * c.size, past + 1) : ENVELOPE.past, over);
+    if (r.past > bound + 1e-6) out.push(`${name}: ${r.past.toFixed(1)} px further off the monitors than her ends`);
     const b = bar(c.size);
     if (r.rel.mid > ENVELOPE.step * b.mid || r.rel.move > ENVELOPE.step * b.move || r.turn > ENVELOPE.turn * b.turn) out.push(`${name}: moved ${r.rel.move.toFixed(1)} px, her middle ${r.rel.mid.toFixed(1)}, turned ${r.turn.toFixed(2)} degrees in a tick, against ${b.move.toFixed(1)}, ${b.mid.toFixed(1)} and ${b.turn.toFixed(2)} with room`);
-    const deeper = Math.max(...r.wins) - Math.max(r.ends.win, twin.get(key(c))!.deepest);
-    if (!moving && deeper > MULTI.into * c.size) out.push(`${name}: ${deeper.toFixed(1)} px deeper into the window`);
-  };
-  for (const c of tight) {
-    const all = layouts(c);
-    /* still: every layout at 512 px, one drawn at the other sizes */
-    for (const l of c.size === 512 ? all : [pick(all)]) check(c, `${label(c)} on ${l.name}`, run(c, { easing: seen, monitors: l.monitors }), false);
-    /* moving: one layout and one move drawn: across the seam toward the tight edge, back, or a drift */
-    const l = pick(all), how = pick(['across', 'back', 'drift'] as const);
-    const move = how === 'drift' ? { by: { x: Math.round(draw() * 12 - 6) / 2, y: Math.round(draw() * 12 - 6) / 2 }, after: Math.floor(draw() * 12), ticks: 5 + Math.floor(draw() * 25) }
-      : { by: how === 'across' ? l.across : { x: -l.across.x, y: -l.across.y }, after: 0, ticks: 20 };
-    moved++;
-    check(c, `${label(c)} on ${l.name}, her window moving ${how}`, run(c, { easing: seen, monitors: l.monitors, move }), true);
-  }
-  assert.strictEqual(moved, tight.length);
+    const deepest = twin.get(key(c))!.deepest, deeper = Math.max(...r.wins) - Math.max(r.ends.win, deepest);
+    if (drawn) {
+      /* where 7c2e3c7 drew her the whole way: no deeper into the window than it, give or take 2 px
+         still; moving, an eighth of her size, where a window carrying her ends toward a step keeps
+         her on the monitors and so into the window (on them beats clear of the window) */
+      const was = win - Math.max(endsWin, deepest), more = deeper - Math.max(0, was);
+      if (more > (moving ? c.size / 8 : 2)) out.push(`${name}: ${more.toFixed(1)} px deeper into the window than 7c2e3c7 drew her`);
+    } else if (!moving && !layout.gap && deeper > MULTI.into * c.size) out.push(`${name}: ${deeper.toFixed(1)} px deeper into the window, where 7c2e3c7 didn't draw the turn`);
+    if (moving && r.carried) moved++;
+    if (!moving) still++;
+  });
+  assert.ok(moved >= 500 && still >= 2000, `${moved} moving, ${still} still`);
   assert.deepStrictEqual(out, []);
-}, 300000);
+}, 600000);
 
 /* the frames two runs drew, the same to the hundredth of a pixel and of a degree */
 const same = (a: Run, b: Run) => a.frames.length === b.frames.length && a.frames.every((f, i) => f.pts.every((p, j) => Math.abs(p.x - b.frames[i]!.pts[j]!.x) < .01 && Math.abs(p.y - b.frames[i]!.pts[j]!.y) < .01) && Math.abs(f.rot - b.frames[i]!.rot) < .01);
@@ -287,7 +306,7 @@ test('a 240 px buddy by an offset between two monitors goes round on them, witho
 }, 120000);
 
 /* The parts of the monitors a move keeps to. */
-test('the parts of the monitors: one screen however it\'s split, three where two meet at a step, none across a gap', () => {
+test('the parts of the monitors: one screen however it\'s split, three where two meet at a step, none across a gap or a hole bigger than asked', () => {
   const box = (x: number, y: number, w: number, h: number) => ({ x, y, w, h });
   const sorted = (bs: ReturnType<typeof box>[]) => [...bs].sort((a, b) => a.x - b.x || a.y - b.y || a.w - b.w || a.h - b.h);
   assert.deepStrictEqual(parts([box(0, 0, 1920, 1080)]), [box(0, 0, 1920, 1080)]);
@@ -298,6 +317,13 @@ test('the parts of the monitors: one screen however it\'s split, three where two
   assert.deepStrictEqual(sorted(parts([box(0, 0, 3440, 1440), box(720, 1440, 1920, 1080)])), sorted([box(0, 0, 3440, 1440), box(720, 0, 1920, 2520)]));
   /* a gap between them: each on its own */
   assert.deepStrictEqual(sorted(parts([box(0, 0, 1920, 1080), box(2000, 0, 1920, 1080)])), sorted([box(0, 0, 1920, 1080), box(2000, 0, 1920, 1080)]));
+  /* a 16 px hole with monitors all round it: no part over it, unless it's as small as asked for */
+  const hole = [box(0, 0, 1000, 2000), box(1016, 0, 1000, 2000), box(1000, 0, 16, 1000), box(1000, 1016, 16, 984)];
+  assert.ok(!parts(hole).some(b => b.x < 1016 && b.x + b.w > 1000 && b.y < 1016 && b.y + b.h > 1000));
+  assert.deepStrictEqual(parts(hole, 16), [box(0, 0, 2016, 2000)]);
+  assert.ok(!parts(hole, 15).some(b => b.x < 1016 && b.x + b.w > 1000 && b.y < 1016 && b.y + b.h > 1000));
+  /* a gap open to the outside isn't a hole, however small */
+  assert.deepStrictEqual(sorted(parts([box(0, 0, 1000, 1000), box(1010, 0, 1000, 1000)], 16)), sorted([box(0, 0, 1000, 1000), box(1010, 0, 1000, 1000)]));
 });
 
 /* Carbon's offset: two monitors side by side, the second 360 px lower, a window's top-right corner
@@ -341,7 +367,7 @@ type Pt = { x: number; y: number };
    look does; `on` how far she goes along the side each tick; `at` where she is on the side at each
    tick, from where she'd be standing still. */
 function drive(e: Easing, c1: Pt, size: Size, o: { move?: Pt | ((t: number) => Pt); ticks?: number; on?: Pt; at?: (t: number) => Pt } = {}) {
-  const out: { c: Pt; rot: number; to: Pt }[] = [], to = { ...c1 };
+  const out: { c: Pt; rot: number; to: Pt; from: Pt }[] = [], to = { ...c1 };
   for (let now = 0; now < 600; now++) {
     const m = typeof o.move === 'function' ? o.move(now) : o.move;
     if (now && m && now <= (o.ticks ?? Infinity)) { e.corner!.pivot.x += m.x; e.corner!.pivot.y += m.y; e.c = { x: e.c.x + m.x, y: e.c.y + m.y }; to.x += m.x; to.y += m.y; }
@@ -349,7 +375,7 @@ function drive(e: Easing, c1: Pt, size: Size, o: { move?: Pt | ((t: number) => P
     const d = o.at ? o.at(now) : { x: 0, y: 0 }, there = { x: to.x + d.x, y: to.y + d.y };
     const at = eased(e, now, there, 90, size);
     if (!at) return out;
-    out.push({ ...at, to: there });
+    out.push({ ...at, to: there, from: { ...e.c } });
   }
   throw new Error('the turn never ended');
 }
@@ -494,4 +520,92 @@ test('her box a little different as the turn starts by a screen\'s edge: she sti
   }
   assert.ok(e.tip, 'stepped past');
   assert.ok(deepest <= 1, `${deepest.toFixed(1)} px into the window`);
+});
+
+/* ---------- more than one monitor: the reviews' cases, frame by frame ---------- */
+
+/* A turn from standing on a window's top onto its right side, round its top-right corner at
+   `pivot`, from c0 to c1, with these monitors; her box `px` square, or `px0` as it starts. */
+function turn(pivot: Pt, c0: Pt, c1: Pt, room: { x: number; y: number; w: number; h: number }[], px: number, px0 = px) {
+  const size: Size = { w: px, h: px, k: 1 }, size0: Size = { w: px0, h: px0, k: 1 };
+  const e: Easing = { from: 0, n: 12, rot: 0, c: { ...c0 }, d: { x: 0, y: 0 }, corner: { pivot: { ...pivot }, wind: 1, na: { x: 0, y: -1 }, nb: { x: 1, y: 0 }, inner: false }, on: 'w', room, size0 };
+  return { e, c1: { ...c1 }, size, size0 };
+}
+/* every frame has some of her on a monitor */
+const always = (seq: { c: Pt; rot: number }[], size: Size, room: { x: number; y: number; w: number; h: number }[]) => seq.map((f, i) => onAny(boxAt(f.c, f.rot, size), room) ? '' : `tick ${i}: wholly off them, at ${f.c.x.toFixed(1)}, ${f.c.y.toFixed(1)}`).filter(Boolean);
+
+test('with her ends on the monitors, some of her is on one every tick: a gap between two side by side, and one between two stacked', () => {
+  /* Sol's: a 60 px gap between two monitors, a 20 px buddy turning from just left of it to 60 px past it */
+  const side = [{ x: -2000, y: -1000, w: 2000, h: 2000 }, { x: 60, y: -1000, w: 2000, h: 2000 }];
+  const a = turn({ x: 0, y: 0 }, { x: -10, y: -10 }, { x: 70, y: 12 }, side, 20);
+  assert.deepStrictEqual(always(drive(a.e, a.c1, a.size), a.size, side), []);
+  /* Astra's: an 80 px gap under the window's top, a 240 px pose standing on it turning into a 12 px one 118 px below the upper monitor */
+  const stacked = [{ x: -3000, y: -3000, w: 6000, h: 3004 }, { x: -3000, y: 84, w: 6000, h: 3000 }];
+  const b = turn({ x: 0, y: 0 }, { x: -120, y: -120 }, { x: 6, y: 122 }, stacked, 12, 240);
+  assert.deepStrictEqual(always(drive(b.e, b.c1, b.size), b.size, stacked), []);
+});
+
+test("monitors with no area don't stop a turn", () => {
+  const none = [{ x: 0, y: 0, w: 0, h: 0 }, { x: 0, y: 0, w: 0, h: 0 }];
+  for (const room of [none, [...none, { x: -500, y: -500, w: 1000, h: 1000 }]]) {
+    const t = turn({ x: 0, y: 0 }, { x: -50, y: -50 }, { x: 50, y: 50 }, room, 100);
+    assert.ok(drive(t.e, t.c1, t.size).length > 0);
+  }
+});
+
+test('stepping past, where she is along the way goes by time: one tick or two half ticks draw her at the same place', () => {
+  const at = (step: number) => {
+    const { e, c1, size } = corner({ x: 1474, y: 300 }, { w: 1600, h: 900 }), out: Pt[] = [];
+    for (let i = 0; ; i++) {
+      const now = i * step, d = eased(e, now, c1, 90, size);
+      assert.ok(i === 0 || e.tip, 'stepped past');
+      if (!d) return out;
+      if (Number.isInteger(now)) out.push(d.c);
+    }
+  };
+  const whole = at(1), halves = at(.5), quarters = at(.25);
+  assert.ok(whole.length > 5);
+  for (const other of [halves, quarters]) {
+    assert.strictEqual(other.length, whole.length);
+    other.forEach((p, i) => assert.ok(Math.hypot(p.x - whole[i]!.x, p.y - whole[i]!.y) < 1e-6, `tick ${i}: ${JSON.stringify(p)} against ${JSON.stringify(whole[i])}`));
+  }
+});
+
+test("the part a turn is kept to holds her ends exactly: a quarter pixel short of one doesn't", () => {
+  /* Astra's: a step, the turn well inside the left monitor, her start 0.25 px above the band across both */
+  const room = [{ x: 0, y: 0, w: 2000, h: 2000 }, { x: 2000, y: 500, w: 2000, h: 1500 }], size: Size = { w: 100, h: 100, k: 1 };
+  const b = partFor(room, [{ x: 1000, y: 549.75 }, 0, { x: 1100, y: 700 }, 90], size, size);
+  assert.deepStrictEqual(b, { x: 0, y: 0, w: 2000, h: 2000 });
+});
+
+test('a window carrying both her ends onto the next monitor mid-turn takes her with it: no jump, and not left behind', () => {
+  /* Astra's: a tall monitor on the left, a shorter one from the corner's point to the right; the
+     window carries the corner 12 px right and 12 px down a tick for 10 ticks, from the third */
+  const room = [{ x: -2000, y: -2000, w: 2000, h: 4000 }, { x: 0, y: 0, w: 2000, h: 2000 }];
+  const t = turn({ x: 0, y: 0 }, { x: -60, y: -60 }, { x: 60, y: 60 }, room, 120);
+  const move = (i: number) => i >= 3 && i < 13 ? { x: 12, y: 12 } : { x: 0, y: 0 };
+  const seq = drive(t.e, t.c1, t.size, { move, ticks: 40 });
+  let step = 0;
+  for (let i = 1; i < seq.length; i++) { const m = move(i); step = Math.max(step, Math.hypot(seq[i]!.c.x - seq[i - 1]!.c.x - m.x, seq[i]!.c.y - seq[i - 1]!.c.y - m.y)); }
+  assert.ok(step < 1.3 * 39.2, `moved ${step.toFixed(1)} px in a tick, relative to the window`);
+  assert.deepStrictEqual(always(seq, t.size, room), []);
+  const last = seq[seq.length - 1]!;
+  assert.ok(Math.hypot(last.c.x - last.to.x, last.c.y - last.to.y) < 40, `drawn ${Math.hypot(last.c.x - last.to.x, last.c.y - last.to.y).toFixed(1)} px from where she is as the turn ends`);
+});
+
+test('a window moved mid-turn is looked at again: the rest of the way goes less far off the monitors than it did, without a jump', () => {
+  /* Sol's: the seam at x = 0, the right monitor from y = 0, the left reaching above it; a 100 px
+     buddy round a corner at (-150, 0), the window moved 100 px right in the first 5 of 13 ticks.
+     7c2e3c7 drew her up to 29.0 px further off the monitors than her ends. Looked at again as the
+     ends move, what of her end's reach is onto the right monitor comes off the way; only as fast
+     as she can go without a jump, which in what's left of so short a turn is some of it: 23.2 px. */
+  const room = [{ x: -3000, y: -2000, w: 3000, h: 4000 }, { x: 0, y: 0, w: 3000, h: 2000 }];
+  const t = turn({ x: -150, y: 0 }, { x: -200, y: -50 }, { x: -100, y: 50 }, room, 100);
+  const seq = drive(t.e, t.c1, t.size, { move: { x: 20, y: 0 }, ticks: 5 });
+  const past = seq.map(f => offAll(boxAt(f.c, f.rot, t.size), room) - Math.max(offAll(boxAt(f.from, 0, t.size), room), offAll(boxAt(f.to, 90, t.size), room)));
+  const worst = Math.max(...past);
+  assert.ok(worst <= 24, `${worst.toFixed(1)} px further off the monitors than her ends`);
+  let step = 0;
+  for (let i = 1; i < seq.length; i++) step = Math.max(step, Math.hypot(seq[i]!.c.x - seq[i - 1]!.c.x - (i <= 5 ? 20 : 0), seq[i]!.c.y - seq[i - 1]!.c.y));
+  assert.ok(step < 1.3 * 33, `moved ${step.toFixed(1)} px in a tick, relative to the window`);
 });

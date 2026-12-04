@@ -27,6 +27,7 @@ The downloads aren't signed. Windows may say "Windows protected your PC": click 
 
 ## Known issues
 - **More than one monitor:** while you drag a window where two monitors meet at different heights, a buddy turning over its corner can show partly off the screen, or over the window, for a moment. One monitor isn't affected.
+- **Monitors at different scalings:** where one at 100% meets one at another scaling, a buddy starting round a window's corner right by the seam can jump the moment she starts.
 
 ## Community
 Ask questions, report bugs and show off your buddies on the Milliways Discord server: [discord.gg/HNhFu4bDNj](https://discord.gg/HNhFu4bDNj). Desktop Buddies has its own channel there, #desktop-buddies. Report bugs in #orders, tagged desktop-buddies. [GitHub issues](https://github.com/exvanitas/desktop-buddies/issues) work too.
