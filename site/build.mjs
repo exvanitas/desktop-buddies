@@ -240,9 +240,10 @@ export function heldFrame(frames) {
 }
 
 /* The budget for remaking one buddy's pictures: CPU seconds (all its threads together), wall seconds,
-   address space, and how many threads the AVIF decoder and encoder may each use. Rumi, the biggest so
-   far (43 poses, 2.7 MB of animation), takes about 28 s of CPU at 2 threads, and 45 s of wall time on a
-   busy machine: the CPU limit is four times that, and the wall limit leaves room for a slow machine. */
+   address space, and how many threads the AVIF decoder may use (the encoder always uses one, so the
+   same frames make the same bytes). Rumi, the biggest so far (43 poses, 2.7 MB of animation), takes
+   about 20 to 35 s of CPU, and up to 45 s of wall time on a busy machine: the CPU limit is over three
+   times that, and the wall limit leaves room for a slow machine. */
 export const REENCODE = { cpu: 120, wall: 300, memory: 3 * 1024 ** 3, threads: 2 };
 /* how her animations are written again: AVIF quality and encoder speed (0 slowest, 10 fastest) */
 export const AVIF_OUT = { quality: 70, speed: 6 };

@@ -20,7 +20,7 @@ It prints only {"done": <jobs>}: the build opens and checks every file it wrote,
 from it, sizes included.
 
 The process limits itself before it decodes anything: address space (`memory`), CPU seconds over all its
-threads (`cpu`), AVIF decoding and encoding to `threads` threads each, and Pillow's decompression-bomb
+threads (`cpu`), AVIF decoding to `threads` threads and encoding to one, and Pillow's decompression-bomb
 check at `pixels` per picture, as an error. Any picture wider or taller than `side`, or an AVIF that
 doesn't hold the pictures it says, stops it. The build also kills it after its wall seconds.
 
@@ -132,7 +132,9 @@ def main():
                         times[a] = im.info.get('duration', 100)
             first = pics[keep[0]]
             first.save(job['out'], 'AVIF', save_all=True, append_images=[pics[a] for a in keep[1:]],
-                       duration=[times[a] for a in keep], quality=int(job['quality']), speed=int(job['speed']))
+                       duration=[times[a] for a in keep], quality=int(job['quality']), speed=int(job['speed']),
+                       # one encoder thread on every machine, so the same frames make the same bytes
+                       max_threads=1)
             steady(job['out'])
             made.add(job['out'])
             for a, out in job.get('held', []):
