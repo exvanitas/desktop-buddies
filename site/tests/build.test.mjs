@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { buildSite, colourKnobs, csp, docLink, DOCS, fileRules, gaId, heldFrame, poseSlots, publishBuddy, withColours } from '../build.mjs';
-import { AVIF, WEBP } from './python.mjs';
+import { runsPython, withAvif, withPictures } from './python.mjs';
 import { render, slug } from '../md.mjs';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'site-test-'));
@@ -140,7 +140,7 @@ describe('the build', () => {
 describe('a buddy as the site\'s files', () => {
   const SAMPLE = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'packages/test-support/fixtures/sample.json'), 'utf8'));
   const png = SAMPLE.buddy.base.src;
-  it.skipIf(!WEBP)('remakes each picture once, by hash, as WebP, and leaves the prompt kit out', async () => {
+  withPictures('remakes each picture once, by hash, as WebP, and leaves the prompt kit out', async () => {
     const dir = path.join(tmp, 'buddy');
     const file = { app: 'desktop-buddies', version: 2, buddy: { name: 'T', kit: { appearance: 'x' }, base: { src: png, bb: {} }, poses: { walk: { frames: [{ src: png, bb: {} }, { src: png, bb: {} }] } } } };
     const r = publishBuddy(JSON.stringify(file), dir, '/buddy/t', await fileRules());
@@ -196,7 +196,7 @@ describe('Rumi on the page, or not', () => {
     slug: 'rumi', name: 'Rumi', file: 'rumi.buddy', bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'),
     artist: { name: 'Someone' }, licence: 'all-rights-reserved', artNotMine: false, about: 'A test buddy.', pose: 'wave', added: '2026-12-04'
   }];
-  it.skipIf(!WEBP)('with her: her picture in her window and the stage script', async () => {
+  withPictures('with her: her picture in her window and the stage script', async () => {
     const out = path.join(tmp, 'rumi');
     const r = await buildSite({ out, art, version: '1.0.1', ga: '', noStage: true, gallery });
     expect(r.buddy).toBe(true);
@@ -237,19 +237,19 @@ describe('stills of her poses', () => {
   it('reads the slots a page has', () => {
     expect(poseSlots('<p>{{pose:wave}}{{pose:sit}}{{pose:wave}}{{rumi}}</p>')).toEqual(['wave', 'sit']);
   });
-  it.skipIf(!WEBP)('makes a picture frame\'s still from our own copy, and leaves out a pose she lacks', async () => {
+  withPictures('makes a picture frame\'s still from our own copy, and leaves out a pose she lacks', async () => {
     const plain = structuredClone(file); delete plain.buddy.poses.wave; plain.version = 2;
     const { stills } = publishBuddy(JSON.stringify(plain), path.join(tmp, 'stills-plain'), '/b', await fileRules(), { stills: ['run', 'sit', 'stand'] });
     expect(Object.keys(stills).sort()).toEqual(['run', 'stand']);
     expect(stills.run.src).toMatch(/^\/b\/still-[0-9a-f]{16}\.webp$/);
     expect(stills.run.src).toBe(stills.stand.src);
   });
-  it('says how to fix it when this Python can\'t do it', async () => {
+  runsPython('says how to fix it when this Python can\'t do it', async () => {
     expect(() => publishBuddy(JSON.stringify(file), path.join(tmp, 'stills-none'), '/b', null)).toThrow(/rules/);
     const rules = await fileRules();
     expect(() => publishBuddy(JSON.stringify(file), path.join(tmp, 'stills-none'), '/b', rules, { stills: ['wave'], python: 'false' })).toThrow(/SITE_PYTHON to a Python with Pillow 11\.3 or later/);
   });
-  it.skipIf(!AVIF)('takes frame `at` out of an animated AVIF, cropped to her box, and the stage gets a WebP per frame', async () => {
+  withAvif('takes frame `at` out of an animated AVIF, cropped to her box, and the stage gets a WebP per frame', async () => {
     const dir = path.join(tmp, 'stills-avif');
     const { buddy, stills } = publishBuddy(JSON.stringify(file), dir, '/b', await fileRules(), { stills: ['wave'] });
     expect(stills.wave).toMatchObject({ w: 10, h: 10 });

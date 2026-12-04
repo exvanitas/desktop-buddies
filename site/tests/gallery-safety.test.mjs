@@ -11,7 +11,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { afterAll, describe, expect, it } from 'vitest';
 import { buildSite, claimer, fileRules, publishBuddy } from '../build.mjs';
-import { AVIF, PYTHON, WEBP } from './python.mjs';
+import { PYTHON, runsPython, withAvif, withPictures } from './python.mjs';
 import { checkRecords, galleryIndex, LICENCES } from '../gallery.mjs';
 import { tallest } from '../stage/surfaces.ts';
 
@@ -87,7 +87,7 @@ describe('every file is checked against its pin before anything decodes it', () 
     expect(s.ran()).toBe(false);
     expect(read(out, 'index.html')).toContain('data-buddy=""');
   });
-  it.skipIf(!WEBP)('the landing page and the gallery show one Rumi, from the one checked file', async () => {
+  withPictures('the landing page and the gallery show one Rumi, from the one checked file', async () => {
     const out = path.join(tmp, 'out-one-rumi');
     const r = await build('one-rumi', dirOf('art-one-rumi', { 'rumi.buddy': RUMI }), { gallery: [rumi()] });
     expect(r.buddy).toBe(true);
@@ -114,7 +114,7 @@ describe('the gallery\'s files have a folder of their own', () => {
 });
 
 describe('a download is bound to the bytes its page shows', () => {
-  it.skipIf(!WEBP)('lives under its SHA-256\'s first 8, so an open page never gets a newer file', async () => {
+  withPictures('lives under its SHA-256\'s first 8, so an open page never gets a newer file', async () => {
     const out = path.join(tmp, 'out-digest');
     await build('digest', dirOf('art-digest', { 'gallery/olive.buddy': SAMPLE }), { gallery: [record()] });
     const href = `/gallery/olive/${sha(SAMPLE).slice(0, 8)}/Olive.buddy`;
@@ -129,7 +129,7 @@ describe('a download is bound to the bytes its page shows', () => {
 });
 
 describe('every picture a browser loads is ours', () => {
-  it.skipIf(!WEBP)('her pictures are remade as WebP: none of her file\'s own picture bytes is served', async () => {
+  withPictures('her pictures are remade as WebP: none of her file\'s own picture bytes is served', async () => {
     const out = path.join(tmp, 'out-ours');
     await build('ours', dirOf('art-ours', { 'gallery/olive.buddy': SAMPLE }), { gallery: [record()] });
     const dir = path.join(out, 'gallery/olive/art');
@@ -148,12 +148,12 @@ describe('every picture a browser loads is ours', () => {
     expect(json).not.toMatch(/data:|\.avif|"anim"/);
     for (const m of json.match(/"src":"[^"]+"/g)) expect(m).toMatch(/^"src":"\/gallery\/olive\/art\/[\w-]+\.webp"$/);
   });
-  it('the remaking runs within a memory budget', async () => {
+  runsPython('the remaking runs within a memory budget', async () => {
     const s = await fileRules();
     const file = JSON.parse(SAMPLE.toString('utf8'));
     expect(() => publishBuddy(JSON.stringify(file), path.join(tmp, 'tight'), '/t', s, { python: PYTHON, limits: { memory: 16 * 1024 ** 2 } })).toThrow(/couldn't make her pictures/);
   });
-  it.skipIf(!WEBP)('and stops on a picture over the side cap before decoding it', () => {
+  withPictures('and stops on a picture over the side cap before decoding it', () => {
     const dir = fs.mkdtempSync(path.join(tmp, 'wide-'));
     const wide = path.join(dir, 'wide.png');
     fs.writeFileSync(wide, png(4096, 1));
@@ -174,7 +174,7 @@ describe('every buddy the site publishes is held to the app\'s caps', () => {
   });
   const avif = fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'two.avif'));
   const animated = { app: 'desktop-buddies', version: 3, buddy: { name: 'T', base: { src: JSON.parse(SAMPLE.toString('utf8')).buddy.base.src }, poses: { wave: { frames: [{ at: 0, bb: {} }, { at: 1, bb: {} }], anim: { src: 'data:image/avif;base64,' + avif.toString('base64'), n: 2 } } } } };
-  it.skipIf(!AVIF)('an animated pose plays from a WebP per frame', async () => {
+  withAvif('an animated pose plays from a WebP per frame', async () => {
     const r = publishBuddy(JSON.stringify(animated), path.join(tmp, 'u-ok'), '/u', await fileRules());
     expect(r.pictures).toBe(3);
   });
@@ -213,7 +213,7 @@ describe('the licence list', () => {
 });
 
 describe('the pages, read without seeing them', () => {
-  it.skipIf(!WEBP)('every control names her, and every window\'s title that heads a section is a heading', async () => {
+  withPictures('every control names her, and every window\'s title that heads a section is a heading', async () => {
     const out = path.join(tmp, 'out-names');
     await build('names', dirOf('art-names', { 'gallery/olive.buddy': SAMPLE }), { gallery: [record()] });
     const index = read(out, 'gallery/index.html'), page = read(out, 'gallery/olive/index.html');
@@ -236,14 +236,14 @@ describe('the near-top band is her tallest drawing', () => {
 });
 
 describe('the gallery with its stage', () => {
-  it.skipIf(!WEBP)('builds stage.js, with bring, when the gallery has a buddy', async () => {
+  withPictures('builds stage.js, with bring, when the gallery has a buddy', async () => {
     const out = path.join(tmp, 'out-stage');
     await buildSite({ out, art: dirOf('art-stage', { 'gallery/olive.buddy': SAMPLE }), version: '1.0.1', ga: '', gallery: [record()] });
     expect(read(out, 'gallery/index.html')).toContain('<script defer src="/stage.js"></script>');
     const stage = read(out, 'stage.js');
     expect(stage).toContain('BuddyStage');
     expect(stage).toContain('bring');
-  }, 60000);
+  });
 });
 
 describe('controls the page can\'t run stay hidden', () => {

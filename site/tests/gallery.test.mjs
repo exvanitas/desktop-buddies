@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { buildSite } from '../build.mjs';
 import { buddyPage, checkRecords, fileName, LICENCES, mb, needs, TAKEDOWN } from '../gallery.mjs';
-import { WEBP } from './python.mjs';
+import { withPictures } from './python.mjs';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'site-gallery-'));
 afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -86,7 +86,7 @@ describe('the takedown address', () => {
 });
 
 describe('the gallery in the build', () => {
-  it.skipIf(!WEBP)('a card, her page, and the file byte for byte, all on the site', async () => {
+  withPictures('a card, her page, and the file byte for byte, all on the site', async () => {
     const out = path.join(tmp, 'one');
     const art = artWith('art-one', { 'gallery/olive.buddy': SAMPLE });
     const r = await buildSite({ out, art, version: '1.0.1', ga: '', noStage: true, gallery: [record()] });
@@ -121,7 +121,7 @@ describe('the gallery in the build', () => {
     expect(read(out, 'sitemap.xml')).toContain('<loc>https://buddies.exvanitas.ai/gallery/olive/</loc>');
     expect(read(out, '.htaccess')).toMatch(/AddType application\/octet-stream \.buddy[\s\S]*<FilesMatch "\\\.buddy\$">\s*Header set Content-Disposition "attachment"/);
   });
-  it.skipIf(!WEBP)('a permission note shows on her page when the art isn\'t the uploader\'s', async () => {
+  withPictures('a permission note shows on her page when the art isn\'t the uploader\'s', async () => {
     const out = path.join(tmp, 'perm');
     const art = artWith('art-perm', { 'gallery/olive.buddy': SAMPLE });
     await buildSite({ out, art, version: '1.0.1', ga: '', noStage: true, gallery: [record({ artNotMine: true, permission: 'The artist said yes, in writing.' })] });
@@ -153,12 +153,12 @@ describe('the gallery in the build', () => {
   it('stops when --art isn\'t a folder', async () => {
     await expect(buildSite({ out: path.join(tmp, 'no-art'), art: path.join(tmp, 'not-there'), version: '1.0.1', ga: '', noStage: true, gallery: [record()] })).rejects.toThrow(/--art: no folder/);
   });
-  it.skipIf(!WEBP)('--no-rumi leaves her card out too', async () => {
+  withPictures('--no-rumi leaves her card out too', async () => {
     const art = artWith('art-rumi', { 'gallery/olive.buddy': SAMPLE });
     const r = await buildSite({ out: path.join(tmp, 'no-rumi'), art, rumi: false, version: '1.0.1', ga: '', noStage: true, gallery: [record({ slug: 'rumi' }), record()] });
     expect(r.gallery).toEqual(['olive']);
   });
-  it.skipIf(!WEBP)('shows a name, artist and about that hold markup as text, on the card and on her page', async () => {
+  withPictures('shows a name, artist and about that hold markup as text, on the card and on her page', async () => {
     const name = '<i>Ol</i>ive & "Co"', f = JSON.parse(SAMPLE.toString('utf8'));
     f.buddy.name = name;
     const bytes = Buffer.from(JSON.stringify(f));
