@@ -365,9 +365,9 @@ test('another buddy meets her on the edge where she is drawn, not where she stoo
     a.frame(VP); b.frame(VP);
     const gap = a.center().x - b.center().x;
     assert.ok(gap <= (a.bw() + b.bw()) * .45 + 1, `seed ${seed}: met ${gap.toFixed(1)} px apart, as drawn`);
-    /* whatever they do, she gets up off the edge drawn moving, not snapped */
+    /* whatever they do, she gets up off the edge drawn moving, not snapped, while she's still on the window's top (off it, she may be falling) */
     let last = a.center(), most = 0;
-    for (let i = 0; i < 60; i++) { w.frame(); a.frame(VP); const c = a.center(); most = Math.max(most, Math.hypot(c.x - last.x, c.y - last.y)); last = c; }
+    for (let i = 0; i < 60; i++) { w.frame(); a.frame(VP); const c = a.center(); if (a.P.on?.surface.owner === 'w' && a.P.surf === 'floor') most = Math.max(most, Math.hypot(c.x - last.x, c.y - last.y)); last = c; }
     assert.notStrictEqual(a.P.state, 'perch', `seed ${seed}`);
     assert.ok(most < 8, `seed ${seed}: moved ${most.toFixed(1)} px in one frame at most`);
   }
@@ -380,4 +380,43 @@ test('the window widened under her, she gets up drawn standing where she is, not
   assert.notStrictEqual(pet.P.state, 'perch');
   const f = pet.frame(VP);
   assert.ok(f.box.t + f.box.oy <= 400 + .5, 'nothing of her below the top');
+});
+
+test('her walk back turned at once, she does not sit on the same corner again until she has walked off from it', () => {
+  const { w, pet } = walking(WIN(), 900, 400, 1, { pace: only({ walk: 1, edgeSit: 1, edgeLeap: 0 }, { perch: [30, 30] }) });
+  assert.ok(w.until(() => pet.P.state === 'perch', 2000));
+  /* a window in front, flush with the inward side of her standing body: clear of her seat and footing, but in the way back */
+  const x = pet.P.x - pet.bw() / 2;
+  w.sim.setRects([...WIN(), windowRect('front', x - 200, 300, 200, 90, 5)]);
+  w.frame();
+  assert.strictEqual(pet.P.state, 'perch', 'still sat: the window is clear of her');
+  assert.ok(w.until(() => pet.P.state !== 'perch', 200), 'got up');
+  let again = 0, was = false;
+  for (let i = 0; i < 600; i++) { w.frame(); const now = pet.P.state === 'perch'; if (now && !was) again++; was = now; }
+  assert.strictEqual(again, 0, `sat again ${again} times`);
+  /* the window gone, she walks off and can come back to sit */
+  w.sim.setRects(WIN());
+  pet.go('walk', { dir: -1 }); pet.P.dur = 1e9;
+  assert.ok(w.until(() => pet.P.x < 900, 2000));
+  pet.go('walk', { dir: 1 }); pet.P.dur = 1e9;
+  assert.ok(w.until(() => pet.P.state === 'perch', 2000), 'sits there again');
+});
+
+/* her footing on a 1x monitor, the corner on a 2x one beside it: there she's drawn twice as big. Her
+   sitting art is narrow, so all of it is on that monitor. */
+const STAGGER = (top: number) => [screen('a', 0, 0, 1600, 900), screen('b', 1600, top, 1600, 900, 2), windowRect('w', 1000, 400, 630, 300)];
+const NARROW = () => SITTER({ poses: { sit: art('U2', .3), dangle_legs: { frames: [{ src: 'data:image/png;base64,Tg', bb: { x0: .4, y0: .1, x1: .6, y1: 1 } }] } } });
+test('the room on a corner is measured at the size she is drawn there, on its own monitor', () => {
+  {
+    const { w, pet } = walking(STAGGER(300), 1300, 400, 1, { buddy: NARROW() });
+    let sat = false, turned = false;
+    for (let i = 0; i < 1500 && !turned; i++) { w.frame(); sat ||= pet.P.state === 'perch'; turned = pet.P.dir === -1; }
+    assert.ok(turned, 'reached the end');
+    assert.strictEqual(sat, false, 'twice as tall there, her head would be off the top of that monitor');
+  }
+  {
+    const { w, pet } = walking(STAGGER(200), 1300, 400, 1, { buddy: NARROW() });
+    assert.ok(w.until(() => pet.P.state === 'perch', 2000), 'with room for her at that size, she sits');
+    assert.ok(pet.P.x < 1600 && pet.P.k === 1, 'her footing on the 1x monitor');
+  }
 });

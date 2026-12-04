@@ -15,7 +15,7 @@ export const CONDITIONS: Record<string, (c: Actor) => boolean> = {
   stackedAbove: c => !!c.stackedAbove(),
   canHop: c => c.hops().length > 0,
   canWalkToHop: c => c.walks().length > 0,
-  canPerch: c => !!c.ledge(),
+  canPerch: c => !!c.ledge(0, true),
   clinging: c => c.place() === 'wall' || c.place() === 'ceil',
   inAir: c => c.place() === 'air',
   offFloor: c => c.place() !== 'floor',
