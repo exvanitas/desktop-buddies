@@ -25,32 +25,36 @@ function shown(data: Pick<Buddy, 'poses' | 'base'>, key: PoseKey): Box {
   return { bb: data.base.bb, scale: 1 };
 }
 
-/* Her seat in her Dangle legs art: `seat`, down her picture as a share of it, and `legs` and `up`,
-   how far her art reaches below and above it, as shares of her size. The file has no seat of its own, so it's found
-   from her Sit art: from the top of her art down to her seat, she's as tall as she is sitting. Null
-   without art of her own for it, or when that leaves no legs to hang. */
-export function seatOf(data: Pick<Buddy, 'poses' | 'base'>): { seat: number; legs: number; up: number } | null {
+/* Her seat in her Dangle legs art: `seat`, down her picture as a share of it. `legs` and `up`, how far
+   her drawing reaches below and above it, with her floor lift, and `half`, how far it reaches to
+   either side of the middle of her picture, where it's placed: shares of her size. The file has no
+   seat of its own, so it's found from her Sit art: from the top of her art down to her seat, she's as
+   tall as she is sitting. Null without art of her own for it, or when that leaves her seat outside
+   her art or no legs to hang: she never sits on an edge then, rather than be drawn wrong. Worked out
+   each time it's asked, so an edit to her art counts at once. */
+export function seatOf(data: Pick<Buddy, 'poses' | 'base' | 'lift'>): { seat: number; legs: number; up: number; half: number } | null {
   const own = data.poses[LEDGE_POSE];
   if (!own || !own.frames.length) return null;
   const d = shown(data, LEDGE_POSE), sit = shown(data, 'sit');
-  const seat = Math.min(d.bb.y1, d.bb.y0 + (sit.bb.y1 - sit.bb.y0) * sit.scale / d.scale), legs = (d.bb.y1 - seat) * d.scale;
-  return legs < MIN_LEGS ? null : { seat, legs, up: (seat - d.bb.y0) * d.scale };
-}
-const seats = new WeakMap<object, ReturnType<typeof seatOf>>();
-/* the same, kept for as long as her data is the same */
-export function seatFor(data: Pick<Buddy, 'poses' | 'base'>) {
-  if (!seats.has(data)) seats.set(data, seatOf(data));
-  return seats.get(data)!;
+  const seat = d.bb.y0 + (sit.bb.y1 - sit.bb.y0) * sit.scale / d.scale, lift = data.lift?.floor || 0;
+  if (!(seat > d.bb.y0) || !(seat < d.bb.y1)) return null;
+  const legs = (d.bb.y1 - seat) * d.scale - lift, up = (seat - d.bb.y0) * d.scale + lift;
+  /* the look puts the middle of her picture, moved as her main image's middle is, on the corner */
+  const main = data.base.bb, mid = .5 + ((main.x0 + main.x1) / 2 - .5) / d.scale;
+  const half = Math.max(Math.abs(d.bb.x0 - mid), Math.abs(d.bb.x1 - mid)) * d.scale;
+  return legs < MIN_LEGS || up <= 0 ? null : { seat, legs, up, half };
 }
 
-/* Her, as a corner is checked for her: her width and how far her legs hang, in px where she is,
-   and how tall she is above her seat. */
-export interface Sitter { side: number; legs: number; up: number; k: number }
+/* Her, as a corner is checked for her, in px where she is: her drawing sitting (how far it reaches
+   either side, above her seat and below it), and her body standing (half its width, its height). */
+export interface Sitter { half: number; up: number; legs: number; side: number; tall: number; k: number }
 /* The corner at one end of a window's top she can sit on, or null. `dir` is the end: -1 its left,
    1 its right, and the way she faces. The end has to be the window's own corner, its side going down
-   from it (not where it was cut off at a monitor), and nothing in front of the window may cover her
-   there. Below the corner, past the side, there has to be ground further down than her legs hang:
-   nothing to sit over on a screen's bottom edge, nor off every screen. */
+   from it (not where it was cut off at a monitor). All of her drawing, sitting there, is on the
+   monitor the corner is on, and nothing in front of the window reaches into it; nor into her body
+   standing on the corner, so she never sits where her walk would have been turned back. Past the
+   side, under her legs, nothing to stand on comes up higher than they hang: no ground just below, nor
+   another window's top beside it, whichever is in front. */
 export function ledgeAt(terrain: Terrain, s: Surface, dir: number, me: Sitter): { dir: number; corner: Point } | null {
   const win = terrain.rectById(s.owner);
   if (s.kind !== 'floor' || !win || win.kind !== 'window') return null;
@@ -58,8 +62,13 @@ export function ledgeAt(terrain: Terrain, s: Surface, dir: number, me: Sitter): 
   if (!side || side.kind !== 'wall' || side.owner !== s.owner) return null;
   const corner = terrain.pointOn(s, dir < 0 ? 0 : s.to - s.from);
   if (terrain.hidden(s, corner)) return null;
-  const below = terrain.floorBelow({ x: corner.x + dir, y: corner.y + 1 });
-  if (!below || below.at - corner.y < me.legs + CLEAR * me.k) return null;
-  if (terrain.crowded(win.z, { x: corner.x - me.side, y: corner.y - me.up, w: 2 * me.side, h: me.up + me.legs })) return null;
-  return { dir, corner };
+  const clear = CLEAR * me.k, drawn = { x: corner.x - me.half, y: corner.y - me.up, w: 2 * me.half, h: me.up + me.legs + clear };
+  const r = terrain.home(corner).rect;
+  if (drawn.x < r.x || drawn.y < r.y || drawn.x + drawn.w > r.x + r.w || drawn.y + drawn.h > r.y + r.h) return null;
+  if (terrain.crowded(win.z, drawn)) return null;
+  if (terrain.behind(s, corner, { side: me.side, up: me.tall })) return null;
+  const x0 = dir > 0 ? corner.x : corner.x - me.half, x1 = dir > 0 ? corner.x + me.half : corner.x;
+  const under = terrain.near({ x: x0, y: corner.y, w: x1 - x0, h: me.legs + clear })
+    .some(f => f.kind === 'floor' && f.id !== s.id && f.at >= corner.y && f.at < corner.y + me.legs + clear && f.from < x1 && f.to > x0);
+  return under ? null : { dir, corner };
 }

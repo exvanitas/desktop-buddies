@@ -2,7 +2,7 @@
 import type { Bounds, Point, Rectangle, Surface } from '@buddies/terrain';
 import { aims, gripAt, plan, type Aim, type Jumper, type Plan } from './aim';
 import { norm } from './ease';
-import { ledgeAt, seatFor } from './ledge';
+import { ledgeAt, seatOf } from './ledge';
 import type { Arg, Place } from './runner';
 import { GRAB_SPEED, GRAV, type Character, type PetState } from './state';
 import type { Tools } from './tools';
@@ -95,14 +95,17 @@ export function createBody(world: WorldState, me: Character, P: PetState, { betw
     return false;
   }
   /* The corner at the end of a window's top she's at, if it has room for her to sit on it with her
-     legs over the side: which end, and the corner. Null anywhere else, or without her art for it. */
+     legs over the side: which end, and the corner. Null anywhere else, or without her art for it.
+     Asked of the terrain as it is now, which can have changed since her footing was last checked:
+     a request can come between ticks. */
   function ledge() {
-    const s = here(), seat = seatFor(me.data);
-    if (!s || s.kind !== 'floor' || !seat || !onWindow(s)) return null;
-    const t = onSurface().t, m = bw() / 2 + 1, dir = t <= m ? -1 : t >= len(s) - m ? 1 : 0;
+    const s = P.on && terrain.surfaceById(P.on.surface.id), win = s && terrain.rectById(s.owner);
+    if (!s || s.kind !== 'floor' || !win || win.kind !== 'window') return null;
+    const seat = seatOf(me.data); if (!seat) return null;
+    const t = P.on!.t, m = bw() / 2 + 1, dir = t <= m ? -1 : t >= len(s) - m ? 1 : 0;
     if (!dir) return null;
     const px = me.size * P.k;
-    return ledgeAt(terrain, s, dir, { side: bw() / 2, legs: seat.legs * px, up: seat.up * px, k: P.k });
+    return ledgeAt(terrain, s, dir, { half: seat.half * px, up: seat.up * px, legs: seat.legs * px, side: bw() / 2, tall: bh(), k: P.k });
   }
   /* How long she's drawn going round a corner, or turning onto what she caught, in frames: from
      facing off one surface to the next, round the corner point. Where she is changes at once. */

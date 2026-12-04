@@ -39,7 +39,7 @@ export function checkBook(book: Book, names: Names): string[] {
   const target = (to: string | undefined, where: string) => { if (to !== undefined && !isTarget(to)) problems.push(`${where}: nowhere called ${to}`); };
   const rule = (r: Rule, where: string) => {
     known(names.conditions, r.when, where, 'condition'); known(names.lines, r.say, where, 'line'); known(names.lines, r.lineOf, where, 'line');
-    known(names.cues, r.cue, where, 'cue'); known(names.durations, r.dur, where, 'duration'); target(r.to, where);
+    known(names.cues, r.cue, where, 'cue'); known(names.durations, r.dur, where, 'duration'); known(names.weights, r.chanceOf, where, 'weight'); target(r.to, where);
   };
   const pick = (p: Pick, where: string) => { target(p.to, where); known(names.conditions, p.when, where, 'condition'); known(names.weights, p.weight || p.to, where, 'weight'); };
 

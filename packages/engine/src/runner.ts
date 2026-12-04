@@ -8,11 +8,13 @@ export type Place = 'floor' | 'wall' | 'ceil' | 'air';
 /* what a behaviour is entered with */
 export interface Arg { dir?: number; line?: string; dur?: number; short?: boolean; big?: boolean; hurt?: boolean }
 
-/* One thing that can happen. Rules are tried in order: `when` must hold and `below` must beat a
+/* One thing that can happen. Rules are tried in order: `when` must hold and `below` (or `chanceOf`) must beat a
    single draw shared by the whole list, and the first that passes runs. */
 export interface Rule {
   when?: string;
   below?: number;
+  /* the same, by odds the pace table names */
+  chanceOf?: string;
   say?: string;
   cue?: string;
   to?: string;
@@ -222,7 +224,8 @@ export function createRunner<A extends Actor>(book: Book, parts: Parts<A>, actor
     let draw: number | null = null;
     for (const r of rules) {
       if (r.when && !holds(r.when)) continue;
-      if (r.below !== undefined) { if (draw === null) draw = actor.random(); if (!(draw < r.below)) continue; }
+      const below = r.chanceOf !== undefined ? actor.weight(r.chanceOf) : r.below;
+      if (below !== undefined) { if (draw === null) draw = actor.random(); if (!(draw < below)) continue; }
       if (r.say) actor.say(actor.line(r.say));
       if (r.cue) parts.cues[r.cue]!(actor, 0);
       if (r.to) to(r.to, argOf(r));

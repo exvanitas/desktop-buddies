@@ -4,7 +4,7 @@ import type { SurfaceKind } from '@buddies/terrain';
 import { ANIMS, createHandOn, type Anim } from './anims';
 import { eased, norm, swingOf, type Away, type Corner, type Easing, type Size } from './ease';
 import type { Body } from './body';
-import { LEDGE_POSE, seatFor } from './ledge';
+import { LEDGE_POSE, seatOf } from './ledge';
 import type { Character, PetState } from './state';
 import { BUBBLE, bubbleSize, type Voice } from './voice';
 import { bodyOf, type BodyParts, type ParticleKind, type ParticleOptions, type PetFrame, type Viewport, type WorldState } from './world';
@@ -90,7 +90,7 @@ export function createLook(world: WorldState, me: Character, P: PetState, { bubb
     const s = here(), onWall = !!s && s.kind === 'wall', n = onWall ? s.normal.x : 0, k = P.k;
     const at = drawnAt();
     /* Sitting on a window's edge, her seat is on its corner, her legs past it. */
-    const perch = P.state === 'perch' && !P.clip && r.exact && key === LEDGE_POSE && !!s && s.kind === 'floor' ? ledge() : null, seat = perch && seatFor(me.data);
+    const perch = P.state === 'perch' && !P.clip && r.exact && key === LEDGE_POSE && !!s && s.kind === 'floor' ? ledge() : null, seat = perch && seatOf(me.data);
     let rot = 0, oy, ox = at.x, oyS = at.y, face = P.dir;
     if (P.state === 'held') { oy = bb.y0 * Sz + ch * .12; ox = P.hx; oyS = P.hy; }
     else if (perch && seat) { oy = seat.seat * Sz; ox = perch.corner.x; oyS = perch.corner.y; face = perch.dir; }
