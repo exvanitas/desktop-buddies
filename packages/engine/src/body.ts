@@ -2,7 +2,7 @@
 import type { Bounds, Point, Rectangle, Surface } from '@buddies/terrain';
 import { aims, gripAt, plan, type Aim, type Jumper, type Plan } from './aim';
 import { norm } from './ease';
-import { ledgeAt, seatOf } from './ledge';
+import { AGAIN, ledgeAt, seatOf } from './ledge';
 import type { Arg, Place } from './runner';
 import { GRAB_SPEED, GRAV, type Character, type PetState } from './state';
 import type { Tools } from './tools';
@@ -77,7 +77,6 @@ export function createBody(world: WorldState, me: Character, P: PetState, { betw
   function move(dt: number, v: number, wantWall?: boolean) {
     if (!P.on) return false;
     const on = onSurface(), s = on.surface, m = bw() / 2, long = len(s), was = on.t;
-    if (sat && (sat.id !== s.id || (sat.dir < 0 ? was > m + bw() : was < long - m - bw()))) sat = null;
     on.t += P.dir * (v * P.k) * dt;
     if (blocked(was)) return true;
     if (on.t < m || on.t > long - m) {
@@ -100,22 +99,23 @@ export function createBody(world: WorldState, me: Character, P: PetState, { betw
      legs over the side: which end, and the corner. Null anywhere else, or without her art for it.
      `end` asks for one end (-1 left, 1 right); without it, the end she faces first, then the other,
      so on a top barely wider than her she takes the one she faces. `fresh`: not the corner she last
-     sat on, until she's walked her body's width off from it, so a walk back turned at once (a window
-     in the way) doesn't sit her straight back down there. Asked of the terrain as it is now, which can
+     got up from, for AGAIN frames of world time after, so a walk back turned at once (a window in
+     the way) doesn't sit her straight back down there. Asked of the terrain as it is now, which can
      have changed since her footing was last checked: a request can come between ticks. */
-  let sat: { id: string; dir: number } | null = null;
+  let sat: { id: string; dir: number; at: number } | null = null, clock = 0;
   function ledge(end = 0, fresh = false) {
     const s = P.on && terrain.surfaceById(P.on.surface.id), win = s && terrain.rectById(s.owner);
     if (!s || s.kind !== 'floor' || !win || win.kind !== 'window') return null;
     const seat = seatOf(me.data); if (!seat) return null;
     const t = P.on!.t, m = bw() / 2 + 1, at = (d: number) => d < 0 ? t <= m : t >= len(s) - m, face = P.dir < 0 ? -1 : 1;
-    const ok = (d: number) => at(d) && !(fresh && sat && sat.id === s.id && sat.dir === d);
+    const ok = (d: number) => at(d) && !(fresh && sat && sat.id === s.id && sat.dir === d && clock - sat.at < AGAIN);
     const dir = end ? (ok(end) ? end : 0) : ok(face) ? face : ok(-face) ? -face : 0;
     if (!dir) return null;
-    return ledgeAt(terrain, s, dir, { half: seat.half, up: seat.up, legs: seat.legs, size: me.size, side: bw() / 2, tall: bh(), k: P.k });
+    const lift = (me.data.lift?.floor || 0) * me.size * P.k;
+    return ledgeAt(terrain, s, dir, { half: seat.half, up: seat.up, legs: seat.legs, size: me.size, at: terrain.pointOn(s, t), side: bw() / 2, tall: bh(), lift, k: P.k });
   }
   /* She sits on this corner: the one she won't sit on again straight away. */
-  function sitOn(l: { dir: number }) { sat = P.on ? { id: P.on.surface.id, dir: l.dir } : null; }
+  function sitOn(l: { dir: number }) { sat = P.on ? { id: P.on.surface.id, dir: l.dir, at: clock } : null; }
   /* How long she's drawn going round a corner, or turning onto what she caught, in frames: from
      facing off one surface to the next, round the corner point. Where she is changes at once. */
   const ROUND = 12;
@@ -239,6 +239,8 @@ export function createBody(world: WorldState, me: Character, P: PetState, { betw
   }
   /* Carry, grip, check: runs before the state, every tick. */
   function footing(dt: number) {
+    /* the corner she's sat on is counted from when she gets up */
+    clock += dt; if (sat && P.state === 'perch') sat.at = clock;
     const held = P.state === 'held', at = held ? { x: P.hx, y: P.hy } : P;
     if (!held && !terrain.rectById(P.home)) return recover();
     const rect = P.on ? terrain.rectById(P.on.surface.owner) : null;
