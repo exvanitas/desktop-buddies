@@ -71,7 +71,7 @@ describe('the build', () => {
     const r = await buildSite({ out, version: '9.8.7', ga: '' });
     expect(r.buddy).toBe(false);
     const pages = walk(out).filter(f => f.endsWith('.html'));
-    expect(pages.length).toBe(4 + DOCS.length);
+    expect(pages.length).toBe(5 + DOCS.length);
     for (const f of pages) {
       const html = fs.readFileSync(f, 'utf8');
       expect(html, f).toContain('http-equiv="Content-Security-Policy"');
@@ -184,7 +184,7 @@ describe('Rumi on the page, or not', () => {
   fs.writeFileSync(path.join(art, 'rumi.buddy'), JSON.stringify({ app: 'desktop-buddies', version: 2, buddy: { name: 'Rumi', base: { src: png, bb: {} }, poses: { wave: { frames: [{ src: png, bb: {} }] } } } }));
   it('with her: her picture in her window and the stage script', async () => {
     const out = path.join(tmp, 'rumi');
-    const r = await buildSite({ out, art, version: '1.0.1', ga: '', noStage: true });
+    const r = await buildSite({ out, art, version: '1.0.1', ga: '', noStage: true, gallery: [] });
     expect(r.buddy).toBe(true);
     const index = read(out, 'index.html');
     expect(index).toMatch(/<img class="pose pose-wave" src="\/buddy\/rumi\/[0-9a-f]{16}\.png" alt="Rumi waving"/);

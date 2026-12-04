@@ -83,7 +83,7 @@ ${winget}
 export function footer({ version, ga }) {
   const l = links(version);
   return `<footer class="foot">
-  <p><a href="/">Desktop Buddies</a> · <a href="/docs/">Docs</a> · <a href="${l.repo}">GitHub</a> · <a href="${l.discord}">Discord</a> · <a href="/privacy/">Website privacy</a></p>
+  <p><a href="/">Desktop Buddies</a> · <a href="/gallery/">Gallery</a> · <a href="/docs/">Docs</a> · <a href="${l.repo}">GitHub</a> · <a href="${l.discord}">Discord</a> · <a href="/privacy/">Website privacy</a></p>
   <p>${ga ? 'This site counts visits with Google Analytics. <a href="/privacy/">Website privacy</a> says what, and how to turn it off.' : 'This site has no analytics and sets no cookies.'}</p>
   <p>Art by <a href="${l.eslezer}">Eslezer</a>. Code under the MIT licence.</p>
 </footer>`;

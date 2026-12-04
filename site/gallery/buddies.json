@@ -1,0 +1,29 @@
+[
+  {
+    "slug": "rumi",
+    "name": "Rumi",
+    "file": "rumi.buddy",
+    "bytes": 4749851,
+    "sha256": "c4bf986dd93df20a07d911ebcc4d9485f10ba368f9ff3666146256d2ab2bd1ba",
+    "artist": { "name": "Eslezer", "link": "https://github.com/Eslezer" },
+    "licence": "all-rights-reserved",
+    "artNotMine": true,
+    "permission": "Used with Eslezer's permission, as the project's mascot.",
+    "about": "The mascot, in her orange hoodie. More than 40 poses, and her own lines for every mood.",
+    "pose": "wave",
+    "added": "2026-12-01"
+  },
+  {
+    "slug": "pip",
+    "name": "Pip",
+    "file": "gallery/pip.buddy",
+    "bytes": 7302990,
+    "sha256": "a81af362c706f623a4092b45fb259019a97ce01810e4b7dbcfe97e741f294043",
+    "artist": { "name": "Desktop Buddies", "link": "https://github.com/exvanitas/desktop-buddies/blob/main/packages/maker-core/src/pip.ts" },
+    "licence": "mit",
+    "artNotMine": false,
+    "about": "The Maker's sample chick, drawn in code. She has a picture for every pose slot, so she shows what a full set can do.",
+    "pose": "wave",
+    "added": "2026-11-14"
+  }
+]

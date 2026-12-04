@@ -1,0 +1,46 @@
+/* The gallery and each buddy's page, on the same desktop: an intro window, a window per buddy, and a window
+   on sharing your own. Each buddy stands on her window's floor, a band above her words. */
+.gallery { max-width: 1180px; margin: 0 auto; padding: 28px var(--gutter) 40px; display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 36px; align-items: start; }
+/* on a wide screen, sharing your own sits beside the intro; on a phone it comes after the buddies */
+.gallery > .g-intro { grid-column: 1; grid-row: 1; }
+.gallery > .g-share { grid-column: 2; grid-row: 1; margin-top: 30px; }
+.gallery > .g-cards, .gallery > .g-empty { grid-column: 1 / -1; grid-row: 2; }
+.gallery.one { grid-template-columns: minmax(0, 1fr); }
+.gallery.one > * { grid-column: 1; grid-row: auto; }
+.gallery h1 { font-size: clamp(1.8rem, 1.3rem + 2vw, 2.6rem); }
+.g-intro .wb > p:last-child { margin-bottom: 0; }
+.g-intro .wb > p:last-child:has(> [hidden]) { display: none; }
+
+.g-cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 36px 32px; align-items: start; }
+.g-card h2 { font-size: 1.5rem; margin-bottom: .2em; }
+.g-card h2 a { color: var(--ink); text-decoration: none; }
+.g-card h2 a:hover { text-decoration: underline; }
+.by { font-size: .95rem; color: var(--ink-soft); margin-bottom: .6em; }
+.facts { font-size: .875rem; color: var(--ink-soft); }
+/* her floor: she stands on the band's bottom edge, as on a window */
+.g-floor { display: flex; align-items: flex-end; justify-content: center; height: 168px; padding: 12px 16px 0; background: var(--window-bar); border-bottom: 1px solid var(--window-edge); }
+.g-floor .pose { max-height: 150px; width: auto; object-fit: contain; object-position: bottom; }
+
+/* her own page */
+.g-her-body { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 32px; align-items: center; padding: 26px 32px 22px; }
+.g-portrait { display: flex; justify-content: center; align-items: flex-end; min-height: 220px; }
+.g-portrait .pose { max-height: 260px; width: auto; }
+.crumb { font-size: .9rem; margin-bottom: .3em; }
+.g-her .cta { margin-top: 1em; }
+.g-her .poses { display: flex; align-items: flex-end; justify-content: space-around; gap: 8px; margin: 0; padding: 4px 24px 0; border-top: 1px solid var(--window-edge); background: var(--window-bar); }
+.g-her .poses .pose { height: 92px; width: auto; max-width: 24%; object-fit: contain; object-position: bottom; }
+.g-facts { max-width: 760px; }
+.g-facts dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 18px; margin: 0 0 1em; }
+.g-facts dt { font-weight: 600; }
+.g-facts dd { margin: 0; overflow-wrap: anywhere; }
+
+@media (max-width: 900px) {
+  .gallery { grid-template-columns: minmax(0, 1fr); gap: 28px; padding-top: 18px; }
+  .gallery > * { grid-column: 1 !important; grid-row: auto !important; margin-top: 0 !important; }
+  .g-cards { grid-template-columns: minmax(0, 1fr); gap: 28px; }
+  .g-her-body { grid-template-columns: minmax(0, 1fr); padding: 18px 18px 14px; gap: 12px; }
+  .g-portrait { min-height: 0; }
+  .g-portrait .pose { max-height: 180px; }
+  .g-facts dl { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .g-facts dd { margin-bottom: .6em; }
+}

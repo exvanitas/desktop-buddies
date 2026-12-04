@@ -13,8 +13,9 @@ export interface StageOptions {
   root: HTMLElement;
   /* the elements they treat as windows */
   surfaces: string;
-  /* the buddy's JSON, made by the build from a .buddy file */
-  buddy: string;
+  /* the buddy's JSON, made by the build from a .buddy file. Left out, the stage starts empty, and
+     `bring` lets buddies out one at a time (the gallery). */
+  buddy?: string;
   copies?: number; max?: number;
   /* her height in CSS pixels, before her own poses' scale; her file's own size when left out */
   size?: number;
@@ -29,10 +30,19 @@ const uid = () => `site${++made}`;
 
 export async function start(o: StageOptions) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
-  const res = await fetch(o.buddy, { credentials: 'omit' });
-  if (!res.ok) return null;
-  const file = await res.json() as Omit<BuddyData, 'id'>;
-  const buddy = { ...file, ...(o.size ? { size: o.size } : {}) };
+  /* each buddy's JSON once, however many copies of her come out */
+  const files = new Map<string, Promise<Omit<BuddyData, 'id'> | null>>();
+  const load = (url: string) => {
+    let p = files.get(url);
+    if (!p) {
+      p = fetch(url, { credentials: 'omit' }).then(r => r.ok ? r.json() as Promise<Omit<BuddyData, 'id'>> : null).catch(() => null)
+        .then(f => f && { ...f, ...(o.size ? { size: o.size } : {}) });
+      files.set(url, p);
+    }
+    return p;
+  };
+  const buddy = o.buddy ? await load(o.buddy) : null;
+  if (o.buddy && !buddy) return null;
   const root = o.root;
 
   const rects = (): Rectangle[] => {
@@ -83,10 +93,14 @@ export async function start(o: StageOptions) {
   let pets: BuddyData[] = [];
   const max = o.max ?? 4;
   function sync() { sim.sync({ pets: pets.map(playable), chatter: o.chatter ?? 'low', names: o.names ?? false, bubbles: true }); }
-  const call = () => { if (pets.length >= max) return false; pets = [...pets, { ...buddy, id: uid() }]; sync(); return true; };
-  for (let i = 0; i < (o.copies ?? 1); i++) call();
+  const add = (b: Omit<BuddyData, 'id'> | null) => { if (!b || pets.length >= max) return false; pets = [...pets, { ...b, id: uid() }]; sync(); return true; };
+  /* another copy of the page's own buddy */
+  const call = () => add(buddy);
+  if (buddy) for (let i = 0; i < (o.copies ?? 1); i++) call();
   return {
     call,
+    /* another buddy, by her JSON's address on the site: fetched the first time, then out she comes */
+    bring: async (url: string) => add(await load(url)),
     count: () => pets.length,
     max,
     home() { pets = []; sync(); },

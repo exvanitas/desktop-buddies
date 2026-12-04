@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-/* The site: the landing page, the docs made from the repo's own Markdown, and the site's privacy page,
-   as static files. No framework: this script, md.mjs for the Markdown, and Vite (already the repo's)
+/* The site: the landing page, the gallery, the docs made from the repo's own Markdown, and the site's
+   privacy page, as static files. No framework: this script, md.mjs for the Markdown, and Vite (already the repo's)
    for the one script that puts buddies on the pages.
 
      node site/build.mjs [--host <name>] [--art <dir>] [--no-rumi] [--out <dir>] [--version <x.y.z>]
@@ -11,9 +11,11 @@
               meta CSP names only 'self', so it follows too. (--origin https://host is the same.)
    --art      art that isn't in the repo, read at build time and never committed: `rumi.buddy` (the
               buddy on the pages, format 2 or 3) and `shots/*.webp` (the app's screenshots). Each is
-              optional; the page leaves out what's missing.
-   --no-rumi  leave Rumi off the pages even when --art has her: no buddy on the page and no pictures of
-              her poses. The Rumi.buddy download link stays.
+              optional; the page leaves out what's missing. The gallery's buddies are there too, at the
+              paths their records in gallery/buddies.json name: a record whose file is missing is left
+              out, and a file that isn't the bytes its record pins (size and SHA-256) stops the build.
+   --no-rumi  leave Rumi off the pages even when --art has her: no buddy on the page, no pictures of
+              her poses, and no card for her in the gallery. The Rumi.buddy download link stays.
    --wall, --colour   try other colours for a review copy: any of the names at the top of pages/base.css
               (--wall is --colour wall=...). The repo's own values are the default.
    --out      site/dist by default
@@ -33,6 +35,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { content, footer, links } from './content.mjs';
+import { buddyPage, checkRecords, fileName, galleryIndex, reportLink } from './gallery.mjs';
 import { esc, render, titleOf } from './md.mjs';
 
 const SITE = path.dirname(fileURLToPath(import.meta.url));
@@ -157,7 +160,7 @@ function taskbar(o, here) {
   const a = (href, text, key) => `<a href="${href}"${key && key === here ? ' aria-current="page"' : ''}>${text}</a>`;
   return `<nav class="taskbar" aria-label="Site">
   <a class="start" href="/"><img src="/mark-64.png" width="28" height="28" alt=""><span>Desktop Buddies</span></a>
-  ${a('/#download', 'Download')}${a('/docs/', 'Docs', 'docs')}${a(l.repo, 'GitHub')}${a(l.discord, 'Discord')}
+  ${a('/#download', 'Download')}${a('/gallery/', 'Gallery', 'gallery')}${a('/docs/', 'Docs', 'docs')}${a(l.repo, 'GitHub')}${a(l.discord, 'Discord')}
   <span class="tray"><img src="/favicon-32.png" width="16" height="16" alt=""><time id="clock"></time></span>
 </nav>`;
 }
@@ -379,7 +382,12 @@ const htaccess = (host, ga) => `# ${host}: static pages that make no request off
 ErrorDocument 404 /404.html
 AddType image/avif .avif
 AddType image/webp .webp
+# a buddy file is data to save, never a page to open
+AddType application/octet-stream .buddy
 <IfModule mod_headers.c>
+  <FilesMatch "\\.buddy$">
+    Header set Content-Disposition "attachment"
+  </FilesMatch>
   Header always set Content-Security-Policy "frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
   Header always set X-Content-Type-Options "nosniff"
   Header always set Referrer-Policy "strict-origin-when-cross-origin"
@@ -407,7 +415,7 @@ export async function buildSite(opt = {}) {
   for (const f of fs.readdirSync(path.join(SITE, 'assets'))) copy(path.join(SITE, 'assets', f), f);
   for (const f of ['dynapuff.woff2', 'lexend.woff2', 'dynapuff-OFL.txt', 'lexend-OFL.txt']) copy(path.join(REPO, 'packages/peel/fonts', f), `fonts/${f}`);
   for (const f of ['nunito.woff2', 'nunito-OFL.txt']) if (fs.existsSync(path.join(REPO, 'apps/maker/src/fonts', f))) copy(path.join(REPO, 'apps/maker/src/fonts', f), `fonts/${f}`);
-  for (const f of ['docs.css', 'landing.css', 'landing.js', 'desk.js']) copy(path.join(SITE, 'pages', f), f);
+  for (const f of ['docs.css', 'landing.css', 'landing.js', 'desk.js', 'gallery.css', 'gallery.js']) copy(path.join(SITE, 'pages', f), f);
   const baseCss = withColours(fs.readFileSync(path.join(SITE, 'pages', 'base.css'), 'utf8'), opt.colours);
   fs.writeFileSync(path.join(out, 'base.css'), baseCss);
   /* the view's own rules for buddies, without its page-wide ones */
@@ -421,19 +429,61 @@ export async function buildSite(opt = {}) {
   if (opt.rumi !== false && rumi && fs.existsSync(rumi)) buddy = unpackBuddy(fs.readFileSync(rumi, 'utf8'), path.join(out, 'buddy/rumi'), '/buddy/rumi').buddy;
   const shots = new Set();
   if (art && fs.existsSync(path.join(art, 'shots'))) for (const f of fs.readdirSync(path.join(art, 'shots'))) if (f.endsWith('.webp')) { copy(path.join(art, 'shots', f), `shots/${f}`); shots.add(f.slice(0, -5)); }
-  if (buddy && !opt.noStage) await stageScript(path.join(out, 'stage.js'));
   const stills = buddy ? poseStills(buddy, poseSlots(fs.readFileSync(path.join(SITE, 'pages', 'landing.html'), 'utf8')), path.join(out, 'buddy/rumi'), '/buddy/rumi', opt.python) : {};
+  const gallery = await galleryBuddies(opt, art, out);
+  if ((buddy || gallery.length) && !opt.noStage) await stageScript(path.join(out, 'stage.js'));
 
   const o = { origin, version, ga, buddy, shots, stills, wall: colourKnobs(baseCss).wall };
   const words = content({ version, rumi: Boolean(buddy) });
-  const pages = { 'index.html': landing(o, words), 'docs/index.html': docsHome(o), 'privacy/index.html': privacyPage(o), '404.html': notFound(o) };
+  const pages = { 'index.html': landing(o, words), 'gallery/index.html': documentOf(o, galleryIndex(gallery)), 'docs/index.html': docsHome(o), 'privacy/index.html': privacyPage(o), '404.html': notFound(o) };
+  for (const b of gallery) pages[`gallery/${b.slug}/index.html`] = documentOf(o, buddyPage(b, reportLink(b)));
   for (const d of DOCS) pages[`docs/${d.slug}/index.html`] = docPage(o, d);
   for (const [f, html] of Object.entries(pages)) { fs.mkdirSync(path.dirname(path.join(out, f)), { recursive: true }); fs.writeFileSync(path.join(out, f), html); }
   const urls = Object.keys(pages).filter(f => f !== '404.html').map(f => `${origin}/${f.replace(/index\.html$/, '')}`);
   fs.writeFileSync(path.join(out, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map(u => `  <url><loc>${esc(u)}</loc></url>`).join('\n')}\n</urlset>\n`);
   fs.writeFileSync(path.join(out, 'robots.txt'), `User-agent: *\nAllow: /\nSitemap: ${origin}/sitemap.xml\n`);
   fs.writeFileSync(path.join(out, '.htaccess'), htaccess(new URL(origin).host, ga));
-  return { out, pages, origin, buddy: Boolean(buddy), shots: [...shots] };
+  return { out, pages, origin, buddy: Boolean(buddy), shots: [...shots], gallery: gallery.map(b => b.slug) };
+}
+
+/* ---------- the gallery's buddies ---------- */
+
+/* The poses her own page shows under her, when she has them. */
+const STRIP = ['sit', 'dance', 'eat', 'sleep'];
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+
+/* Each record whose file is in --art: checked against the size and SHA-256 it pins, then by the app's own
+   validator, then unpacked like Rumi (/buddy/<slug>/), with stills of her card's pose and her page's poses,
+   and the file itself copied byte for byte to /gallery/<slug>/<Name>.buddy for the download.
+   `opt.gallery` stands in for buddies.json (tests). */
+export async function galleryBuddies(opt, art, out) {
+  const records = checkRecords(opt.gallery ?? JSON.parse(fs.readFileSync(path.join(SITE, 'gallery', 'buddies.json'), 'utf8')));
+  const list = [];
+  let validate = null;
+  for (const r of records) {
+    if (!art || (r.slug === 'rumi' && opt.rumi === false)) continue;
+    const from = path.join(art, r.file);
+    if (!fs.existsSync(from)) continue;
+    const bytes = fs.readFileSync(from);
+    if (bytes.length !== r.bytes || sha256(bytes) !== r.sha256) throw new Error(`gallery: ${r.file} isn't the file ${r.slug}'s record approves (${bytes.length} bytes, sha256 ${sha256(bytes)}). Update the record only for a file that's been checked.`);
+    validate ||= (await import(path.join(REPO, 'packages/validate-buddy/bin/bundle.mjs')).then(m => m.load(path.join(REPO, 'packages/validate-buddy/src/index.ts')))).validate;
+    const report = validate(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.length));
+    if (!report.ok) throw new Error(`gallery: ${r.file} fails the buddy checks: ${report.problems.slice(0, 3).map(p => p.message).join('; ')}`);
+    const text = bytes.toString('utf8'), file = JSON.parse(text);
+    if (file.buddy?.name !== r.name) throw new Error(`gallery: ${r.file} is ${JSON.stringify(file.buddy?.name)}, not ${r.name}`);
+    const at = `/buddy/${r.slug}`, dir = path.join(out, 'buddy', r.slug);
+    const { buddy: b } = unpackBuddy(text, dir, at);
+    const pose = r.pose || 'stand';
+    const st = poseStills(b, [...new Set([pose, 'stand', ...STRIP])], dir, at, opt.python);
+    const download = `/gallery/${r.slug}/${fileName(r.name)}`;
+    fs.mkdirSync(path.join(out, 'gallery', r.slug), { recursive: true });
+    fs.writeFileSync(path.join(out, download), bytes);
+    list.push({
+      ...r, version: file.version, poses: Object.keys(b.poses || {}).length, data: `${at}/buddy.json`, download,
+      still: st[pose] || st.stand, stills: STRIP.filter(k => k !== pose && st[k]).map(k => ({ key: k, still: st[k] }))
+    });
+  }
+  return list;
 }
 
 async function stageScript(to) {
