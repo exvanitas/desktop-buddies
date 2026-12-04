@@ -123,9 +123,9 @@ test('after Stand from sit she is standing, so sitting again sits down again', (
   const { w, pet } = onFloor({ stand: STAND, sit: SIT, sit_down: DOWN, stand_from_sit: art('situp', [.6, .9]) });
   pet.go('sit'); assert.ok(w.until(() => !pet.P.clip, 60));
   pet.P.dur = 1; assert.ok(w.until(() => pet.P.clip?.pose === 'stand_from_sit', 20));
-  /* as the clip hands on, she sits again */
-  pet.P.t = 1e9; pet.P.clip!.then = () => pet.go('sit');
-  w.frame();
+  /* as the clip hands on, having shown her standing, she sits again */
+  pet.P.clip!.then = () => pet.go('sit');
+  assert.ok(w.until(() => pet.P.clip?.pose !== 'stand_from_sit', 40));
   assert.strictEqual(pet.P.clip?.pose, 'sit_down');
 });
 

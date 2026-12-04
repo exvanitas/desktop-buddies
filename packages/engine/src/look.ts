@@ -32,6 +32,8 @@ export function createLook(world: WorldState, me: Character, P: PetState, { bubb
   const tag = { text: '', hidden: false, placed: false, x: 0, y: 0 };
   const geo = { cx: 0, cy: 0, ux: 0, uy: -1, ch: 0, cw: 0, top: 0, ext: 0 };
   const cache = new Map<string, Resolved>();
+  /* the pose the last render showed and that frame's own box */
+  let shown: { pose: string; bb: ContentBox } | null = null;
   const handOn = createHandOn();
 
   /* effect helpers (positions from last render geometry) */
@@ -69,6 +71,7 @@ export function createLook(world: WorldState, me: Character, P: PetState, { bubb
     else if (once) fi = Math.min(Math.floor(P.t * r.fps / 60), r.frames.length - 1);
     else fi = Math.floor(P.t * r.fps / 60) % r.frames.length;
     const f = r.frames[fi]!;
+    shown = { pose, bb: f.bb };
     /* a format 3 frame is its pose's AVIF and which picture: anim.ts in the view draws it */
     drawn.src = f.at === undefined || !r.anim ? f.src : `${r.anim}#${f.at}`;
     const Sz = me.size * r.scale, bb = r.bb;
@@ -101,7 +104,10 @@ export function createLook(world: WorldState, me: Character, P: PetState, { bubb
        included, from where she was last drawn. Each has its own part, so a turn isn't counted twice. */
     const flip = face === me.natural ? 1 : -1;
     handOn(A, `${entry} ${anim || ''}`, `${r.key} ${P.state === 'held'} ${cxU} ${oy} ${rot} ${k} ${P.placed}`, flip, dt);
-    ({ ox, oyS, rot } = moving(ox, oyS, rot, A, { x: (bb.x0 + bb.x1) / 2 * Sz - cxU, y: (bb.y0 + bb.y1) / 2 * Sz - oy }, flip, { w: cw * Math.abs(A.sx) * k, h: ch * A.sy * k, k }));
+    /* The move eases the art of the frame she's on, so a change of pose carries her drawing across;
+       a file whose frames all carry the pose's whole box eases that box, as before. */
+    const fb = f.bb, fw = (fb.x1 - fb.x0) * Sz, fh = (fb.y1 - fb.y0) * Sz;
+    ({ ox, oyS, rot } = moving(ox, oyS, rot, A, { x: (fb.x0 + fb.x1) / 2 * Sz - cxU, y: (fb.y0 + fb.y1) / 2 * Sz - oy }, flip, { w: fw * Math.abs(A.sx) * k, h: fh * A.sy * k, k }));
     drawn.px = Sz; drawn.size = Sz + 'px'; drawn.ox = ox; drawn.oy = oyS; drawn.cx = cxU; drawn.ay = oy;
     drawn.origin = `${cxU.toFixed(1)}px ${oy.toFixed(1)}px`;
     drawn.parts = { turn: rot, dx: A.dx, dy: A.dy, pivot: A.pivot, rot: A.rot, sx: A.sx * flip, sy: A.sy };
@@ -195,10 +201,15 @@ export function createLook(world: WorldState, me: Character, P: PetState, { bubb
   return {
     geo, head, fx, fxSize, render, frame,
     /* the character changed: art and name start again */
-    refresh() { cache.clear(); tag.text = me.data.name || ''; },
+    refresh() { cache.clear(); shown = null; tag.text = me.data.name || ''; },
     center: () => ({ x: geo.cx, y: geo.cy, s: me.size, k: P.k }),
-    /* Is what she shows for this pose, her own art or a fallback's, clearly lower than her standing art? The main image isn't. */
-    down(pose: string) { const r = resolve(pose as PoseKey); return !!r.key && tall(r) < DOWN * tall(resolve('stand')); }
+    /* Is what she shows for this pose, her own art or a fallback's, clearly lower than her standing art? The main image isn't.
+       The pose she's showing is judged by the frame she's on, so a Dizzy that ends lying down gets up; a file whose
+       frames all carry the pose's whole box is judged as before. */
+    down(pose: string) {
+      const r = resolve(pose as PoseKey), bb = shown && shown.pose === pose ? shown.bb : r.bb;
+      return !!r.key && (bb.y1 - bb.y0) * r.scale < DOWN * tall(resolve('stand'));
+    }
   };
 }
 export type Look = ReturnType<typeof createLook>;

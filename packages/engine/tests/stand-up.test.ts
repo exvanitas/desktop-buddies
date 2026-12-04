@@ -52,9 +52,16 @@ test('the line is 90% of standing, by height times scale', () => {
   assert.strictEqual(at(.6), 'stand_up');
 });
 
-test('every frame counts: one tall frame makes the pose tall', () => {
-  assert.strictEqual(getsUp({ stand: art('stand', [.9]), dizzy: art('dizzy', [.5, .9, .5]), stand_up: UP }), null);
-  assert.strictEqual(getsUp({ stand: art('stand', [.5, .9]), dizzy: art('dizzy', [.6]), stand_up: UP }), 'stand_up', 'and in Stand too');
+test('the frame she ends on counts: a Dizzy that sinks down gets up, one that ends standing doesn\'t', () => {
+  assert.strictEqual(getsUp({ stand: art('stand', [.9]), dizzy: art('dizzy', [.9, .9, .5]), stand_up: UP }), 'stand_up');
+  assert.strictEqual(getsUp({ stand: art('stand', [.9]), dizzy: art('dizzy', [.5, .5, .9]), stand_up: UP }), null);
+});
+
+test('a file whose frames all carry the pose\'s whole box: one tall frame makes the pose tall, as before', () => {
+  const whole = (name: string, hs: number[]) => { const a = art(name, hs), top = 1 - Math.max(...hs); for (const f of a.frames) f.bb.y0 = top; return a; };
+  assert.strictEqual(getsUp({ stand: art('stand', [.9]), dizzy: whole('dizzy', [.5, .9, .5]), stand_up: UP }), null);
+  assert.strictEqual(getsUp({ stand: whole('stand', [.5, .9]), dizzy: art('dizzy', [.6]), stand_up: UP }), 'stand_up', 'and in Stand: its whole box');
+  assert.strictEqual(getsUp({ stand: art('stand', [.5, .9]), dizzy: art('dizzy', [.6]), stand_up: UP }), 'stand_up', 'Stand is always its whole box');
 });
 
 test('with no Stand art, standing is the main image', () => {
