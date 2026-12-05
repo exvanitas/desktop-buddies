@@ -1,6 +1,12 @@
 //! The window: a borderless tao window with a WebView2 page, served from inside this exe. It installs as
-//! it opens, unless Desktop Buddies is running, when it asks first. The page talks back over IPC with a
-//! few plain words; Rust tells it what happened by calling its functions.
+//! it opens. If Desktop Buddies is open, the NSIS setup says so (it's run with /NOCLOSE) and changes
+//! nothing, and the window asks first. The page talks back over IPC with a few plain words; Rust tells
+//! it what happened by calling its functions.
+//!
+//! A watchdog starts before the window or WebView2 does: if the page hasn't said it's ready within 20
+//! seconds, however WebView2 got stuck, the watchdog runs the fallback itself (the NSIS setup's own
+//! progress window) and the process ends with its code. Who starts the NSIS setup, the window or the
+//! watchdog, is one atomic claim, so it never runs twice.
 use super::inner::{self, Workdir};
 use super::system;
 use crate::{built, cmdline::{Args, Inner}, outcome, progress};
@@ -26,27 +32,16 @@ const READY_WITHIN: Duration = Duration::from_secs(20);
 enum Ev {
     Js(String),
     Ipc(String),
-    /// The setup's exit code, and whether Desktop Buddies was seen running after it said it was done.
+    /// The setup's exit code, and whether Desktop Buddies was seen running after it said it opened it.
     Finished(u32, bool),
-    /// Desktop Buddies started while the page loaded, before anyone said Update: ask first.
+    /// The NSIS setup found Desktop Buddies open and changed nothing: ask first.
     NowRunning,
-    ReadyTimeout,
     Close,
-}
-
-/// How the window ended.
-pub enum Ended {
-    /// The exit code: the NSIS setup's, or this setup's own.
-    Code(u32),
-    /// The window couldn't be shown and nothing was installed: run the NSIS setup passively instead.
-    Fallback,
 }
 
 /// Which way the window starts.
 pub enum Start {
     Install,
-    /// Desktop Buddies is running from where it would be installed: ask first.
-    Ask,
     /// --check: load the page, report, install nothing.
     Check(PathBuf),
 }
@@ -57,6 +52,8 @@ enum Phase {
     Asking,
     Installing,
     Ended(u32),
+    /// The watchdog took the claim: it runs the fallback and ends the process.
+    Elsewhere,
 }
 
 fn serve(req: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
@@ -119,15 +116,25 @@ fn set_look(hwnd: isize, hinstance: isize) {
     }
 }
 
-/// Polls the install folder while the NSIS setup runs, and tells the page how far it's got.
-fn watch(dir: PathBuf, proxy: EventLoopProxy<Ev>, stop: Arc<AtomicBool>) {
+/// Polls the folder the NSIS setup says it's installing to while it runs, and tells the page how far
+/// it's got.
+fn watch(work: Arc<Workdir>, proxy: EventLoopProxy<Ev>, stop: Arc<AtomicBool>) {
     let started = system::now();
     let mut folders: Vec<&str> = built::FILES.iter().map(|(n, _)| n.rsplit_once('/').map_or("", |(d, _)| d)).collect();
     folders.sort();
     folders.dedup();
+    let mut dir: Option<PathBuf> = None;
     while !stop.load(Ordering::Relaxed) {
-        let seen = system::listing(&dir, &folders);
-        let f = progress::fraction(built::FILES, started, |n| seen.get(n).copied());
+        if dir.is_none() {
+            dir = work.report().dir.map(PathBuf::from);
+        }
+        let f = match &dir {
+            Some(dir) => {
+                let seen = system::listing(dir, &folders);
+                progress::fraction(built::FILES, started, |n| seen.get(n).copied())
+            }
+            None => 0.0,
+        };
         if proxy.send_event(Ev::Js(format!("window.setupProgress({f:.3})"))).is_err() {
             return;
         }
@@ -135,59 +142,130 @@ fn watch(dir: PathBuf, proxy: EventLoopProxy<Ev>, stop: Arc<AtomicBool>) {
     }
 }
 
-/// How long after the setup is done Desktop Buddies has to be seen running before the window says
-/// where to open it instead.
+/// How long after the NSIS setup says it opened Desktop Buddies it has to be seen running before the
+/// window says where to open it instead.
 const OPENS_WITHIN: Duration = Duration::from_secs(5);
 
-/// Places the setup and runs it with /S /R, on a thread of its own. `asked`: whether the person said
-/// Update. If they didn't and Desktop Buddies is open anywhere the setup would close it, as the registry
-/// says right before it starts, it doesn't start: the window asks first.
-fn start_install(setup: Option<Arc<Vec<u8>>>, work: Arc<Workdir>, args: &Args, asked: bool, proxy: EventLoopProxy<Ev>) -> std::thread::JoinHandle<()> {
-    let args = Args { silent: true, dir: args.dir.clone(), rest: args.rest.clone(), ..Args::default() };
+/// Whether Desktop Buddies is seen running from the exe in `dir` within OPENS_WITHIN.
+fn seen_starting(dir: PathBuf) -> bool {
+    let dirs = [dir];
+    let t = std::time::Instant::now();
+    loop {
+        if system::running_from(&dirs) {
+            return true;
+        }
+        if t.elapsed() >= OPENS_WITHIN {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// Places the setup and runs it with /S /R, on a thread of its own. `close`: whether the person said
+/// Update. Until they have, it runs with /NOCLOSE too: if Desktop Buddies is open, the NSIS setup
+/// changes nothing and says so, and the window asks.
+fn start_install(setup: Option<Arc<Vec<u8>>>, work: Arc<Workdir>, args: &Args, close: bool, proxy: EventLoopProxy<Ev>) -> std::thread::JoinHandle<()> {
+    let args = args.clone();
     std::thread::spawn(move || {
-        let code = match setup {
+        let stop = Arc::new(AtomicBool::new(false));
+        let watcher = {
+            let (stop, proxy, work) = (stop.clone(), proxy.clone(), work.clone());
+            std::thread::spawn(move || watch(work, proxy, stop))
+        };
+        let code = match &setup {
             None => outcome::BAD_PAYLOAD,
-            Some(setup) => match work.place(&setup) {
-                Err(code) => code,
-                Ok(_) if !asked && system::app_open(&system::app_dirs(args.dir.as_deref())) => {
-                    let _ = proxy.send_event(Ev::NowRunning);
-                    return;
-                }
-                Ok(placed) => {
-                    let dir = system::install_dir(args.dir.as_deref());
-                    let stop = Arc::new(AtomicBool::new(false));
-                    let watcher = {
-                        let (stop, proxy, dir) = (stop.clone(), proxy.clone(), dir.clone());
-                        std::thread::spawn(move || watch(dir, proxy, stop))
-                    };
-                    // /R: the NSIS setup opens the app when it's done, as its own Run would.
-                    let code = placed.run(Inner::Shown, &args).unwrap_or_else(|c| c);
-                    stop.store(true, Ordering::Relaxed);
-                    let _ = watcher.join();
-                    code
-                }
-            },
+            Some(setup) => inner::run_in(&work, setup, Inner::Shown, &args, close),
         };
-        // The NSIS setup doesn't say whether the app opened: see for ourselves.
-        // Where it installed, as the registry now says.
-        let installed = [system::install_dir(args.dir.as_deref())];
-        let opened = code == outcome::DONE && {
-            let t = std::time::Instant::now();
-            loop {
-                if system::running_from(&installed) {
-                    break true;
-                }
-                if t.elapsed() >= OPENS_WITHIN {
-                    break false;
-                }
-                std::thread::sleep(Duration::from_millis(200));
-            }
-        };
+        stop.store(true, Ordering::Relaxed);
+        let _ = watcher.join();
+        if code == outcome::APP_OPEN && !close {
+            let _ = proxy.send_event(Ev::NowRunning);
+            return;
+        }
+        // What the NSIS setup says it did: where it installed, and whether it opened the app. If it did,
+        // the window looks for the app running from there before it says so.
+        let report = work.report();
+        let opened = code == outcome::DONE && report.done && report.launched && report.dir.is_some_and(|d| seen_starting(PathBuf::from(d)));
         let _ = proxy.send_event(Ev::Finished(code, opened));
     })
 }
 
-pub fn run(args: &Args, start: Start) -> Ended {
+/// No window after all: the NSIS setup's own progress window (/P /R), in the same work folder, asking
+/// with Windows' own box if the app is open.
+fn fallback(work: &Workdir, setup: Option<&[u8]>, args: &Args) -> u32 {
+    let code = match setup {
+        Some(setup) => inner::run_asking(work, setup, args),
+        None => outcome::BAD_PAYLOAD,
+    };
+    super::tell(code);
+    code
+}
+
+fn check_failed(file: &std::path::Path, why: &str, payload_note: &str) -> u32 {
+    let _ = std::fs::write(file, format!("{{\"ok\":false,\"why\":{},\"payload\":{}}}\n", json_str(why), json_str(payload_note)));
+    outcome::CANCELLED
+}
+
+/// The window or the watchdog: whoever takes it first starts the NSIS setup (or ends the check), and
+/// the other never does.
+struct Claim(AtomicBool);
+
+impl Claim {
+    fn take(&self) -> bool {
+        !self.0.swap(true, Ordering::SeqCst)
+    }
+}
+
+/// Everything the watchdog and a window that can't be made need to end the run without the window.
+#[derive(Clone)]
+struct Without {
+    claim: Arc<Claim>,
+    work: Arc<Workdir>,
+    setup: Option<Arc<Vec<u8>>>,
+    args: Args,
+    check: Option<PathBuf>,
+    payload_note: String,
+}
+
+impl Without {
+    /// Ends the run without the window, if the claim is still to take: the check fails, or the
+    /// fallback runs. None if the other side has it.
+    fn end(&self, why: &str) -> Option<u32> {
+        if !self.claim.take() {
+            return None;
+        }
+        Some(match &self.check {
+            Some(file) => check_failed(file, why, &self.payload_note),
+            None => fallback(&self.work, self.setup.as_deref().map(Vec::as_slice), &self.args),
+        })
+    }
+
+    /// The window couldn't be made: end here, or, if the watchdog has started the fallback already,
+    /// wait for it to end the process.
+    fn give_up(&self, why: &str) -> u32 {
+        match self.end(why) {
+            Some(code) => code,
+            None => loop {
+                std::thread::park();
+            },
+        }
+    }
+
+    /// Starts the watchdog: if nothing has taken the claim within READY_WITHIN, it ends the run itself,
+    /// takes the work folder away and ends the process with the code.
+    fn watchdog(&self) {
+        let me = self.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(READY_WITHIN);
+            if let Some(code) = me.end("the page never said it was ready") {
+                me.work.close();
+                std::process::exit(code as i32);
+            }
+        });
+    }
+}
+
+pub fn run(args: &Args, start: Start) -> u32 {
     // WebView2's data goes in the work folder and nowhere else, whatever the environment says.
     std::env::remove_var("WEBVIEW2_USER_DATA_FOLDER");
     let setup = inner::read();
@@ -195,16 +273,27 @@ pub fn run(args: &Args, start: Start) -> Ended {
         Ok(_) => "ok".to_string(),
         Err(code) => format!("code {code}"),
     };
+    let check_file = match &start {
+        Start::Check(f) => Some(f.clone()),
+        Start::Install => None,
+    };
     let work = match Workdir::new() {
         Ok(w) => Arc::new(w),
-        Err(code) => return Ended::Code(code),
+        Err(code) => {
+            super::tell(code);
+            return match &check_file {
+                Some(f) => check_failed(f, "the work folder couldn't be made", &payload_note),
+                None => code,
+            };
+        }
     };
+    let setup = setup.ok().map(Arc::new);
+    let without = Without { claim: Arc::new(Claim(AtomicBool::new(false))), work: work.clone(), setup: setup.clone(), args: args.clone(), check: check_file.clone(), payload_note: payload_note.clone() };
+    // Before the window or WebView2: either can hang, and the watchdog has to be running by then.
+    without.watchdog();
+
     let dark = system::dark();
-    let mode = match &start {
-        Start::Install => "install",
-        Start::Ask => "ask",
-        Start::Check(_) => "check",
-    };
+    let mode = if check_file.is_some() { "check" } else { "install" };
     let init = format!(
         "window.SETUP={{version:{},installed:{},dark:{dark},mode:{}}};",
         json_str(built::VERSION),
@@ -228,7 +317,7 @@ pub fn run(args: &Args, start: Start) -> Ended {
         .build(&event_loop)
     {
         Ok(w) => w,
-        Err(_) => return Ended::Fallback,
+        Err(_) => return without.give_up("the window couldn't be made"),
     };
     set_look(window.hwnd(), window.hinstance());
     if let Some(m) = window.primary_monitor() {
@@ -258,26 +347,16 @@ pub fn run(args: &Args, start: Start) -> Ended {
         .build(&window);
     let webview = match webview {
         Ok(w) => w,
-        Err(_) => return Ended::Fallback,
+        Err(_) => {
+            drop(context);
+            drop(window);
+            return without.give_up("WebView2 couldn't be started");
+        }
     };
-
-    {
-        let proxy = proxy.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(READY_WITHIN);
-            let _ = proxy.send_event(Ev::ReadyTimeout);
-        });
-    }
 
     let mut phase = Phase::Loading;
-    let mut ended: Option<Ended> = None;
-    let setup = setup.ok().map(Arc::new);
+    let mut ended: Option<u32> = None;
     let mut installers: Vec<std::thread::JoinHandle<()>> = Vec::new();
-    let check_file = match &start {
-        Start::Check(f) => Some(f.clone()),
-        _ => None,
-    };
-    let wants_ask = matches!(start, Start::Ask);
 
     event_loop.run_return(|event, _, flow| {
         *flow = ControlFlow::Wait;
@@ -305,17 +384,6 @@ pub fn run(args: &Args, start: Start) -> Ended {
                     });
                 }
             }
-            Event::UserEvent(Ev::ReadyTimeout) => {
-                if phase == Phase::Loading {
-                    ended = Some(match &check_file {
-                        Some(f) => {
-                            let _ = std::fs::write(f, format!("{{\"ok\":false,\"why\":\"the page never said it was ready\",\"payload\":{}}}\n", json_str(&payload_note)));
-                            Ended::Code(outcome::CANCELLED)
-                        }
-                        None => Ended::Fallback,
-                    });
-                }
-            }
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => close_asked = true,
             _ => {}
         }
@@ -323,29 +391,28 @@ pub fn run(args: &Args, start: Start) -> Ended {
         if let Some(m) = message {
             let (word, rest) = m.split_once(':').unwrap_or((m.as_str(), ""));
             match word {
-                "ready" if phase == Phase::Loading => {
+                // Too late if the watchdog has taken the claim: it's running the fallback, and ends the
+                // process when that's done. The window stays hidden till then.
+                "ready" if phase == Phase::Loading && without.claim.take() => {
                     if let Some(f) = &check_file {
                         let webview_version = wry::webview_version().unwrap_or_default();
                         let written = std::fs::write(f, format!("{{\"page\":{rest},\"payload\":{},\"webview\":{}}}\n", json_str(&payload_note), json_str(&webview_version)));
                         // A check whose report can't be written hasn't passed.
                         let ok = written.is_ok() && rest.contains("\"ok\":true") && payload_note == "ok";
-                        ended = Some(Ended::Code(if ok { outcome::DONE } else { outcome::CANCELLED }));
+                        ended = Some(if ok { outcome::DONE } else { outcome::CANCELLED });
                     } else {
                         window.set_visible(true);
                         window.set_focus();
-                        if wants_ask {
-                            phase = Phase::Asking;
-                        } else {
-                            phase = Phase::Installing;
-                            installers.push(start_install(setup.clone(), work.clone(), args, false, proxy.clone()));
-                        }
+                        phase = Phase::Installing;
+                        installers.push(start_install(setup.clone(), work.clone(), args, false, proxy.clone()));
                     }
                 }
+                "ready" if phase == Phase::Loading => phase = Phase::Elsewhere,
                 "update" if phase == Phase::Asking => {
                     phase = Phase::Installing;
                     installers.push(start_install(setup.clone(), work.clone(), args, true, proxy.clone()));
                 }
-                "not-now" if phase == Phase::Asking => ended = Some(Ended::Code(outcome::CANCELLED)),
+                "not-now" if phase == Phase::Asking => ended = Some(outcome::CANCELLED),
                 "close" => close_asked = true,
                 "drag" => {
                     let _ = window.drag_window();
@@ -356,10 +423,13 @@ pub fn run(args: &Args, start: Start) -> Ended {
 
         if close_asked {
             match phase {
-                // The NSIS setup can't be stopped halfway under /S: the window stays until it's done.
-                Phase::Installing => {}
-                Phase::Ended(code) => ended = Some(Ended::Code(code)),
-                Phase::Loading | Phase::Asking => ended = Some(Ended::Code(outcome::CANCELLED)),
+                // The NSIS setup can't be stopped halfway under /S: the window stays until it's done. Nor
+                // can the fallback the watchdog runs, which ends the process itself.
+                Phase::Installing | Phase::Elsewhere => {}
+                Phase::Ended(code) => ended = Some(code),
+                // Closed before the page was ready: the claim, so the watchdog never starts the setup.
+                Phase::Loading if !without.claim.take() => phase = Phase::Elsewhere,
+                Phase::Loading | Phase::Asking => ended = Some(outcome::CANCELLED),
             }
         }
         if ended.is_some() {
@@ -373,7 +443,10 @@ pub fn run(args: &Args, start: Start) -> Ended {
     for t in installers {
         let _ = t.join();
     }
-    // The last handle on the work folder goes here, and it's taken away.
+    let code = ended.unwrap_or(outcome::CANCELLED);
+    // Its last use: the work folder is taken away now.
+    without.work.close();
+    drop(without);
     drop(work);
-    ended.unwrap_or(Ended::Code(outcome::CANCELLED))
+    code
 }

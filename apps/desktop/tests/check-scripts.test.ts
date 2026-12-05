@@ -481,8 +481,10 @@ test('installer-check.ps1: every check it promises is made, and none passes by b
     'quoted.old_exit',
     'asked.app_open', 'asked.not_now_shown', 'asked.not_now_exit', 'asked.not_now_kept', 'asked.update_shown', 'asked.update_exit', 'asked.update_closed',
     'asked.update_installed', 'asked.update_opened', 'asked.app_stopped', 'asked.run_value_kept',
-    'by_hand.box_words', 'by_hand.box_ticked', 'by_hand.uninstalled', 'by_hand.files_gone', 'by_hand.data_kept',
-    'fallback.old_exit', 'fallback.exit', 'fallback.no_webview', 'fallback.installed', 'fallback.arp', 'fallback.app_opened', 'fallback.temp_gone',
+    'inner.found', 'inner.needs_quiet', 'inner.app_open', 'inner.app_stopped', 'inner.busy', 'inner.busy_first', 'busy.silent_exit', 'busy.window_says', 'busy.window_exit',
+    'missing_uninstaller.exit', 'missing_uninstaller.arp', 'registry_denied.exit', 'registry_denied.after', 'same.exit', 'same.run_value_kept', 'same.not_opened',
+    'by_hand.no_box', 'by_hand.uninstalled', 'by_hand.files_gone', 'by_hand.data_kept', 'quoted.nothing_ran',
+    'fallback.old_exit', 'fallback.exit', 'fallback.no_webview', 'fallback.no_uninstaller', 'fallback.installed', 'fallback.arp', 'fallback.app_opened', 'fallback.temp_gone',
     'fallback.app_stopped', 'fallback.buddies_kept', 'fallback.run_value_kept',
     'fresh.exit', 'fresh.silent', 'fresh.temp_gone', 'fresh.in_its_folder', 'fresh.nowhere_else', 'fresh.not_opened', 'fresh.start_menu', 'fresh.desktop', 'fresh.arp',
     'fresh.uninstall_exit', 'fresh.uninstalled', 'fresh.files_gone', 'fresh.data_kept',
@@ -531,28 +533,63 @@ test('installer-check.ps1: the window really installs, and with the app open it 
   assert.match(ps, /\$invoke\.Invoke\(\)/);
 });
 
-test('installer-check.ps1: by hand, with the box ticked, the uninstaller keeps the buddies, and says so', () => {
+test('installer-check.ps1: the NSIS setup inside, on its own, gives its own codes: 20, 22, 21, 26, and keeps Start with Windows on /P', () => {
   const ps = body(read('installer-check.ps1'));
-  const english = fs.readFileSync(new URL('../setup/English.nsh', import.meta.url), 'utf8');
-  const words = /LangString deleteAppData \$\{LANG_ENGLISH\} "([^"]+)"/.exec(english)![1];
-  assert.ok(ps.includes(`Expect 'by_hand.box_words' ($null -ne $box -and $words -eq '${words}')`), words);
+  const nsi = fs.readFileSync(new URL('../setup/installer.nsi', import.meta.url), 'utf8');
+  const exits = Object.fromEntries([...nsi.matchAll(/!define EXIT_(\w+) (\d+)/g)].map(m => [m[1], Number(m[2])]));
+  /* taken out of -Setup by the header the setup's own payload.rs reads */
+  assert.match(ps, /\$magic = \[Text\.Encoding\]::ASCII\.GetBytes\('DBSETUP1'\)/);
+  assert.match(fs.readFileSync(new URL('../setup/src/payload.rs', import.meta.url), 'utf8'), /pub const MAGIC: \[u8; 8\] = \*b"DBSETUP1";/);
+  assert.match(ps, /\$code = Run-Waited \$inner '' 'the NSIS setup with no switches'\n\s*Expect 'inner\.needs_quiet' \(\$code -eq (\d+) /);
+  assert.equal(Number(/Expect 'inner\.needs_quiet' \(\$code -eq (\d+)/.exec(ps)![1]), exits.NEEDS_QUIET);
+  assert.match(ps, /\$code = Run-Waited \$inner '\/S \/NOCLOSE' 'the NSIS setup with the app open'\n\s*Expect 'inner\.app_open' \(\$code -eq (\d+) -and -not \$script:appProc\.HasExited -and \[FileTimes\]::Changed\(\$installedExe\) -eq \$exeChanged\)/);
+  assert.equal(Number(/Expect 'inner\.app_open' \(\$code -eq (\d+)/.exec(ps)![1]), exits.APP_OPEN);
+  /* two at once: the first seen holding the lock, then the second run */
+  const lock = /\$lockName = 'Local\\([\w.-]+)\.setup'/.exec(ps)![1];
+  const conf = JSON.parse(fs.readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8'));
+  assert.equal(lock, conf.identifier);
+  assert.ok(nsi.includes('w "Local\\${BUNDLEID}.setup"'), 'the template names the same lock');
+  assert.match(ps, /\$held = Wait-For 'the first to take its lock' \{ Lock-Held \} 30\n\s*\$code = Run-Waited \$inner '\/S' 'a second NSIS setup at once'/);
+  for (const [name, code] of [['inner.busy', 'BUSY'], ['busy.silent_exit', 'BUSY'], ['busy.window_exit', 'BUSY'], ['registry_denied.exit', 'REGISTRY']] as const) {
+    const m = new RegExp(`Expect '${name.replace('.', '\\.')}' \\([^\\n]*?-eq (\\d+)`).exec(ps);
+    assert.equal(Number(m?.[1]), exits[code], name);
+  }
+  assert.match(ps, /\$mine = \[System\.Threading\.Mutex\]::new\(\$false, \$lockName\)/);
+  /* the window says it in the words the page has for it */
+  assert.match(fs.readFileSync(new URL('../setup/ui/words.ts', import.meta.url), 'utf8'), /case 'busy': return \{ title: 'Another setup is running'/);
+  /* a missing registered uninstaller doesn't hold it up; the deny entry goes on, the setup runs, and it comes off */
+  assert.match(ps, /\$ran = Run-Watched '\/S' 'the setup over a missing uninstaller' 90/);
+  assert.match(ps, /Set-Deny \$true\n\s*\$code = Run-Waited \$Setup '\/S' 'the setup with Installed apps'' entry read-only'\n\s*Set-Deny \$false/);
+  assert.match(ps, /RegistryAccessRule\(\[Security\.Principal\.WindowsIdentity\]::GetCurrent\(\)\.User, \[System\.Security\.AccessControl\.RegistryRights\]::SetValue, \[System\.Security\.AccessControl\.AccessControlType\]::Deny\)/);
+  assert.match(ps, /Tidy 'registry-deny' \{ if \(\$owned -and \$denied\) \{ Set-Deny \$false;/);
+  /* /P over itself: a PASS, not a note */
+  assert.match(ps, /\$ran = Run-Watched '\/P' 'the setup with \/P over itself' 180\n[\s\S]*?Expect 'same\.run_value_kept' \(\(Run-Value\) -eq \$runValue\)/);
+  assert.match(ps, /\} catch \{\n\s*Expect 'inner\.error' \$false \(Error-Line \$_\)\n\s*\} finally \{/);
+});
+
+test('installer-check.ps1: by hand, the uninstaller shows no box, and keeps the buddies', () => {
+  const ps = body(read('installer-check.ps1'));
   assert.match(ps, /\[void\]\(Run-Waited \$uninstaller '' 'the uninstaller as it starts'\)/);
   /* it reruns itself from %TEMP%: its window is any new process's dialog titled as the uninstaller, not the started PID's */
   assert.match(ps, /\[Dialogs\]::Tops\('#32770'\) \| Where-Object \{ \$unBefore -notcontains \[Dialogs\]::Pid\(\$_\) -and \[Dialogs\]::Text\(\$_\) -like "\*\$product\*Uninstall\*" \}/);
-  assert.match(ps, /\[Dialogs\]::Tick\(\$box\)\n\s*Expect 'by_hand\.box_ticked' \(\[Dialogs\]::Ticked\(\$box\)\)/);
+  /* the boxes are counted once its page is up */
+  const wait = ps.indexOf("[void](Wait-For 'its Uninstall button'");
+  const boxes = ps.indexOf("$boxes = @([Dialogs]::Kids($unTop) | Where-Object { [Dialogs]::IsBox($_) })");
+  assert.ok(wait > 0 && wait < boxes, `${wait} ${boxes}`);
+  assert.match(ps, /Expect 'by_hand\.no_box' \(\$boxes\.Count -eq 0\)/);
+  assert.ok(!/\[Dialogs\]::Tick\(/.test(ps), 'nothing to tick');
   assert.match(ps, /if \(-not \[Dialogs\]::Command\(\$unTop, \$next\)\) \{ throw 'Uninstall could not be pressed' \}/);
   assert.match(read('installer-check.ps1'), /public static bool Command\(IntPtr top, IntPtr button\) \{ return PostMessageW\(top, 0x0111, \(IntPtr\)GetDlgCtrlID\(button\), button\); \}/);
   assert.match(ps, /\$beforeHand = Snapshot \$userData/);
-  assert.match(ps, /Expect 'by_hand\.data_kept' \(\(Snapshot \$userData\) -eq \$beforeHand\)/);
+  assert.match(ps, /Expect 'by_hand\.data_kept' \(\(Snapshot \$userData\) -eq \$beforeHand -and \$beforeHand\)/);
 });
 
-test('installer-check.ps1: a /P inside a quoted argument still runs passively, with no wizard page, over the last release and over itself', () => {
+test('installer-check.ps1: lines the setup doesn\'t take are refused with 14, before anything runs', () => {
   const ps = body(read('installer-check.ps1'));
-  /* the two lines the round 2 reviews named, each with its own four checks */
-  assert.ok(ps.includes(`@(@{ name = 'over_old'; line = '/ARGS "C:/Pictures"' }, @{ name = 'over_itself'; line = '/ARGS "example /P"' })`));
-  for (const what of ['exit', 'no_wizard', 'installed', 'not_opened']) assert.ok(ps.includes(`Expect "quoted.$($case.name)_${what}"`), what);
-  assert.match(ps, /\$ran = Run-Watched \$case\.line "the setup with \$\(\$case\.line\)" 180/);
-  assert.match(ps, /Expect "quoted\.\$\(\$case\.name\)_no_wizard" \(-not \$ran\.wizard\)/);
+  for (const line of [`line = '/ARGS "C:/Pictures"'`, `line = '/ARGS "example /P"'`, `line = '/UPDATE'`, `line = '/S /UPDATE'`, `line = 'junk /S'`, `line = '/s'`, `line = '/S /P'`,
+    'line = "/S $([char]0xD800)"']) assert.ok(ps.includes(line), line);
+  assert.match(ps, /\$ran = Run-Watched \$case\.line "the setup with the \$\(\$case\.name\) line" 60\n\s*Expect "quoted\.\$\(\$case\.name\)_refused" \(\$ran\.code -eq 14 -and \$ran\.windows -eq 0 -and -not \$ran\.wizard\)/);
+  assert.match(ps, /Expect 'quoted\.nothing_ran' \(\[FileTimes\]::Changed\(\$installedExe\) -eq \$oldChanged -and \(New-Temps \$temps\)\.Count -eq 0/);
   /* a dialog of the setup's process tree with its wizard button enabled for 5 s is a page waiting for a click: stopped by PID and said */
   assert.match(ps, /if \(\$next -ne \[IntPtr\]::Zero -and \[Dialogs\]::Enabled\(\$next\)\)/);
   assert.match(ps, /elseif \(\$waiting\.Elapsed\.TotalSeconds -gt 5\) \{ \$wizard = \$dialog; Stop-Tree \$script:setupProc\.Id; break \}/);
@@ -589,7 +626,10 @@ test('installer-check.ps1: without WebView2, over the last release, the setup ru
   /* an uninstaller's page left open stops the run, said as such */
   assert.match(ps, /elseif \(\$since\.Elapsed\.TotalSeconds -gt 20\) \{ throw "\$what left an uninstaller's window open for 20 s/);
   assert.match(ps, /Expect 'fallback\.buddies_kept' \(\(Buddies \(Snapshot \$userData\)\) -eq \(Buddies \$beforeFallback\) -and \(Buddies \$beforeFallback\)\)/);
-  assert.match(ps, /if \(\[version\]\$OldVersion -lt \[version\]\$Version\) \{\n\s*Expect 'fallback\.run_value_kept'/);
+  /* the same version or not: the NSIS setup never runs an uninstaller, so Start with Windows stays */
+  assert.match(ps, /Expect 'fallback\.no_uninstaller' \(-not \$ran\.uninstaller\)/);
+  assert.match(ps, /Expect 'fallback\.run_value_kept' \(\(Run-Value\) -eq \$runValue\)/);
+  assert.ok(!/Note "fallback, the same version/.test(ps), 'a PASS, not a note');
 });
 
 test('installer-check.ps1: the exe is named only by -Exe, so no log line carries its name', () => {

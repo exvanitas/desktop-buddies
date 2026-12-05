@@ -1,5 +1,7 @@
-//! What the setup reads from Windows: the light or dark setting, where Desktop Buddies is installed and
-//! whether it's running, and how far the files in its folder have got. All of it is only read.
+//! What the setup reads from Windows: the light or dark setting, the version installed, for the
+//! window's words, whether Desktop Buddies is running from where the NSIS setup said it installed it,
+//! and how far the files in that folder have got. All of it is only read. Whether the app is open, and
+//! closing it, is the NSIS setup's alone.
 use super::folder;
 use crate::progress::Seen;
 use std::collections::HashMap;
@@ -57,78 +59,25 @@ pub fn dark() -> bool {
     reg_dword(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme") == Some(0)
 }
 
-/// The folder the last install wrote down, which the NSIS setup installs into again without /D=.
-pub fn last_install_dir() -> Option<String> {
-    reg_string(HKEY_CURRENT_USER, &format!(r"Software\exvanitas\{PRODUCT}"), None)
-}
-
 /// The version Installed apps lists, if it's installed.
 pub fn installed_version() -> Option<String> {
     reg_string(HKEY_CURRENT_USER, &format!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{PRODUCT}"), Some("DisplayVersion"))
 }
 
-pub fn local_app_data() -> String {
-    std::env::var("LOCALAPPDATA").unwrap_or_default()
-}
-
-/// The installed version's own uninstaller's folder, as Installed apps keeps it: the setup inside runs
-/// it, and it closes the app in its folder.
-fn uninstaller_dir() -> Option<PathBuf> {
-    let line = reg_string(HKEY_CURRENT_USER, &format!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{PRODUCT}"), Some("UninstallString"))?;
-    let line = line.trim();
-    let exe = match line.strip_prefix('"') {
-        Some(q) => &q[..q.find('"')?],
-        None => line.split(' ').next()?,
-    };
-    PathBuf::from(exe).parent().map(Path::to_path_buf)
-}
-
-/// Every folder whose Desktop Buddies the setup inside may close, read now, as it reads them when it
-/// starts: `/D=`'s, the one the last install wrote down, the installed uninstaller's, and the default.
-pub fn app_dirs(d: Option<&str>) -> Vec<PathBuf> {
-    let mut dirs: Vec<PathBuf> = Vec::new();
-    dirs.extend(d.map(PathBuf::from));
-    dirs.extend(last_install_dir().filter(|s| !s.is_empty()).map(PathBuf::from));
-    dirs.extend(uninstaller_dir());
-    dirs.push(PathBuf::from(crate::progress::install_dir(None, None, &local_app_data())));
-    dirs
-}
-
-/// Where the setup inside installs this time, read now: see progress::install_dir.
-pub fn install_dir(d: Option<&str>) -> PathBuf {
-    PathBuf::from(crate::progress::install_dir(d, last_install_dir().as_deref(), &local_app_data()))
-}
-
-/// Whether Desktop Buddies is open, as the setup inside could close it: any process named
-/// desktop-buddies.exe at all, or any process, whatever its name, whose image is the very file (by
-/// identity: volume and file id, so a hard link, short name or other path is the same) of the exe in
-/// one of `dirs`.
-pub fn app_open(dirs: &[PathBuf]) -> bool {
-    any_process(dirs, true)
-}
-
 /// Whether a process is running from the exe in one of `dirs`, by identity only.
+/// (Used only to say "Opening Desktop Buddies" once the NSIS setup says it opened it.)
 pub fn running_from(dirs: &[PathBuf]) -> bool {
-    any_process(dirs, false)
-}
-
-fn any_process(dirs: &[PathBuf], by_name: bool) -> bool {
     let wants: Vec<folder::FileId> = dirs.iter().filter_map(|d| folder::file_id(&d.join(EXE))).collect();
-    if wants.is_empty() && !by_name {
+    if wants.is_empty() {
         return false;
     }
-    let exe = EXE.to_lowercase();
     unsafe {
-        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return by_name };
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return false };
         let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
         let mut found = false;
         let mut ok = Process32FirstW(snap, &mut entry).is_ok();
         while ok && !found {
-            let end = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
-            let listed = String::from_utf16_lossy(&entry.szExeFile[..end]).to_lowercase();
-            if by_name && listed == exe {
-                found = true;
-            } else if !wants.is_empty() && entry.th32ProcessID > 4 {
+            if entry.th32ProcessID > 4 {
                 if let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, entry.th32ProcessID) {
                     let mut buf = [0u16; 1024];
                     let mut len = buf.len() as u32;

@@ -1,6 +1,6 @@
 //! Folders and files by handle: a folder only this user can open, held so it can't be renamed or taken
-//! away, the path Windows resolves for an open file, a file's identity, and a folder taken away again,
-//! at the next restart if it must be, and written down if it can't be.
+//! away, the path Windows resolves for an open file, a file's identity, and a folder this run made and
+//! held taken away again, at the next restart if it must be, and written down if it can't be.
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
@@ -15,7 +15,7 @@ use windows::Win32::Security::{
     SE_DACL_PROTECTED, TOKEN_QUERY, TOKEN_USER,
 };
 use windows::Win32::Storage::FileSystem::{
-    CreateDirectoryW, CreateFileW, FileIdInfo, GetFileInformationByHandle, GetFileInformationByHandleEx, GetFinalPathNameByHandleW, MoveFileExW,
+    CreateDirectoryW, CreateFileW, FileDispositionInfo, FileIdInfo, SetFileInformationByHandle, DELETE, FILE_DISPOSITION_INFO, GetFileInformationByHandle, GetFileInformationByHandleEx, GetFinalPathNameByHandleW, MoveFileExW,
     BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
     FILE_ID_INFO, FILE_LIST_DIRECTORY, GETFINALPATHNAMEBYHANDLE_FLAGS, FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE,
     MOVEFILE_DELAY_UNTIL_REBOOT, OPEN_EXISTING, READ_CONTROL, VOLUME_NAME_DOS,
@@ -83,7 +83,9 @@ pub struct Held {
 /// nothing taken from the folder it's in. Then opens it, not following a link, and checks that what it
 /// opened is that folder: a folder, not a link, owned by this user, with exactly the two entries it was
 /// made with. If it was made but fails that (a drive that can't keep the entries, say, or a path that
-/// no longer leads to it), it's taken away again, or written down if it can't be.
+/// no longer leads to it), nothing is deleted by its name, which may lead somewhere else by now: only
+/// the very folder it opened and checked, by its handle, and only if it's empty. Anything else is
+/// written down as left.
 pub fn make_private(path: &Path) -> Made {
     let Some(user) = User::of_this_process() else { return Made::Failed };
     let Some(sid) = user.sid_string() else { return Made::Failed };
@@ -104,23 +106,33 @@ pub fn make_private(path: &Path) -> Made {
         Err(_) => return Made::Failed,
     }
     match hold(path, &user) {
-        Some(h) => Made::Held(h),
-        None => {
-            take_away(path);
+        Ok(h) => Made::Held(h),
+        Err(checked) => {
+            if !checked.is_some_and(|h| remove_if_empty(&h)) {
+                log(&format!("made {} but couldn't hold it as this run's own, so left it there", path.display()));
+            }
             Made::Failed
         }
     }
 }
 
+/// Deletes the folder open as `h` if it's empty, by that handle: Windows refuses a folder with
+/// anything in it, and the name it's at now doesn't matter. It goes when the handle closes.
+fn remove_if_empty(h: &OwnedHandle) -> bool {
+    let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+    unsafe { SetFileInformationByHandle(raw(h), FileDispositionInfo, (&info as *const FILE_DISPOSITION_INFO).cast(), std::mem::size_of::<FILE_DISPOSITION_INFO>() as u32) }.is_ok()
+}
+
 /// Opens a folder this run made, without letting anyone rename or remove it while it's open, and
 /// checks it's the one: a real folder, owned by `user`, its entries protected from its parent's and
-/// exactly the two it was made with.
-fn hold(path: &Path, user: &User) -> Option<Held> {
+/// exactly the two it was made with. Err: not held, with the handle if what it opened passed those
+/// checks (it's that folder, and may be deleted by it), None if it didn't, or couldn't be opened.
+fn hold(path: &Path, user: &User) -> Result<Held, Option<OwnedHandle>> {
     let wide = wide_path(path);
     let h = unsafe {
         CreateFileW(
             PCWSTR(wide.as_ptr()),
-            FILE_LIST_DIRECTORY.0 | FILE_TRAVERSE.0 | FILE_READ_ATTRIBUTES.0 | READ_CONTROL.0,
+            FILE_LIST_DIRECTORY.0 | FILE_TRAVERSE.0 | FILE_READ_ATTRIBUTES.0 | READ_CONTROL.0 | DELETE.0,
             FILE_SHARE_READ | FILE_SHARE_WRITE,
             None,
             OPEN_EXISTING,
@@ -128,12 +140,12 @@ fn hold(path: &Path, user: &User) -> Option<Held> {
             None,
         )
     }
-    .ok()?;
+    .map_err(|_| None)?;
     let handle = unsafe { OwnedHandle::from_raw_handle(h.0) };
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
-    unsafe { GetFileInformationByHandle(raw(&handle), &mut info) }.ok()?;
+    unsafe { GetFileInformationByHandle(raw(&handle), &mut info) }.map_err(|_| None)?;
     if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 == 0 || info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
-        return None;
+        return Err(None);
     }
     unsafe {
         let mut owner = PSID::default();
@@ -141,7 +153,7 @@ fn hold(path: &Path, user: &User) -> Option<Held> {
         let mut sd = PSECURITY_DESCRIPTOR::default();
         let got = GetSecurityInfo(raw(&handle), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, Some(&mut owner), None, Some(&mut dacl), None, Some(&mut sd));
         if got.is_err() {
-            return None;
+            return Err(None);
         }
         let mut control = 0u16;
         let mut revision = 0u32;
@@ -151,11 +163,13 @@ fn hold(path: &Path, user: &User) -> Option<Held> {
             && only_ours(dacl, user.sid());
         let _ = LocalFree(Some(HLOCAL(sd.0)));
         if !ours {
-            return None;
+            return Err(None);
         }
     }
-    let path = final_path(&handle)?;
-    Some(Held { path, _handle: handle })
+    match final_path(&handle) {
+        Some(path) => Ok(Held { path, _handle: handle }),
+        None => Err(Some(handle)),
+    }
 }
 
 /// The entries `make_private` gave: two, each letting in one of this user and SYSTEM (once each) to
@@ -252,7 +266,7 @@ pub fn file_id(path: &Path) -> Option<FileId> {
     ok.then_some(FileId { volume: info.VolumeSerialNumber, id: info.FileId.Identifier })
 }
 
-/// Takes a folder this run made away, with all in it, not following links. WebView2 and an antivirus
+/// Takes a folder this run made and held away, once it's let go, with all in it, not following links. WebView2 and an antivirus
 /// scan can hold files a moment after they're done with, so it tries for ten seconds; what's left then
 /// is set to go at the next restart, if Windows lets this user ask, and written down either way.
 pub fn take_away(dir: &Path) {

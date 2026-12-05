@@ -19,13 +19,16 @@ and 7-Zip opens a private copy of those bytes to check they hold the zip's files
 nothing else but NSIS's own named files; the plugins among those must be the NSIS toolset's own
 (--nsis), byte for byte. Those same bytes are the ones that ship.
 
-Its uninstaller never deletes the buddies: apps/desktop/setup/hooks.nsh, Tauri's own hook file, has
-Installed apps run it past its confirm page and its "Delete the application data" box, and has it
-leave %APPDATA% alone even when that box is ticked by hand. apps/desktop/setup/English.nsh, Tauri's
-customLanguageFiles, words that box for what it now does: "Your buddies and settings are kept either
-way". It's the bundler's own English.nsh but that line, checked against the copy in --tauri itself.
-The script the bundler wrote for this build (installer.nsi) is read too: it must include hooks.nsh,
-and its uninstall section must run the hook before anything in it reads that box or deletes app data.
+The NSIS script is ours: apps/desktop/setup/installer.nsi, Tauri's template setting, cut down from
+tauri-bundler 2.10.4's own template, which the bundler renders with the files, the shortcuts and the
+WebView2 step as it renders its own. It installs in place with /S or /P only, never runs a registered
+uninstaller, checks each step it needs, and its uninstaller has no "delete app data" box and nothing
+that deletes the buddies. The Tauri CLI that runs must carry the template ours was cut from, byte for
+byte (its SHA-256 is pinned here), so a Tauri update stops the build until someone has compared the
+new template with ours. Our template is read before the build, and the script the bundler rendered
+from it after (with the utils.nsh beside it): nothing in its uninstaller may name the data folders or
+delete a folder with all in it, and nothing in its installer may start a program but WebView2's
+installer and, with /R, the app.
 
 Then the setup window goes round it (apps/desktop/setup): cargo builds it with the NSIS setup's SHA-256
 and length, the release's file list and the window's page (--setup-ui, from vite.setup.config.ts)
@@ -64,15 +67,16 @@ import zipfile
 DESKTOP = pathlib.Path(__file__).resolve().parent.parent
 TAURI_DIR = DESKTOP / "src-tauri"
 SETUP_DIR = DESKTOP / "setup"
-HOOKS = SETUP_DIR / "hooks.nsh"
 RUMI = SETUP_DIR / "rumi.json"
-# The setup's English messages: the bundler's own, but the uninstaller's box, which deletes nothing now.
-# Everything after its comments must be tauri-bundler 2.10.4's English.nsh with that one line put back,
-# and that file must be in the Tauri CLI that builds it (it's built into the CLI as it is).
-ENGLISH = SETUP_DIR / "English.nsh"
-ENGLISH_PIN = {"sha256": "e663ba48d3c4248d77d447766d935d5ad0e9122bb452e2ee75ddf9b59975f141", "bytes": 2901}
-ENGLISH_LINE = b'LangString deleteAppData ${LANG_ENGLISH} "Delete the application data"\n'
-ENGLISH_OURS = b'LangString deleteAppData ${LANG_ENGLISH} "Your buddies and settings are kept either way"\n'
+# Our NSIS script, Tauri's bundle.windows.nsis.template, and the bundler's own template it was cut from:
+# tauri-bundler 2.10.4's installer.nsi, which the Tauri CLI that builds must carry, byte for byte (it's
+# built into the CLI as it is). A Tauri with another template stops the build: compare the new one with
+# ours, take over what matters, then pin it here and in our template's header.
+TEMPLATE = SETUP_DIR / "installer.nsi"
+UPSTREAM = {"sha256": "d00089d3b1a2c4a30d7b6e098079100cb8f25e980f84d4515aca4597b95e967d", "bytes": 34027}
+UPSTREAM_START = b"Unicode true\nManifestDPIAware true\n"
+# The first line of ours, which the script the bundler rendered must start with too.
+TEMPLATE_FIRST = "; Desktop Buddies' own NSIS script."
 SETUP_TARGET = "x86_64-pc-windows-msvc"
 # The NSIS setup goes after the setup window behind this: the magic and its length, little-endian.
 MAGIC = b"DBSETUP1"
@@ -193,35 +197,24 @@ def stage_files(want, stage):
         (files / name).parent.mkdir(parents=True, exist_ok=True)
         (files / name).write_bytes(data)
     tops = sorted({name.split("/")[0] for name in want if name != EXE_NAME})
-    nsis = {**BUNDLE["windows"]["nsis"], "installerHooks": rel(HOOKS), "customLanguageFiles": {"English": rel(ENGLISH)}}
+    nsis = {**BUNDLE["windows"]["nsis"], "template": rel(TEMPLATE)}
     return {"bundle": {**BUNDLE, "windows": {"nsis": nsis}, "resources": {rel(files / t): t for t in tops}}}
 
 
-def bundler_english(english):
-    """English.nsh as the bundler has it: our file without its leading comments, the one line put back."""
-    lines = english.splitlines(keepends=True)
-    while lines and lines[0].startswith(b";"):
-        lines.pop(0)
-    body = b"".join(lines)
-    if body.count(ENGLISH_OURS) != 1:
-        return None
-    return body.replace(ENGLISH_OURS, ENGLISH_LINE)
-
-
-def check_english(tauri):
-    """English.nsh is the pinned bundler's, but the one line, and this Tauri CLI has that bundler's."""
-    theirs = bundler_english(ENGLISH.read_bytes())
-    if theirs is None:
-        stop("English.nsh has no reworded deleteAppData line, or it twice")
-    if len(theirs) != ENGLISH_PIN["bytes"] or sha256(theirs) != ENGLISH_PIN["sha256"]:
-        stop("English.nsh, but its deleteAppData line, isn't tauri-bundler 2.10.4's English.nsh")
+def check_cli(tauri):
+    """The Tauri CLI that builds carries the template ours was cut from, byte for byte."""
     path = shutil.which(tauri) or tauri
     try:
         cli = pathlib.Path(path).read_bytes()
     except OSError as e:
         stop(f"couldn't read the Tauri CLI at {path}: {e}")
-    if theirs not in cli:
-        stop(f"{path} has another bundler's English.nsh: take English.nsh from its bundler, reword deleteAppData again, and pin it here")
+    at = cli.find(UPSTREAM_START)
+    while at >= 0:
+        if sha256(cli[at:at + UPSTREAM["bytes"]]) == UPSTREAM["sha256"]:
+            return
+        at = cli.find(UPSTREAM_START, at + 1)
+    stop(f"{path} carries another NSIS template than tauri-bundler 2.10.4's, which apps/desktop/setup/installer.nsi was cut from: "
+         "compare the new template with ours, take over what matters, then pin its SHA-256 in installer.py and in ours")
 
 
 def build(o, stage, exe, cfg):
@@ -299,7 +292,7 @@ def check_own(opened_files, root):
     """What's wrong with NSIS's own files in the installer: each plugin and the wizard's picture, where
     7-Zip shows it beside the install folder or in it, must be the NSIS toolset's own file, byte for byte.
     The script and the uninstaller are made by makensis for this build, so there's no file of the
-    toolset's to hold them to: the script is checked as installer.nsi instead (check_script)."""
+    toolset's to hold them to: the script is checked as installer.nsi instead (check_rendered)."""
     files, inside = opened_files
     out = []
     for path, data in sorted(files.items()):
@@ -317,112 +310,88 @@ def check_own(opened_files, root):
     return out
 
 
-def uninstall_section(script):
-    """installer.nsi's Section Uninstall, line by line, without the comments, or None."""
-    lines = [line.split(";", 1)[0].strip() for line in script.splitlines()]
-    starts = [i for i, line in enumerate(lines) if re.fullmatch(r"Section\s+Uninstall", line, re.I)]
-    if len(starts) != 1:
-        return None
-    end = next((i for i in range(starts[0] + 1, len(lines)) if re.fullmatch(r"SectionEnd", lines[i], re.I)), None)
-    return None if end is None else [line for line in lines[starts[0] + 1:end] if line]
+def nsis_blocks(text):
+    """An NSIS script's sections, functions and macros: (kind, name, code lines), comments and blank
+    lines left out, and what's outside them as ("top", "", lines)."""
+    out, top, cur = [], [], None
+    for raw in text.splitlines():
+        line = raw.strip().lstrip("﻿")
+        if not line or line.startswith((";", "#")):
+            continue
+        if cur is None:
+            m = re.match(r"(?i)(Section|Function|!macro)\s+(.*)$", line)
+            if m:
+                words = [w for w in m.group(2).split() if not w.startswith("/")]
+                cur = (m.group(1).lower().lstrip("!"), words[0].strip('"') if words else "", [])
+            else:
+                top.append(line)
+            continue
+        if re.fullmatch(r"(?i)SectionEnd|FunctionEnd|!macroend", line):
+            out.append(cur)
+            cur = None
+        else:
+            cur[2].append(line)
+    if cur is not None:
+        out.append(cur)
+    return out + [("top", "", top)]
 
 
-def check_script(nsi, hooks):
-    """What's wrong with the NSIS script the bundler wrote for this build: it must include hooks.nsh, and
-    its uninstall section must start with the pre-uninstall hook, before anything reads the box's state
-    or deletes app data. A Tauri that moves the hook, or drops it, stops the build here."""
+def uninstaller(kind, name):
+    """Whether a section or function is the uninstaller's, as NSIS tells: Uninstall, or un. before its name."""
+    return kind in ("section", "function") and (name.lower() == "uninstall" or name.lower().startswith("un."))
+
+
+def reached(blocks, macros):
+    """The code lines of these blocks, and of every macro they insert, from `macros`, in turn."""
+    lines, seen, todo = [], set(), [line for _, _, code in blocks for line in code]
+    while todo:
+        line = todo.pop(0)
+        lines.append(line)
+        m = re.match(r"(?i)!insertmacro\s+(\S+)", line)
+        if m and m.group(1) in macros and m.group(1) not in seen:
+            seen.add(m.group(1))
+            todo += macros[m.group(1)]
+    return lines
+
+
+# Nothing the uninstaller runs may name the data folders, or any other folder of the user's, or delete a
+# folder with all in it.
+DATA = re.compile(r"\$(APPDATA|LOCALAPPDATA|PROFILE|DOCUMENTS)\b|\$%[^%]*%|\bRMDir\s+/r\b|DeleteAppData", re.I)
+# What starts a program. The installer may start WebView2's installer, this way, and the app, with /R.
+STARTS = re.compile(r"^(Exec|ExecWait|ExecShell|ExecShellWait|UnRegDLL|RegDLL)\b|nsExec::|ExecDos::|ExecCmd::|ShellExecute|CreateProcess|WinExec|RunAsUser", re.I)
+STARTS_OK = {"ExecWait '\"$6\" ${WEBVIEW2INSTALLERARGS} /install' $1", 'nsis_tauri_utils::RunAsUser "$INSTDIR\\${MAINBINARYNAME}.exe" ""'}
+
+
+def check_template(script, utils=""):
+    """What's wrong with our NSIS script, as written or as the bundler rendered it (with the utils.nsh
+    the bundler writes beside it, whose macros it inserts): its uninstaller's code, with every macro it
+    inserts, names no data folder and deletes no folder with all in it; its installer's starts no
+    program but WebView2's installer and the app, so never a registered uninstaller."""
+    if not script.lstrip("﻿").startswith(TEMPLATE_FIRST):
+        return [f"it isn't ours: it doesn't start with {TEMPLATE_FIRST!r}"]
+    blocks = nsis_blocks(script)
+    macros = {name: code for kind, name, code in nsis_blocks(utils) + blocks if kind == "macro"}
+    un = [b for b in blocks if uninstaller(b[0], b[1])]
+    install = [b for b in blocks if b[0] in ("section", "function") and not uninstaller(b[0], b[1])]
+    out = []
+    if not any(b[0] == "section" and b[1].lower() == "uninstall" for b in un):
+        out.append("it has no uninstall section")
+    if not any(b[0] == "section" and b[1].lower() == "install" for b in install):
+        out.append("it has no install section")
+    out += [f"its uninstaller names a data folder or deletes a folder whole: {line}" for line in reached(un, macros) if DATA.search(line)]
+    out += [f"its uninstaller starts a program: {line}" for line in reached(un, macros) if STARTS.search(line)]
+    out += [f"its installer starts a program it shouldn't: {line}" for line in reached(install, macros) if STARTS.search(line) and line not in STARTS_OK]
+    return out
+
+
+def check_rendered(nsi):
+    """check_template on the script the bundler rendered for this build, with the utils.nsh beside it."""
     try:
         script = nsi.read_text("utf-8-sig")
+        utils = (nsi.parent / "utils.nsh").read_text("utf-8-sig") if (nsi.parent / "utils.nsh").is_file() else ""
     except (OSError, UnicodeDecodeError) as e:
         return [f"couldn't read the bundler's script {nsi.name}: {e}"]
-    out = []
-    includes = [m.group(1) for m in re.finditer(r'(?im)^\s*!include\s+"([^"]+)"', script)]
-    if not any(pathlib.Path(p).name == hooks.name and pathlib.Path(p).is_file() and pathlib.Path(p).samefile(hooks) for p in includes):
-        out.append(f"it doesn't include {hooks.name}")
-    section = uninstall_section(script)
-    if section is None:
-        return out + ["it has no one Section Uninstall"]
-    hook = "!insertmacro NSIS_HOOK_PREUNINSTALL"
-    at = [i for i, line in enumerate(section) if line == hook]
-    if len(at) != 1:
-        return out + [f"its uninstall section runs the pre-uninstall hook {len(at)} times, not once"]
-    before = [line for line in section[:at[0]] if line != "!ifmacrodef NSIS_HOOK_PREUNINSTALL"]
-    if before:
-        out.append(f"its uninstall section does something before the pre-uninstall hook: {before[0]}")
-    risky = re.compile(r"DeleteAppDataCheckboxState|\$(APPDATA|LOCALAPPDATA)\b", re.I)
-    first_risky = next((i for i, line in enumerate(section) if risky.search(line)), None)
-    if first_risky is None:
-        out.append("its uninstall section never reads the box's state: the template has changed, look again")
-    elif first_risky < at[0]:
-        out.append(f"its uninstall section reads the box or app data before the hook: {section[first_risky]}")
-    sets = [line for line in section[at[0] + 1:] if re.search(r"(StrCpy|SendMessage|Pop|IntOp)\b.*\$DeleteAppDataCheckboxState", line, re.I) and not line.startswith("${")]
-    if sets:
-        out.append(f"its uninstall section sets the box's state after the hook: {sets[0]}")
-    return out
-
-
-def compiled(nsi, root):
-    """makensis's own log of installer.nsi compiled again, as the bundler compiles it (the toolset's
-    makensis.exe, in the script's folder, UTF-8, no NSISDIR), at -V4, with LogicLib's own lines shown:
-    each instruction as it goes in, with includes read in, !if and !ifmacrodef worked out and macros
-    put in place. (Its preprocess-only mode can't be used: it refuses every plugin call.) The copy goes
-    to a folder of its own, with fast compression, and is thrown away: only its log is kept. Returns
-    (log, None), or (None, what went wrong)."""
-    exe = root / "makensis.exe"
-    env = {k: v for k, v in os.environ.items() if k.upper() not in ("NSISDIR", "NSISCONFDIR")}
-    out = pathlib.Path(tempfile.mkdtemp(prefix=".hook-check-"))
-    try:
-        # -X before the script runs before it, and after it, after it: the OutFile here wins
-        cmd = [str(exe), "-INPUTCHARSET", "UTF8", "-OUTPUTCHARSET", "UTF8", "-V4",
-               "-X!define LOGICLIB_VERBOSITY 4", "-XSetCompressor /FINAL zlib", nsi.name, f'-XOutFile "{out / "check.exe"}"']
-        r = subprocess.run(cmd, cwd=nsi.parent, env=env, capture_output=True, timeout=900)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        return None, f"couldn't run {exe}: {e}"
-    finally:
-        shutil.rmtree(out, ignore_errors=True)
-    log = r.stdout.decode("utf-8", "replace")
-    if r.returncode != 0:
-        said = (log + r.stderr.decode("utf-8", "replace")).strip().splitlines()[-3:]
-        return None, f"makensis failed ({r.returncode}): {' / '.join(said)}"
-    return log, None
-
-
-BOX = "$DeleteAppDataCheckboxState"
-# How the -V4 log shows an instruction that writes the box: its first argument (StrCpy, Pop:, IntOp:,
-# Exch(, Read...) or SendMessage's result. Comparisons and Push only read it.
-WRITES = re.compile(r"^(?!(IntCmp|IntCmpU|StrCmp|StrCmpS|Push|DetailPrint|MessageBox)\b)\w+(:\s*|\(|\s+)\$DeleteAppDataCheckboxState\b"
-                    r"|^SendMessage:\(->\$DeleteAppDataCheckboxState\)", re.I)
-DELETES = re.compile(r"^(RMDir|Delete):.*\$(APPDATA|LOCALAPPDATA)\b", re.I)
-
-
-def check_compiled(log):
-    """What's wrong with the uninstall section as makensis compiled it: the hook's own line, clearing
-    the box, must be there, inside Section Uninstall, and be the first instruction there to touch the
-    box; nothing may delete app data before it, and nothing may set the box again after it. This is the
-    script as it's built, so a hooks.nsh included too late for !ifmacrodef, or a hook moved or dropped,
-    shows here as it would run."""
-    lines = [line.strip() for line in log.splitlines()]
-    starts = [i for i, line in enumerate(lines) if line == 'Section: "Uninstall"']
-    if len(starts) != 1:
-        return [f"makensis's log has {len(starts)} uninstall sections, not one"]
-    end = next((i for i in range(starts[0] + 1, len(lines)) if lines[i] == "SectionEnd"), None)
-    if end is None:
-        return ["makensis's log never ends the uninstall section"]
-    section = [line for line in lines[starts[0] + 1:end] if line and not line.startswith("!")]
-    box = [i for i, line in enumerate(section) if re.search(r"\$DeleteAppDataCheckboxState\b", line)]
-    if not box or not section[box[0]].startswith(f'StrCpy {BOX} "0"'):
-        return [f"its uninstall section, as compiled, doesn't clear the box first: {section[box[0]] if box else 'the box is never there'}"]
-    at = box[0]
-    out = []
-    early = next((line for line in section[:at] if DELETES.search(line)), None)
-    if early:
-        out.append(f"its uninstall section, as compiled, deletes app data before the box is cleared: {early}")
-    if len(box) < 2:
-        out.append("its uninstall section, as compiled, never reads the box after clearing it: the template has changed, look again")
-    again = next((line for line in section[at + 1:] if WRITES.search(line)), None)
-    if again:
-        out.append(f"its uninstall section, as compiled, sets the box again after clearing it: {again}")
-    return out
+    return check_template(script, utils)
 
 
 def pe_parts(exe):
@@ -638,17 +607,17 @@ def main():
     o = args.parse_args()
 
     want = from_zip(o, packer())
-    check_english(o.tauri)
+    check_cli(o.tauri)
+    problems = check_template(TEMPLATE.read_text("utf-8"))
+    if problems:
+        stop(f"apps/desktop/setup/installer.nsi won't do: {'; '.join(problems)}")
     # Beside src-tauri, so on its drive: Tauri reads a resource by its path relative to src-tauri.
     stage = pathlib.Path(tempfile.mkdtemp(prefix=".installer-", dir=DESKTOP))
     try:
         setup, nsi = build(o, stage, want[EXE_NAME], stage_files(want, stage))
-        problems = check_script(nsi, HOOKS)
-        if not problems:
-            log, failed = compiled(nsi, nsis_root(o))
-            problems = [failed] if failed else check_compiled(log)
+        problems = check_rendered(nsi)
         if problems:
-            stop(f"the bundler's script for this build won't keep the buddies: {'; '.join(problems)}")
+            stop(f"the script the bundler rendered for this build won't do: {'; '.join(problems)}")
         # One read: these bytes are checked, and these bytes ship.
         inner = setup.read_bytes()
         files = opened(o, inner, stage)

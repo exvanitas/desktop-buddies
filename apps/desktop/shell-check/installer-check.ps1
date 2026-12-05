@@ -3,8 +3,8 @@
 #     with -Art rumi or pip, it shows that mascot (a release passes -Art rumi, so it can't ship Pip)
 #   fresh: /S with /D= on a profile that has never had the app: no window and no WebView2 at any point,
 #     its Temp folder gone after, the app installed in that folder and nowhere else, not opened, and
-#     Installed apps' uninstall line skips the uninstaller's "Delete the application data" box (/P).
-#     That line, run as Installed apps runs it, removes the app and keeps every file in %APPDATA%
+#     Installed apps' uninstall line runs the uninstaller passively (/P). That line, run as Installed
+#     apps runs it, removes the app and keeps every file in %APPDATA%
 #   old: -OldSetup, the last release's own setup, installs at -OldVersion, and runs once as smoke runs it:
 #     the installed exe finds the installed app folder, takes the test buddy (first-buddy.ps1), quits by
 #     itself, leaves no process behind, and writes its settings and library
@@ -18,14 +18,21 @@
 #     and its Temp folder goes
 #   asked: with Desktop Buddies open, the window asks first. Not now: code 1, nothing installed, the app
 #     still running. Update: the app closes, the setup installs, and the app opens again
-#   by hand: the uninstaller run from the program folder (it reruns itself from %TEMP%), its box ticked
-#     with Win32 messages. Its words say the buddies are kept, and they are: every file in %APPDATA%
-#   quoted: a /P inside a quoted argument, over the last release and over itself: passive, with no
-#     wizard page left waiting for a click, and the app not opened
-#   by hand, quoted and fallback each report a failure of their own and let the next phase run
+#   inner: the NSIS setup inside, taken out of -Setup and run on its own. Without /S or /P: 20, nothing
+#     done. With the app open and /NOCLOSE: 22, the app still running and nothing written. Two at once:
+#     the second exits with 21. With the lock held, the setup passes 21 on, and its window says another
+#     setup is running. A registered uninstall line to a missing file: installed all the same, nothing
+#     waiting. Installed apps' entry made read-only with a deny entry: 26, never 0. /P over the same
+#     version: Start with Windows kept
+#   by hand: the uninstaller run from the program folder (it reruns itself from %TEMP%): its page has no
+#     box at all, and every file in %APPDATA% is kept, by its hash
+#   quoted: lines this setup doesn't take (/ARGS with a quoted /P in it, /UPDATE, junk, a lower-case
+#     switch, /S with /P, a lone surrogate), over the last release: each exits with 14, with no window,
+#     no Temp folder and nothing written
+#   inner, by hand, quoted and fallback each report a failure of their own and let the next phase run
 #   fallback: the last release again, then the setup with WebView2 made unusable to it: no window of its
-#     own, the NSIS setup's progress window (/P) and no page of the old uninstaller's, the app opened
-#     after, the buddies kept, and Start with Windows kept when it's an upgrade
+#     own, the NSIS setup's progress window (/P) and no uninstaller of any version run, the app opened
+#     after, the buddies kept, and Start with Windows kept, the same version or not
 #   uninstall: QuietUninstallString, as winget runs it: the program folder, the shortcuts and the
 #     Installed apps entry are gone, and every data file in %APPDATA% is kept, by its hash
 # It installs into this user's real profile, so it refuses to run anywhere but the Actions runner, and
@@ -101,6 +108,7 @@ function Under($path, $dir) { return [bool]$path -and $path.StartsWith($dir.Trim
 $owned = $false; $appProc = $null; $setupProc = $null; $installed = $false; $installDir = ''; $uninstaller = ''; $work = ''; $log = ''; $exeName = ''
 $customInstalled = $false; $customDir = ''; $customUninstaller = ''
 $userData = ''; $webData = ''; $productKey = ''; $makerKey = ''; $makerKeyWas = $true; $runKey = ''; $product = ''; $seededRun = $false; $runKeyMade = $false
+$denied = $false
 
 try {
   # ---------- the parameters, and nothing started yet
@@ -134,6 +142,25 @@ try {
     if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "$what did not finish in 3 minutes" }
     return $p.ExitCode
   }
+  # The NSIS setup inside a setup, written to $to: after the window's own bytes, "DBSETUP1" and its
+  # length, little-endian, and then the setup, to the end of the file (a build with no signature after).
+  function Inner-Of($path, $to) {
+    $b = [IO.File]::ReadAllBytes($path)
+    $magic = [Text.Encoding]::ASCII.GetBytes('DBSETUP1')
+    $at = [Array]::IndexOf($b, $magic[0])
+    while ($at -ge 0 -and $at + 16 -le $b.Length) {
+      $same = $true
+      for ($i = 1; $i -lt 8; $i++) { if ($b[$at + $i] -ne $magic[$i]) { $same = $false; break } }
+      if ($same -and [uint64]$at + 16 + [BitConverter]::ToUInt64($b, $at + 8) -eq [uint64]$b.Length) {
+        $bytes = New-Object byte[] ($b.Length - $at - 16)
+        [Array]::Copy($b, $at + 16, $bytes, 0, $bytes.Length)
+        [IO.File]::WriteAllBytes($to, $bytes)
+        return $true
+      }
+      $at = [Array]::IndexOf($b, $magic[0], $at + 1)
+    }
+    return $false
+  }
   # The setup's page, as its --check finds it: loaded, with its fonts and pictures, the NSIS setup inside
   # whole, and the mascot -Art asks for.
   function Check-Page {
@@ -165,7 +192,10 @@ try {
   $installedExe = Join-Path $installDir $exeName
   $installedApp = Join-Path $installDir 'app'
   $uninstaller = Join-Path $installDir 'uninstall.exe'
-  $arpKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$product"
+  $arpSub = "Software\Microsoft\Windows\CurrentVersion\Uninstall\$product"
+  $arpKey = "HKCU:\$arpSub"
+  # the NSIS setup's lock: one install or uninstall at a time, for this user
+  $lockName = 'Local\dev.exvanitas.desktop-buddies.setup'
   # where the installer keeps its install folder, which its uninstaller leaves
   $makerKey = 'HKCU:\Software\exvanitas'
   $productKey = "$makerKey\$product"
@@ -572,9 +602,93 @@ public static class Dialogs {
     Expect 'asked.app_stopped' (Wait-For 'its processes to go' { (Ours).Count -eq 0 } 15) "$((Ours).Count) left"
     Expect 'asked.run_value_kept' ((Run-Value) -eq $runValue) "Start with Windows: $(if ($null -eq (Run-Value)) { 'gone' } else { 'as it was' })"
 
-    # ---------- by hand: the uninstaller from the program folder, its box ticked, keeps the buddies.
-    # It copies itself into %TEMP% and runs the copy, so its window is another process's: found by its
-    # title, and worked by Win32 messages. A failure here is said, and the fallback still runs after.
+    # ---------- the NSIS setup inside, on its own: what only it decides. In its own try, as by hand is.
+    $mine = $null
+    try {
+      $inner = Join-Path $work 'inner\setup-inside.exe'
+      New-Item -ItemType Directory -Force (Split-Path -Parent $inner) | Out-Null
+      Expect 'inner.found' (Inner-Of $Setup $inner) "the NSIS setup inside -Setup: $(if (Test-Path -LiteralPath $inner) { (Get-Item -LiteralPath $inner).Length } else { 0 }) bytes"
+      $exeChanged = [FileTimes]::Changed($installedExe)
+      # without /S or /P: its own code, and nothing done
+      $code = Run-Waited $inner '' 'the NSIS setup with no switches'
+      Expect 'inner.needs_quiet' ($code -eq 20 -and [FileTimes]::Changed($installedExe) -eq $exeChanged) "code $code, the installed exe $(if ([FileTimes]::Changed($installedExe) -eq $exeChanged) { 'untouched' } else { 'written' })"
+      # with the app open and /NOCLOSE: its own code, before it changes anything, and the app left open
+      $psi = New-Object System.Diagnostics.ProcessStartInfo
+      $psi.FileName = $installedExe; $psi.UseShellExecute = $false; $psi.Arguments = "--seconds 120 --no-manager"
+      $script:appProc = [System.Diagnostics.Process]::Start($psi)
+      [void](Wait-For 'the app to open' { -not $script:appProc.HasExited } 10)
+      $code = Run-Waited $inner '/S /NOCLOSE' 'the NSIS setup with the app open'
+      Expect 'inner.app_open' ($code -eq 22 -and -not $script:appProc.HasExited -and [FileTimes]::Changed($installedExe) -eq $exeChanged) "code $code, the app $(if ($script:appProc.HasExited) { 'closed' } else { 'still open' })"
+      Stop-Process -Id $script:appProc.Id -Force; [void]$script:appProc.WaitForExit(10000)
+      Expect 'inner.app_stopped' (Wait-For 'its processes to go' { (Ours).Count -eq 0 } 15) "$((Ours).Count) left"
+      # two at once: the second finds the first's lock and exits with its own code at once
+      function Lock-Held { $m = $null; if ([System.Threading.Mutex]::TryOpenExisting($lockName, [ref]$m)) { $m.Dispose(); return $true }; return $false }
+      $psi = New-Object System.Diagnostics.ProcessStartInfo
+      $psi.FileName = $inner; $psi.Arguments = '/S'; $psi.UseShellExecute = $false
+      $script:setupProc = [System.Diagnostics.Process]::Start($psi)
+      $held = Wait-For 'the first to take its lock' { Lock-Held } 30
+      $code = Run-Waited $inner '/S' 'a second NSIS setup at once'
+      $firstThen = if ($script:setupProc.HasExited) { 'done by then' } else { 'still running' }
+      if (-not $script:setupProc.WaitForExit(180000)) { throw 'the first NSIS setup did not finish in 3 minutes' }
+      Expect 'inner.busy' ($held -and $code -eq 21) "the second: code $code; the first $firstThen"
+      Expect 'inner.busy_first' ($script:setupProc.ExitCode -eq 0) "the first: code $($script:setupProc.ExitCode)"
+      # the lock held here: the setup passes the code on, and its window says so
+      $exeChanged = [FileTimes]::Changed($installedExe)
+      $mine = [System.Threading.Mutex]::new($false, $lockName)
+      $code = Run-Waited $Setup '/S' 'the setup with the lock held'
+      Expect 'busy.silent_exit' ($code -eq 21 -and [FileTimes]::Changed($installedExe) -eq $exeChanged) "code $code"
+      $p = Start-Setup
+      $busyWords = Find-Control @($p.Id) $null 'Another setup is running' ([System.Windows.Automation.ControlType]::Text) 60
+      Expect 'busy.window_says' ([bool]$busyWords) 'Another setup is running'
+      $closeButton = Find-Control @($p.Id) $null 'Close' $button 10
+      if (-not (Press $closeButton)) { throw 'Close could not be pressed' }
+      if (-not $p.WaitForExit(30000)) { throw 'the setup did not close after Close' }
+      Expect 'busy.window_exit' ($p.ExitCode -eq 21 -and [FileTimes]::Changed($installedExe) -eq $exeChanged) "code $($p.ExitCode)"
+      $mine.Dispose(); $mine = $null
+      # a registered uninstall line to a file that isn't there: never read or run, so nothing waits
+      $missing = Join-Path $work 'missing\uninstall.exe'
+      Set-ItemProperty -LiteralPath $arpKey -Name UninstallString -Value ('"' + $missing + '" /P')
+      Set-ItemProperty -LiteralPath $arpKey -Name QuietUninstallString -Value ('"' + $missing + '" /S')
+      $ran = Run-Watched '/S' 'the setup over a missing uninstaller' 90
+      Expect 'missing_uninstaller.exit' ($ran.code -eq 0 -and -not $ran.wizard) "$($ran.said); $($ran.seen)"
+      $arp = Get-ItemProperty -LiteralPath $arpKey -ErrorAction SilentlyContinue
+      Expect 'missing_uninstaller.arp' ($arp -and $arp.UninstallString -eq ('"' + $uninstaller + '" /P') -and $arp.QuietUninstallString -eq ('"' + $uninstaller + '" /S')) "uninstall '$($arp.UninstallString)'"
+      # Installed apps' entry made read-only to this user: the NSIS setup says so with its own code
+      $deny = New-Object System.Security.AccessControl.RegistryAccessRule([Security.Principal.WindowsIdentity]::GetCurrent().User, [System.Security.AccessControl.RegistryRights]::SetValue, [System.Security.AccessControl.AccessControlType]::Deny)
+      function Set-Deny($on) {
+        $k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($arpSub, [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, [System.Security.AccessControl.RegistryRights]'ReadPermissions, ChangePermissions')
+        if ($null -eq $k) { throw "no $arpSub to set the entry on" }
+        try { $acl = $k.GetAccessControl(); if ($on) { $acl.AddAccessRule($deny) } else { [void]$acl.RemoveAccessRule($deny) }; $k.SetAccessControl($acl) } finally { $k.Close() }
+        $script:denied = $on
+      }
+      Set-Deny $true
+      $code = Run-Waited $Setup '/S' 'the setup with Installed apps'' entry read-only'
+      Set-Deny $false
+      Expect 'registry_denied.exit' ($code -eq 26) "code $($code), never 0"
+      $code = Run-Waited $Setup '/S' 'the setup with the entry writable again'
+      Expect 'registry_denied.after' ($code -eq 0 -and (Get-ItemProperty -LiteralPath $arpKey).DisplayVersion -eq $Version) "code $code"
+      # /P over the same version, this build over itself: Start with Windows as it was
+      $ran = Run-Watched '/P' 'the setup with /P over itself' 180
+      Expect 'same.exit' ($ran.code -eq 0 -and -not $ran.wizard -and -not $ran.uninstaller) "$($ran.said), $Version over $Version; $($ran.seen)"
+      Expect 'same.run_value_kept' ((Run-Value) -eq $runValue) "Start with Windows: $(if ($null -eq (Run-Value)) { 'gone' } else { 'as it was' })"
+      Expect 'same.not_opened' (-not (Wait-For 'the app to open (it shouldn''t)' { @(Get-CimInstance Win32_Process | Where-Object { Under $_.ExecutablePath $installDir }).Count -gt 0 } 5)) 'no /R given: the app stays closed'
+    } catch {
+      Expect 'inner.error' $false (Error-Line $_)
+    } finally {
+      try {
+        if ($mine) { $mine.Dispose() }
+        if ($denied) { Set-Deny $false; Note 'the deny entry was taken off again' }
+        if ($script:setupProc -and -not $script:setupProc.HasExited) { Stop-Tree $script:setupProc.Id; Note 'the setup was stopped by its PIDs' }
+        foreach ($q in @(Get-CimInstance Win32_Process | Where-Object { Under $_.ExecutablePath $installDir })) { Stop-Process -Id $q.ProcessId -Force; Note 'a process in the program folder was stopped by its PID' }
+        if (-not (Test-Path -LiteralPath $uninstaller)) { $code = Run-Waited $Setup '/S' 'the install after the inner phase'; Note "the inner phase left no uninstaller: installed again, code $code" }
+      } catch { Expect 'inner.reset' $false (Error-Line $_) }
+      $installed = Test-Path -LiteralPath $installDir
+    }
+
+    # ---------- by hand: the uninstaller from the program folder. Its page has no box at all, and the
+    # buddies are kept. It copies itself into %TEMP% and runs the copy, so its window is another
+    # process's: found by its title, and worked by Win32 messages. A failure here is said, and the
+    # phases after still run.
     try {
       $unBefore = @(Get-Process | ForEach-Object Id)
       $beforeHand = Snapshot $userData
@@ -586,15 +700,12 @@ public static class Dialogs {
       $unPid = [Dialogs]::Pid($unTop)
       $title = [Dialogs]::Text($unTop)
       Note "the uninstaller's window: '$title', PID $unPid ($((Get-Process -Id $unPid -ErrorAction SilentlyContinue).Path))"
-      $box = $null
-      [void](Wait-For 'its box' { $script:box = @([Dialogs]::Kids($unTop) | Where-Object { [Dialogs]::IsBox($_) }) | Select-Object -First 1; $null -ne $script:box } 15)
-      $seen = @([Dialogs]::Kids($unTop) | ForEach-Object { "$([Dialogs]::ClassOf($_))#$([Dialogs]::Id($_))='$([Dialogs]::Text($_))'" }) -join ', '
-      $words = if ($null -ne $box) { [Dialogs]::Text($box) } else { '' }
-      Expect 'by_hand.box_words' ($null -ne $box -and $words -eq 'Your buddies and settings are kept either way') "the box says '$words'$(if ($null -eq $box) { "; its controls: $seen" })"
-      if ($null -eq $box) { throw 'the uninstaller has no box to tick' }
-      [Dialogs]::Tick($box)
-      Expect 'by_hand.box_ticked' ([Dialogs]::Ticked($box))
+      # its page, once its Uninstall button is there: then every control it has is
       $next = [Dialogs]::Next($unTop)
+      [void](Wait-For 'its Uninstall button' { $next -ne [IntPtr]::Zero -and [Dialogs]::Enabled($next) -and ([Dialogs]::Text($next) -replace '&', '') -eq 'Uninstall' } 15)
+      $seen = @([Dialogs]::Kids($unTop) | ForEach-Object { "$([Dialogs]::ClassOf($_))#$([Dialogs]::Id($_))='$([Dialogs]::Text($_))'" }) -join ', '
+      $boxes = @([Dialogs]::Kids($unTop) | Where-Object { [Dialogs]::IsBox($_) })
+      Expect 'by_hand.no_box' ($boxes.Count -eq 0) "$($boxes.Count) box(es); its controls: $seen"
       if ($next -eq [IntPtr]::Zero -or ([Dialogs]::Text($next) -replace '&', '') -ne 'Uninstall') { throw "no Uninstall button; its controls: $seen" }
       if (-not [Dialogs]::Command($unTop, $next)) { throw 'Uninstall could not be pressed' }
       $t = [Diagnostics.Stopwatch]::StartNew()
@@ -604,7 +715,7 @@ public static class Dialogs {
       [void](Wait-For 'the uninstaller to close' { -not (Get-Process -Id $unPid -ErrorAction SilentlyContinue) } 15)
       $installed = -not (Wait-For 'the program folder to go' { -not (Test-Path -LiteralPath $installDir) } 15)
       Expect 'by_hand.files_gone' (-not $installed) "left: $(Plain (Files-In $installDir))"
-      Expect 'by_hand.data_kept' ((Snapshot $userData) -eq $beforeHand) "every file in %APPDATA%, by its hash, with the box ticked"
+      Expect 'by_hand.data_kept' ((Snapshot $userData) -eq $beforeHand -and $beforeHand) "every file in %APPDATA%, by its hash"
     } catch {
       Expect 'by_hand.error' $false (Error-Line $_)
     } finally {
@@ -617,20 +728,22 @@ public static class Dialogs {
       $installed = Test-Path -LiteralPath $installDir
     }
 
-    # ---------- quoted: a /P inside a quoted argument, which the setup sees and the NSIS setup inside
-    # wouldn't count. It's still passive, with a /P of its own: never a wizard page, over the last
-    # release or over itself, and no /R given, so the app isn't opened. In its own try, as by hand is.
+    # ---------- quoted: lines this setup doesn't take, a /P inside a quoted argument among them, which
+    # an older setup passed on. Each is refused with 14 before anything runs: no window, no wizard, no
+    # Temp folder, and the last release left as it was. In its own try, as by hand is.
     try {
       $code = Run-Waited $OldSetup '/S' 'the old install, for the quoted lines'
       Expect 'quoted.old_exit' ($code -eq 0) "code $code"
-      foreach ($case in @(@{ name = 'over_old'; line = '/ARGS "C:/Pictures"' }, @{ name = 'over_itself'; line = '/ARGS "example /P"' })) {
-        $started = [DateTime]::UtcNow
-        $ran = Run-Watched $case.line "the setup with $($case.line)" 180
-        Expect "quoted.$($case.name)_exit" ($ran.code -eq 0) "$($case.line): $($ran.said)"
-        Expect "quoted.$($case.name)_no_wizard" (-not $ran.wizard) "$($case.line): $(if ($ran.wizard) { "stopped: $($ran.wizard)" } else { "nothing waited for a click; $($ran.seen)" })"
-        Expect "quoted.$($case.name)_installed" ((Test-Path -LiteralPath $installedExe) -and (Hash-Of $installedExe) -eq (Hash-Of $Exe) -and [FileTimes]::Changed($installedExe) -gt $started) 'this build, written by this run'
-        Expect "quoted.$($case.name)_not_opened" (-not (Wait-For 'the app to open (it shouldn''t)' { @(Get-CimInstance Win32_Process | Where-Object { Under $_.ExecutablePath $installDir }).Count -gt 0 } 5)) 'no /R given: the app stays closed'
+      $oldChanged = [FileTimes]::Changed($installedExe)
+      $temps = Setup-Temps
+      $lines = @(@{ name = 'args'; line = '/ARGS "C:/Pictures"' }, @{ name = 'args_p'; line = '/ARGS "example /P"' }, @{ name = 'update'; line = '/UPDATE' },
+        @{ name = 'silent_update'; line = '/S /UPDATE' }, @{ name = 'junk'; line = 'junk /S' }, @{ name = 'lower_case'; line = '/s' }, @{ name = 'both'; line = '/S /P' },
+        @{ name = 'nocrc'; line = '/S /NCRC' }, @{ name = 'not_utf16'; line = "/S $([char]0xD800)" })
+      foreach ($case in $lines) {
+        $ran = Run-Watched $case.line "the setup with the $($case.name) line" 60
+        Expect "quoted.$($case.name)_refused" ($ran.code -eq 14 -and $ran.windows -eq 0 -and -not $ran.wizard) "$($ran.said); $($ran.seen)"
       }
+      Expect 'quoted.nothing_ran' ([FileTimes]::Changed($installedExe) -eq $oldChanged -and (New-Temps $temps).Count -eq 0 -and (Get-ItemProperty -LiteralPath $arpKey).DisplayVersion -eq $OldVersion) 'the last release as it was, and no Temp folder made'
     } catch {
       Expect 'quoted.error' $false (Error-Line $_)
     } finally {
@@ -657,7 +770,7 @@ public static class Dialogs {
       $ran = Run-Watched '' 'the setup without WebView2' 180 @{ WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = $noWebView }
       Expect 'fallback.exit' ($ran.code -eq 0) "$($ran.said), $upgradeKind"
       Expect 'fallback.no_webview' ($ran.webviews -eq 0 -and $ran.windows -gt 0) "$($ran.seen): the NSIS setup's own progress window, no WebView2"
-      Note "fallback: the setup inside $(if ($ran.uninstaller) { 'ran the installed version''s uninstaller first, passively' } else { 'ran no uninstaller' })"
+      Expect 'fallback.no_uninstaller' (-not $ran.uninstaller) 'no uninstaller of any version run, the installed one included'
       Expect 'fallback.installed' ((Test-Path -LiteralPath $installedExe) -and (Hash-Of $installedExe) -eq (Hash-Of $Exe) -and [FileTimes]::Changed($installedExe) -gt $started -and (App-Differs $installedApp).Count -eq 0) 'this build, written by this run'
       $arp = Get-ItemProperty -LiteralPath $arpKey -ErrorAction SilentlyContinue
       Expect 'fallback.arp' ($arp -and $arp.DisplayVersion -eq $Version -and $arp.UninstallString -eq ('"' + $uninstaller + '" /P')) "Installed apps: '$($arp.DisplayVersion)', uninstall '$($arp.UninstallString)'"
@@ -666,14 +779,7 @@ public static class Dialogs {
       foreach ($q in @(Get-CimInstance Win32_Process | Where-Object { Under $_.ExecutablePath $installDir })) { Stop-Process -Id $q.ProcessId -Force; Note 'the app the fallback opened was stopped by its PID' }
       Expect 'fallback.app_stopped' (Wait-For 'its processes to go' { (Ours).Count -eq 0 } 15) "$((Ours).Count) left"
       Expect 'fallback.buddies_kept' ((Buddies (Snapshot $userData)) -eq (Buddies $beforeFallback) -and (Buddies $beforeFallback)) 'every file in %APPDATA%\library, by its hash'
-      if ([version]$OldVersion -lt [version]$Version) {
-        Expect 'fallback.run_value_kept' ((Run-Value) -eq $runValue) "Start with Windows: $(if ($null -eq (Run-Value)) { 'gone' } else { 'as it was' })"
-      } else {
-        # Tauri's passive install over the same version runs the installed uninstaller first, which takes
-        # Start with Windows away; an upgrade doesn't. Said, not failed, until the version moves on.
-        Note "fallback, the same version: Start with Windows $(if ($null -eq (Run-Value)) { 'gone, as Tauri''s passive reinstall uninstalls first' } else { 'as it was' })"
-        if ($null -eq (Run-Value)) { New-ItemProperty -LiteralPath $runKey -Name $product -Value $runValue -PropertyType String | Out-Null }
-      }
+      Expect 'fallback.run_value_kept' ((Run-Value) -eq $runValue) "Start with Windows: $(if ($null -eq (Run-Value)) { 'gone' } else { 'as it was' }), $upgradeKind"
     } catch {
       Expect 'fallback.error' $false (Error-Line $_)
       foreach ($q in @(Get-CimInstance Win32_Process | Where-Object { Under $_.ExecutablePath $installDir })) { Stop-Process -Id $q.ProcessId -Force; Note 'a process in the program folder was stopped by its PID' }
@@ -704,6 +810,7 @@ public static class Dialogs {
   Save-Results
 } finally {
   # Only what this run made. A run that stopped at its checks owns nothing, and touches nothing.
+  Tidy 'registry-deny' { if ($owned -and $denied) { Set-Deny $false; Note 'the deny entry was taken off in the cleanup' } }
   Tidy 'setup' { if ($owned -and $setupProc -and -not $setupProc.HasExited) { Stop-Process -Id $setupProc.Id -Force; [void]$setupProc.WaitForExit(10000); Note 'the setup was stopped by its PID' } }
   Tidy 'exe' { if ($owned -and $appProc -and -not $appProc.HasExited) { Stop-Process -Id $appProc.Id -Force; [void]$appProc.WaitForExit(10000); Note 'the app was stopped by its PID' } }
   Tidy 'strays' { if ($owned -and $installDir) { foreach ($s in @(Get-CimInstance Win32_Process | Where-Object { (Under $_.ExecutablePath $installDir) -or ($customDir -and (Under $_.ExecutablePath $customDir)) })) { Stop-Process -Id $s.ProcessId -Force; Note 'a process left in the program folder was stopped by its PID' } } }

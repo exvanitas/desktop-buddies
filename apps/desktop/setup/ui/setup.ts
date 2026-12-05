@@ -1,12 +1,12 @@
 /* The setup window's page. Rust (src/win/window.rs) sets window.SETUP before it loads, calls
-   setupProgress(f) while the install runs, setupAsk() if Desktop Buddies opened before the install
-   could start, and setupFinish({state, code}) when it ends; the page answers
+   setupProgress(f) while the install runs, setupAsk() if Desktop Buddies is open (the installer said
+   so and changed nothing), and setupFinish({state, code}) when it ends; the page answers
    over IPC with one word each: ready:<report>, update, not-now, close, drag. */
 import { loadArt, loads, play, type Art } from './art';
 import * as words from './words';
 import { shownProgress } from './progress';
 
-interface Setup { version: string; installed: string | null; dark: boolean; mode: 'install' | 'ask' | 'check' }
+interface Setup { version: string; installed: string | null; dark: boolean; mode: 'install' | 'check' }
 interface Finish { state: words.Ending; code: number }
 declare global {
   interface Window {
@@ -120,11 +120,7 @@ async function main() {
     say('ready:' + JSON.stringify({ ok, fonts, art: art.kind, pictures: pictures.length, theme: setup.dark ? 'dark' : 'light', title: words.installing(setup.version, setup.installed).title }));
     return;
   }
-  if (setup.mode === 'ask') {
-    askNow();
-  } else {
-    install(art);
-  }
+  install(art);
   say('ready:{}');
 }
 

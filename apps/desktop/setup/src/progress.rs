@@ -1,5 +1,6 @@
-//! How far the install has got. The NSIS setup says nothing under /S, so the window counts the
-//! release's files as they land in the install folder: a file counts once it has its full size and
+//! How far the install has got. The NSIS setup says where it's installing (report.rs), and nothing
+//! more until it's done, so the window counts the release's files as they land in that folder: a
+//! file counts once it has its full size and
 //! was written after the install started. NSIS gives each file its original modified time, so that
 //! can't tell; the change time can, since any write moves it. An upgrade writes over files that are
 //! there already, so presence alone wouldn't do.
@@ -24,16 +25,6 @@ pub fn fraction<'a>(files: &'a [(&'a str, u64)], started: u64, mut look: impl Fn
         .filter(|(name, size)| matches!(look(name), Some(s) if s.size == *size && s.changed >= started))
         .count();
     (done as f64 / files.len() as f64).min(1.0) * CAP
-}
-
-/// Where the NSIS setup installs, as its .onInit decides: `/D=` if given; else the folder its last
-/// install wrote down in the registry; else `%LOCALAPPDATA%\Desktop Buddies`.
-pub fn install_dir(d: Option<&str>, last: Option<&str>, local_app_data: &str) -> String {
-    match (d, last) {
-        (Some(d), _) => d.to_string(),
-        (None, Some(last)) if !last.is_empty() => last.to_string(),
-        _ => format!("{}\\Desktop Buddies", local_app_data.trim_end_matches('\\')),
-    }
 }
 
 #[cfg(test)]
@@ -61,14 +52,5 @@ mod tests {
     fn never_says_done_before_the_setup_does() {
         assert!(fraction(FILES, 0, |_| Some(Seen { size: 100, changed: 1 })) < 1.0);
         assert_eq!(fraction(&[], 0, |_| None), 0.0);
-    }
-
-    #[test]
-    fn the_install_folder_is_nsis_s_choice() {
-        let local = r"C:\Users\a\AppData\Local";
-        assert_eq!(install_dir(Some(r"D:\Buddies"), Some(r"E:\Old"), local), r"D:\Buddies");
-        assert_eq!(install_dir(None, Some(r"E:\Old"), local), r"E:\Old");
-        assert_eq!(install_dir(None, Some(""), local), r"C:\Users\a\AppData\Local\Desktop Buddies");
-        assert_eq!(install_dir(None, None, r"C:\L\"), r"C:\L\Desktop Buddies");
     }
 }
