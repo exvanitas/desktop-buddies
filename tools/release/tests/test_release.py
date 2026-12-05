@@ -303,16 +303,34 @@ exe = bytes(head) + bytes(sec) + (b"an overlay" if mode == "cargo-overlay" else 
 """
 
 # setup-art.py, for the builder's tests: it records what it was given and writes an art.json.
-# makensis -SAFEPPO, as far as these scripts need it: includes read in, !ifmacrodef worked out where it
-# stands, macros put in place, comments gone. FAKE_MODE ppo-fail fails it.
+# makensis -V4, as far as these scripts need it: the script compiled again to the OutFile given after
+# it, and its log: includes read in, !ifmacrodef worked out where it stands, macros put in place, and
+# each instruction as makensis's log shows it. FAKE_MODE makensis-fail fails it.
 FAKE_MAKENSIS = r"""
 import os, pathlib, re, sys
-if os.environ.get("FAKE_MODE") == "ppo-fail":
-    sys.stderr.write("Error: a fake preprocessor failure\n")
+if os.environ.get("FAKE_MODE") == "makensis-fail":
+    print("Processing script file: installer.nsi")
+    sys.stderr.write("Error: a fake compile failure\n")
     sys.exit(1)
-if "-SAFEPPO" not in sys.argv or os.environ.get("NSISDIR"):
+args = sys.argv[1:]
+script = next(a for a in args if a.endswith(".nsi"))
+after = args[args.index(script) + 1:]
+outfile = [a[len("-XOutFile "):].strip('"') for a in after if a.startswith("-XOutFile ")]
+if "-V4" not in args or "-X!define LOGICLIB_VERBOSITY 4" not in args or len(outfile) != 1 or os.environ.get("NSISDIR"):
     sys.exit(2)
 macros, out = {}, []
+def logged(line):
+    if line == "Section Uninstall":
+        return 'Section: "Uninstall"'
+    if m := re.fullmatch(r"StrCpy (\S+) (\S+)", line):
+        return f'StrCpy {m.group(1)} "{m.group(2)}" () ()'
+    if m := re.fullmatch(r"(RmDir|RMDir|Delete) (.*)", line, re.I):
+        return f"{'RMDir' if m.group(1).lower() == 'rmdir' else 'Delete'}: {m.group(2)}"
+    if m := re.fullmatch(r"\$\{If\} (\S+) = (\S+)", line):
+        return f"IntCmp {m.group(1)}:{m.group(2)} equal=, < L, > L"
+    if m := re.fullmatch(r"Pop (\S+)", line):
+        return f"Pop: {m.group(1)}"
+    return line
 def run(lines):
     skip, name = [], None
     for raw in lines:
@@ -338,10 +356,15 @@ def run(lines):
             name = m.group(1)
             macros[name] = []
         elif m := re.match(r"!insertmacro\s+(\S+)", line):
+            out.append(f"!insertmacro: {m.group(1)}")
             run(macros.get(m.group(1), []))
+            out.append(f"!insertmacro: end of {m.group(1)}")
+        elif line in ("${EndIf}",):
+            continue
         elif line:
-            out.append(line)
-run(pathlib.Path(sys.argv[-1]).read_text("utf-8-sig").splitlines())
+            out.append(logged(line))
+run(pathlib.Path(script).read_text("utf-8-sig").splitlines())
+pathlib.Path(outfile[0]).write_bytes(b"MZ a copy, thrown away")
 print("\n".join(out))
 """
 
@@ -612,27 +635,37 @@ class Installer(Base):
         self.refused_setup(self.repo.setup(mode="nsi-late"), 'does something before the pre-uninstall hook: Delete "$INSTDIR\\uninstall.exe"')
         self.refused_setup(self.repo.setup(mode="nsi-noinclude"), "it doesn't include hooks.nsh")
 
-    def test_the_uninstall_script_as_makensis_expands_it_clears_the_box_first(self):
-        """The script's text isn't enough: makensis's preprocessor expands it, and the hook's own line must
-        be the first thing in Section Uninstall to touch the box. hooks.nsh included after the section
-        reads right but compiles without the hook; a preprocessor that fails stops the build too."""
+    def test_the_uninstall_script_as_makensis_compiles_it_clears_the_box_first(self):
+        """The script's text isn't enough: makensis compiles it again, and in its log the hook's own line
+        must be the first thing in Section Uninstall to touch the box. hooks.nsh included after the
+        section reads right but compiles without the hook; a compile that fails stops the build too."""
         self.refused_setup(self.repo.setup(mode="nsi-include-late"),
-                           "doesn't clear the box first: ${If} $DeleteAppDataCheckboxState = 1")
-        self.refused_setup(self.repo.setup(mode="ppo-fail"), "makensis -SAFEPPO failed (1): Error: a fake preprocessor failure")
+                           "doesn't clear the box first: IntCmp $DeleteAppDataCheckboxState:1 equal=, < L, > L")
+        self.refused_setup(self.repo.setup(mode="makensis-fail"), "makensis failed (1): Processing script file: installer.nsi / Error: a fake compile failure")
+        r = self.repo.setup()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(list(pathlib.Path(tempfile.gettempdir()).glob(".hook-check-*")), [], "the compiled copy is thrown away")
         spec = importlib.util.spec_from_file_location("installer", REPO / "apps/desktop/scripts/installer.py")
         installer = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(installer)
-        good = ["Section Uninstall", "StrCpy $DeleteAppDataCheckboxState 0", "IntCmp `$DeleteAppDataCheckboxState` `1` `` `_L1` `_L1`",
-                'RmDir /r "$APPDATA\\com.x"', "_L1:", "SectionEnd"]
-        self.assertEqual(installer.check_expanded("\n".join(good)), [])
+        # as makensis 3's -V4 log has tauri-bundler 2.10.4's uninstall section, cut down
+        good = ['Section: "Uninstall"', "!insertmacro: NSIS_HOOK_PREUNINSTALL", 'StrCpy $DeleteAppDataCheckboxState "0" () ()',
+                "!insertmacro: end of NSIS_HOOK_PREUNINSTALL", 'Delete: "$INSTDIR\\desktop-buddies.exe"',
+                "IntCmp $DeleteAppDataCheckboxState:1 equal=, < _LogicLib_ElseLabel_281, > _LogicLib_ElseLabel_281",
+                'RMDir: /r "$APPDATA\\dev.exvanitas.desktop-buddies"', 'RMDir: /r "$LOCALAPPDATA\\dev.exvanitas.desktop-buddies"', "SectionEnd"]
+        self.assertEqual(installer.check_compiled("\n".join(good)), [])
         def said(lines):
-            return "; ".join(installer.check_expanded("\n".join(lines)))
-        self.assertIn("deletes app data before the box is cleared", said(good[:1] + ['RMDir /r "$LOCALAPPDATA\\com.x"'] + good[1:]))
-        self.assertIn("sets the box again", said(good[:2] + ["SendMessage $1 ${BM_GETCHECK} 0 0 $DeleteAppDataCheckboxState"] + good[2:]))
-        self.assertIn("sets the box again", said(good[:2] + ["Pop $DeleteAppDataCheckboxState"] + good[2:]))
-        self.assertIn("never reads the box", said([good[0], good[1], good[-1]]))
-        self.assertIn("no one Section Uninstall", said(good[1:]))
-        self.assertIn("doesn't clear the box first", said([good[0], "StrCpy $DeleteAppDataCheckboxState 1"] + good[1:]))
+            return "; ".join(installer.check_compiled("\n".join(lines)))
+        self.assertIn("deletes app data before the box is cleared", said(good[:1] + ['RMDir: /r "$LOCALAPPDATA\\x"'] + good[1:]))
+        for again in ["SendMessage:(->$DeleteAppDataCheckboxState)($1,0x00F0,0,0)", "Pop: $DeleteAppDataCheckboxState",
+                      'StrCpy $DeleteAppDataCheckboxState "1" () ()', "IntOp: $DeleteAppDataCheckboxState=$DeleteAppDataCheckboxState+1",
+                      "Exch($DeleteAppDataCheckboxState,0)", "ReadRegStr $DeleteAppDataCheckboxState HKCU\\a\\b"]:
+            with self.subTest(again):
+                self.assertIn("sets the box again", said(good[:4] + [again] + good[4:]))
+        self.assertEqual(said(good[:4] + ['StrCmp "$DeleteAppDataCheckboxState" "1" equal=+1, nonequal=+1'] + good[4:]), "", "a comparison only reads it")
+        self.assertIn("never reads the box", said(good[:4] + [good[-1]]))
+        self.assertIn("0 uninstall sections", said(good[1:]))
+        self.assertIn("doesn't clear the box first", said([good[0], 'StrCpy $DeleteAppDataCheckboxState "1" () ()'] + good[1:]))
 
     def test_the_real_template_runs_the_hook_first(self):
         """tauri-bundler 2.10.4's own template, with hooks.nsh named as Tauri names it, passes; and with

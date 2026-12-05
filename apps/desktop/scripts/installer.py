@@ -361,51 +361,67 @@ def check_script(nsi, hooks):
     return out
 
 
-def expanded(nsi, root):
-    """installer.nsi as makensis's own preprocessor leaves it, run as the bundler runs makensis (the
-    toolset's makensis.exe, in the script's folder, UTF-8, no NSISDIR): includes read in, !if and
-    !ifmacrodef worked out, macros put in place, defines filled in. /SAFEPPO runs no !system or
-    !execute. Returns (text, None), or (None, what went wrong)."""
+def compiled(nsi, root):
+    """makensis's own log of installer.nsi compiled again, as the bundler compiles it (the toolset's
+    makensis.exe, in the script's folder, UTF-8, no NSISDIR), at -V4, with LogicLib's own lines shown:
+    each instruction as it goes in, with includes read in, !if and !ifmacrodef worked out and macros
+    put in place. (Its preprocess-only mode can't be used: it refuses every plugin call.) The copy goes
+    to a folder of its own, with fast compression, and is thrown away: only its log is kept. Returns
+    (log, None), or (None, what went wrong)."""
     exe = root / "makensis.exe"
     env = {k: v for k, v in os.environ.items() if k.upper() not in ("NSISDIR", "NSISCONFDIR")}
+    out = pathlib.Path(tempfile.mkdtemp(prefix=".hook-check-"))
     try:
-        r = subprocess.run([str(exe), "-INPUTCHARSET", "UTF8", "-OUTPUTCHARSET", "UTF8", "-SAFEPPO", nsi.name],
-                           cwd=nsi.parent, env=env, capture_output=True, timeout=300)
+        # -X before the script runs before it, and after it, after it: the OutFile here wins
+        cmd = [str(exe), "-INPUTCHARSET", "UTF8", "-OUTPUTCHARSET", "UTF8", "-V4",
+               "-X!define LOGICLIB_VERBOSITY 4", "-XSetCompressor /FINAL zlib", nsi.name, f'-XOutFile "{out / "check.exe"}"']
+        r = subprocess.run(cmd, cwd=nsi.parent, env=env, capture_output=True, timeout=900)
     except (OSError, subprocess.TimeoutExpired) as e:
         return None, f"couldn't run {exe}: {e}"
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+    log = r.stdout.decode("utf-8", "replace")
     if r.returncode != 0:
-        return None, f"makensis -SAFEPPO failed ({r.returncode}): {r.stderr.decode('utf-8', 'replace').strip()[-300:]}"
-    return r.stdout.decode("utf-8", "replace"), None
+        said = (log + r.stderr.decode("utf-8", "replace")).strip().splitlines()[-3:]
+        return None, f"makensis failed ({r.returncode}): {' / '.join(said)}"
+    return log, None
 
 
-# What writes a variable named as its first argument, and SendMessage, which writes its last.
-WRITES = re.compile(r"^(StrCpy|IntOp|IntFmt|Pop|Exch|ReadRegStr|ReadRegDWORD|ReadINIStr|ReadEnvStr|ExpandEnvStrings|FileRead\w*|GetDlgItem)\s+[`\"']?\$DeleteAppDataCheckboxState\b", re.I)
-SENDS = re.compile(r"^SendMessage\b.*\s[`\"']?\$DeleteAppDataCheckboxState[`\"']?$", re.I)
-CLEARS = "StrCpy $DeleteAppDataCheckboxState 0"
+BOX = "$DeleteAppDataCheckboxState"
+# How the -V4 log shows an instruction that writes the box: its first argument (StrCpy, Pop:, IntOp:,
+# Exch(, Read...) or SendMessage's result. Comparisons and Push only read it.
+WRITES = re.compile(r"^(?!(IntCmp|IntCmpU|StrCmp|StrCmpS|Push|DetailPrint|MessageBox)\b)\w+(:\s*|\(|\s+)\$DeleteAppDataCheckboxState\b"
+                    r"|^SendMessage:\(->\$DeleteAppDataCheckboxState\)", re.I)
+DELETES = re.compile(r"^(RMDir|Delete):.*\$(APPDATA|LOCALAPPDATA)\b", re.I)
 
 
-def check_expanded(text):
-    """What's wrong with the uninstall section as makensis will build it: the hook's own line, clearing
-    the box, must be there, inside Section Uninstall, before the box is read and before anything that
-    deletes app data, and nothing may set the box again after it. This is the script as compiled, so a
-    hooks.nsh included too late for !ifmacrodef, or a hook moved or dropped, shows here as it would run."""
-    section = uninstall_section(text)
-    if section is None:
-        return ["the expanded script has no one Section Uninstall"]
-    box = [i for i, line in enumerate(section) if "$DeleteAppDataCheckboxState" in line]
-    if not box or section[box[0]] != CLEARS:
-        return [f"its uninstall section, expanded, doesn't clear the box first: {section[box[0]] if box else 'the box is never there'}"]
+def check_compiled(log):
+    """What's wrong with the uninstall section as makensis compiled it: the hook's own line, clearing
+    the box, must be there, inside Section Uninstall, and be the first instruction there to touch the
+    box; nothing may delete app data before it, and nothing may set the box again after it. This is the
+    script as it's built, so a hooks.nsh included too late for !ifmacrodef, or a hook moved or dropped,
+    shows here as it would run."""
+    lines = [line.strip() for line in log.splitlines()]
+    starts = [i for i, line in enumerate(lines) if line == 'Section: "Uninstall"']
+    if len(starts) != 1:
+        return [f"makensis's log has {len(starts)} uninstall sections, not one"]
+    end = next((i for i in range(starts[0] + 1, len(lines)) if lines[i] == "SectionEnd"), None)
+    if end is None:
+        return ["makensis's log never ends the uninstall section"]
+    section = [line for line in lines[starts[0] + 1:end] if line and not line.startswith("!")]
+    box = [i for i, line in enumerate(section) if re.search(r"\$DeleteAppDataCheckboxState\b", line)]
+    if not box or not section[box[0]].startswith(f'StrCpy {BOX} "0"'):
+        return [f"its uninstall section, as compiled, doesn't clear the box first: {section[box[0]] if box else 'the box is never there'}"]
     at = box[0]
     out = []
-    deletes = re.compile(r"^(RMDir|Delete)\b.*\$(APPDATA|LOCALAPPDATA)\b", re.I)
-    early = next((line for line in section[:at] if deletes.search(line)), None)
+    early = next((line for line in section[:at] if DELETES.search(line)), None)
     if early:
-        out.append(f"its uninstall section, expanded, deletes app data before the box is cleared: {early}")
+        out.append(f"its uninstall section, as compiled, deletes app data before the box is cleared: {early}")
     if len(box) < 2:
-        out.append("its uninstall section, expanded, never reads the box after clearing it: the template has changed, look again")
-    again = next((line for line in section[at + 1:] if WRITES.search(line) or SENDS.search(line)), None)
+        out.append("its uninstall section, as compiled, never reads the box after clearing it: the template has changed, look again")
+    again = next((line for line in section[at + 1:] if WRITES.search(line)), None)
     if again:
-        out.append(f"its uninstall section, expanded, sets the box again after clearing it: {again}")
+        out.append(f"its uninstall section, as compiled, sets the box again after clearing it: {again}")
     return out
 
 
@@ -629,8 +645,8 @@ def main():
         setup, nsi = build(o, stage, want[EXE_NAME], stage_files(want, stage))
         problems = check_script(nsi, HOOKS)
         if not problems:
-            text, failed = expanded(nsi, nsis_root(o))
-            problems = [failed] if failed else check_expanded(text)
+            log, failed = compiled(nsi, nsis_root(o))
+            problems = [failed] if failed else check_compiled(log)
         if problems:
             stop(f"the bundler's script for this build won't keep the buddies: {'; '.join(problems)}")
         # One read: these bytes are checked, and these bytes ship.
