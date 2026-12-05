@@ -1,5 +1,6 @@
 # The setup on the Actions Windows runner: the setup window round the NSIS setup, as it ships.
-#   check: the setup's --check loads its page, fonts and pictures, and finds the NSIS setup inside whole
+#   check: the setup's --check loads its page, fonts and pictures, and finds the NSIS setup inside whole;
+#     with -Art rumi or pip, it shows that mascot (a release passes -Art rumi, so it can't ship Pip)
 #   fresh: /S with /D= on a profile that has never had the app: no window and no WebView2 at any point,
 #     its Temp folder gone after, the app installed in that folder and nowhere else, not opened, and
 #     Installed apps' uninstall line skips the uninstaller's "Delete the application data" box (/P).
@@ -12,26 +13,37 @@
 #   install: the exe is -Exe byte for byte, the app folder is -App file for file, the licence files are
 #     there and nothing else, the Start menu entry points at the exe, and Installed apps has it at -Version
 #   second: the upgraded install runs, on the data the first run left
-#   window: the setup run as a person runs it, with no switches: its window shows, it installs, closes by
-#     itself with code 0 and opens the app, and its Temp folder goes
+#   window: the setup run as a person runs it, with no switches: its window shows, it installs (the
+#     installed exe is written again after it starts), closes by itself with code 0 and opens the app,
+#     and its Temp folder goes
+#   asked: with Desktop Buddies open, the window asks first. Not now: code 1, nothing installed, the app
+#     still running. Update: the app closes, the setup installs, and the app opens again
+#   by hand: the uninstaller run from the program folder, its box ticked through UI Automation. Its
+#     words say the buddies are kept, and they are: every data file in %APPDATA%, by its hash
+#   fallback: the last release again, then the setup with WebView2 made unusable to it: no window of its
+#     own, the NSIS setup's progress window (/P) and no page of the old uninstaller's, the app opened
+#     after, the buddies kept, and Start with Windows kept when it's an upgrade
 #   uninstall: QuietUninstallString, as winget runs it: the program folder, the shortcuts and the
 #     Installed apps entry are gone, and every data file in %APPDATA% is kept, by its hash
 # It installs into this user's real profile, so it refuses to run anywhere but the Actions runner, and
 # only on one that has never had the app. Once past those checks, everything this run made is its own,
 # and the cleanup takes it all away again, data included, so the runner is as it was.
 #
+# -CheckOnly runs the setup's --check and nothing else, for the release: it needs -Setup alone.
 # -SetupOnly runs the checks and stops before the install: no window, no process, no mouse. Any error
 # ends the run with "FAIL run.error <message> at line <n>" in -Out's installer-check.txt, written before
 # the cleanup, which notes its own errors and never hides that one.
 param(
   [Parameter(Mandatory)][string]$Setup,
-  [Parameter(Mandatory)][string]$OldSetup,
-  [Parameter(Mandatory)][string]$OldVersion,
-  [Parameter(Mandatory)][string]$Exe,
-  [Parameter(Mandatory)][string]$App,
-  [Parameter(Mandatory)][string]$Version,
+  [string]$OldSetup,
+  [string]$OldVersion,
+  [string]$Exe,
+  [string]$App,
+  [string]$Version,
   [string]$Out = 'results',
   [int]$Seconds = 25,
+  [ValidateSet('rumi', 'pip', 'either')][string]$Art = 'either',
+  [switch]$CheckOnly,
   [switch]$SetupOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -91,22 +103,52 @@ try {
   # ---------- the parameters, and nothing started yet
   if ($env:GITHUB_ACTIONS -ne 'true') { throw 'this installs into the real user profile, so it runs on the Actions runner only' }
   if (-not (Test-Path -LiteralPath $Setup -PathType Leaf)) { throw "-Setup '$Setup' is not a file" }
-  if (-not (Test-Path -LiteralPath $OldSetup -PathType Leaf)) { throw "-OldSetup '$OldSetup' is not a file" }
-  if (-not (Test-Path -LiteralPath $Exe -PathType Leaf)) { throw "-Exe '$Exe' is not a file" }
-  if (-not (Test-Path -LiteralPath $App -PathType Container)) { throw "-App '$App' is not a folder" }
-  if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "-Version '$Version' isn't a version like 1.2.3" }
-  if ($OldVersion -notmatch '^\d+\.\d+\.\d+$') { throw "-OldVersion '$OldVersion' isn't a version like 1.2.3" }
-  # the last release, so as long as this one hasn't moved on yet, the same version: then the setup reinstalls
-  if ([version]$OldVersion -gt [version]$Version) { throw "-OldVersion $OldVersion is above -Version $Version" }
-  if ($Seconds -lt 10) { throw "-Seconds $Seconds is below 10" }
+  if ($CheckOnly -and $SetupOnly) { throw '-CheckOnly and -SetupOnly are two different runs' }
+  if (-not $CheckOnly) {
+    if (-not $OldSetup -or -not (Test-Path -LiteralPath $OldSetup -PathType Leaf)) { throw "-OldSetup '$OldSetup' is not a file" }
+    if (-not $Exe -or -not (Test-Path -LiteralPath $Exe -PathType Leaf)) { throw "-Exe '$Exe' is not a file" }
+    if (-not $App -or -not (Test-Path -LiteralPath $App -PathType Container)) { throw "-App '$App' is not a folder" }
+    if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "-Version '$Version' isn't a version like 1.2.3" }
+    if ($OldVersion -notmatch '^\d+\.\d+\.\d+$') { throw "-OldVersion '$OldVersion' isn't a version like 1.2.3" }
+    # the last release, so as long as this one hasn't moved on yet, the same version: then the setup reinstalls
+    if ([version]$OldVersion -gt [version]$Version) { throw "-OldVersion $OldVersion is above -Version $Version" }
+    if ($Seconds -lt 10) { throw "-Seconds $Seconds is below 10" }
+    $OldSetup = (Resolve-Path -LiteralPath $OldSetup).Path
+    $Exe = (Resolve-Path -LiteralPath $Exe).Path
+    $App = (Resolve-Path -LiteralPath $App).Path
+  }
   $Setup = (Resolve-Path -LiteralPath $Setup).Path
-  $OldSetup = (Resolve-Path -LiteralPath $OldSetup).Path
-  $Exe = (Resolve-Path -LiteralPath $Exe).Path
-  $App = (Resolve-Path -LiteralPath $App).Path
   New-Item -ItemType Directory -Force $Out | Out-Null
   $Out = (Resolve-Path -LiteralPath $Out).Path
   $resultsFile = Join-Path $Out 'installer-check.txt'
-  Note "mode $(if ($SetupOnly) { 'setup only: stops before the install' } else { 'full run' })"
+  Note "mode $(if ($CheckOnly) { "check only, art $Art" } elseif ($SetupOnly) { 'setup only: stops before the install' } else { 'full run' })"
+
+  # An installer or uninstaller with its switches, waited for. Its exit code comes back.
+  function Run-Waited($path, $flags, $what) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $path; $psi.Arguments = $flags; $psi.UseShellExecute = $false
+    $p = [System.Diagnostics.Process]::Start($psi)
+    if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "$what did not finish in 3 minutes" }
+    return $p.ExitCode
+  }
+  # The setup's page, as its --check finds it: loaded, with its fonts and pictures, the NSIS setup inside
+  # whole, and the mascot -Art asks for.
+  function Check-Page {
+    $report = Join-Path $Out 'setup-check.json'
+    $code = Run-Waited $Setup "--check `"$report`"" 'the setup check'
+    $checked = if (Test-Path -LiteralPath $report) { Get-Content -Raw -LiteralPath $report | ConvertFrom-Json } else { $null }
+    Expect 'check.exit' ($code -eq 0) "code $code"
+    $page = if ($checked) { $checked.page } else { $null }
+    Expect 'check.page' ($page -and $page.ok -and $page.fonts.DynaPuff -and $page.fonts.Lexend -and $page.pictures -gt 0) "art $($page.art), $($page.pictures) pictures, fonts $(if ($page) { ($page.fonts.PSObject.Properties | ForEach-Object { "$($_.Name) $($_.Value)" }) -join ', ' })"
+    Expect 'check.art' ($page -and ($Art -eq 'either' -or $page.art -eq $Art)) "shows $(if ($page) { $page.art } else { 'nothing' }), wanted $Art"
+    Expect 'check.payload' ($checked -and $checked.payload -eq 'ok') "the NSIS setup inside: $(if ($checked) { $checked.payload } else { 'no report' })"
+    Note "WebView2 $(if ($checked) { $checked.webview } else { 'unknown' })"
+    $code = Run-Waited $Setup "--check `"$report`" /S" 'the setup check with /S'
+    Expect 'check.alone' ($code -eq 14) "--check with anything else is refused: code $code"
+  }
+  if ($CheckOnly) {
+    Check-Page
+  } else {
   . (Join-Path $PSScriptRoot 'first-buddy.ps1')
 
   # Where Tauri's per-user NSIS installer puts things, by the product name.
@@ -143,14 +185,6 @@ try {
     Note 'setup_only stopped before the install: no window opened, no process started, no mouse moved'
   } else {
     if (Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($exeName)) -ErrorAction SilentlyContinue) { throw 'Desktop Buddies is running already' }
-    # An installer or uninstaller with its switches, waited for. Its exit code comes back.
-    function Run-Waited($path, $flags, $what) {
-      $psi = New-Object System.Diagnostics.ProcessStartInfo
-      $psi.FileName = $path; $psi.Arguments = $flags; $psi.UseShellExecute = $false
-      $p = [System.Diagnostics.Process]::Start($psi)
-      if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "$what did not finish in 3 minutes" }
-      return $p.ExitCode
-    }
     function Wait-For($what, [scriptblock]$test, $limit = 60) {
       $t = [Diagnostics.Stopwatch]::StartNew()
       do { if (& $test) { return $true }; Start-Sleep -Milliseconds 250 } while ($t.Elapsed.TotalSeconds -lt $limit)
@@ -184,8 +218,75 @@ public static class OnScreen {
     GC.KeepAlive(each);
     var all = new uint[seen.Count]; seen.CopyTo(all); return all;
   }
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr h, System.Text.StringBuilder s, int n);
+  public static string[] Titles() {
+    var seen = new List<string>();
+    EnumProc each = (h, l) => { if (IsWindowVisible(h)) { var b = new System.Text.StringBuilder(256); GetWindowTextW(h, b, 256); if (b.Length > 0) seen.Add(b.ToString()); } return true; };
+    EnumWindows(each, IntPtr.Zero);
+    GC.KeepAlive(each);
+    return seen.ToArray();
+  }
+}
+// When a file was last changed in any way, as NTFS keeps it: a file the installer writes again changes
+// then, though NSIS gives it the build's own modified time.
+public static class FileTimes {
+  [StructLayout(LayoutKind.Sequential)] struct Basic { public long Creation, LastAccess, LastWrite, Change; public uint Attributes; }
+  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern IntPtr CreateFileW(string n, uint a, uint s, IntPtr sa, uint d, uint f, IntPtr t);
+  [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetFileInformationByHandleEx(IntPtr h, int c, out Basic b, uint n);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  public static DateTime Changed(string path) {
+    IntPtr h = CreateFileW(path, 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
+    if (h == new IntPtr(-1)) throw new System.ComponentModel.Win32Exception();
+    try {
+      Basic b;
+      if (!GetFileInformationByHandleEx(h, 0, out b, (uint)Marshal.SizeOf(typeof(Basic)))) throw new System.ComponentModel.Win32Exception();
+      return DateTime.FromFileTimeUtc(b.Change);
+    } finally { CloseHandle(h); }
+  }
 }
 "@
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    $uia = [System.Windows.Automation.AutomationElement]
+    $scope = [System.Windows.Automation.TreeScope]
+    # A control in a top-level window, found by UI Automation: by its name (with any & taken out) and
+    # type, in a window of one of $owners' processes, or, with no owners, a window whose title is $title.
+    # Waited for up to $limit seconds; $null if it never shows.
+    function Find-Control($owners, $title, $name, $type, $limit = 30) {
+      $t = [Diagnostics.Stopwatch]::StartNew()
+      $isType = New-Object System.Windows.Automation.PropertyCondition($uia::ControlTypeProperty, $type)
+      do {
+        foreach ($top in $uia::RootElement.FindAll($scope::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
+          try {
+            $mine = if ($owners) { $owners -contains $top.Current.ProcessId } else { $top.Current.Name -eq $title }
+            if (-not $mine) { continue }
+            foreach ($c in $top.FindAll($scope::Descendants, $isType)) {
+              if ($null -eq $name -or ($c.Current.Name -replace '&', '') -eq $name) { return $c }
+            }
+          } catch { }
+        }
+        Start-Sleep -Milliseconds 250
+      } while ($t.Elapsed.TotalSeconds -lt $limit)
+      return $null
+    }
+    # A button's own press, through UI Automation. False if it can't be pressed.
+    function Press($button) {
+      $invoke = $null
+      if (-not $button -or -not $button.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$invoke)) { return $false }
+      $invoke.Invoke()
+      return $true
+    }
+    $button = [System.Windows.Automation.ControlType]::Button
+    $checkBox = [System.Windows.Automation.ControlType]::CheckBox
+    # The setup with no switches, not waited for: its window is pressed through UI Automation.
+    function Start-Setup([hashtable]$envs = @{}) {
+      $psi = New-Object System.Diagnostics.ProcessStartInfo
+      $psi.FileName = $Setup; $psi.Arguments = ''; $psi.UseShellExecute = $false
+      foreach ($k in $envs.Keys) { $psi.EnvironmentVariables[$k] = $envs[$k] }
+      $script:setupProc = [System.Diagnostics.Process]::Start($psi)
+      return $script:setupProc
+    }
+    # The buddies, by hash: every file under library\ in a snapshot.
+    function Buddies($snap) { return (@($snap -split "`n" | Where-Object { $_ -like 'library\*' }) -join "`n") }
     # A process and every process it started, by PID, from one look at the process table.
     function Tree($procs, $root) {
       $ids = [System.Collections.Generic.HashSet[uint32]]::new(); [void]$ids.Add([uint32]$root)
@@ -194,12 +295,13 @@ public static class OnScreen {
     }
     # The setup with its switches, watched every 100 ms until it ends: how often any process of it had
     # a window on screen, or a WebView2 running. Its exit code comes back with what was seen.
-    function Run-Watched($flags, $what, $limit = 180) {
+    function Run-Watched($flags, $what, $limit = 180, [hashtable]$envs = @{}) {
       $psi = New-Object System.Diagnostics.ProcessStartInfo
       $psi.FileName = $Setup; $psi.Arguments = $flags; $psi.UseShellExecute = $false
+      foreach ($k in $envs.Keys) { $psi.EnvironmentVariables[$k] = $envs[$k] }
       $t = [Diagnostics.Stopwatch]::StartNew()
       $script:setupProc = [System.Diagnostics.Process]::Start($psi)
-      $windows = 0; $webviews = 0; $looks = 0
+      $windows = 0; $webviews = 0; $looks = 0; $since = $null; $uninstallerSeen = $false
       while (-not $script:setupProc.WaitForExit(100)) {
         if ($t.Elapsed.TotalSeconds -gt $limit) { throw "$what did not finish in $limit seconds" }
         $procs = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name)
@@ -207,10 +309,18 @@ public static class OnScreen {
         $windows += @([OnScreen]::Owners() | Where-Object { $tree.Contains([uint32]$_) }).Count
         $webviews += @($procs | Where-Object { $_.Name -eq 'msedgewebview2.exe' -and $tree.Contains([uint32]$_.ProcessId) }).Count
         $looks++
+        # An uninstaller's window: a passive one shows its progress for a moment and closes by itself; one
+        # still there after 20 s is a page waiting for a click that never comes. Said now, not at the limit.
+        $asked = @([OnScreen]::Titles() | Where-Object { $_ -like "$product*Uninstall*" })
+        if ($asked.Count) {
+          $uninstallerSeen = $true
+          if (-not $since) { $since = [Diagnostics.Stopwatch]::StartNew() }
+          elseif ($since.Elapsed.TotalSeconds -gt 20) { throw "$what left an uninstaller's window open for 20 s, waiting for a click: $($asked -join ', ')" }
+        } else { $since = $null }
       }
       $script:setupProc.WaitForExit()
       $code = $script:setupProc.ExitCode
-      return @{ code = $code; windows = $windows; webviews = $webviews; looks = $looks
+      return @{ code = $code; windows = $windows; webviews = $webviews; looks = $looks; uninstaller = $uninstallerSeen
         said = "code $code after $($t.ElapsedMilliseconds) ms"; seen = "windows in $windows and WebView2 in $webviews of $looks looks" }
     }
     # The installed app folder's files that aren't -App's, byte for byte, and any it has besides.
@@ -249,14 +359,7 @@ public static class OnScreen {
     New-Item -ItemType Directory -Force $work | Out-Null
 
     # ---------- the setup's page, as its --check finds it
-    $report = Join-Path $Out 'setup-check.json'
-    $code = Run-Waited $Setup "--check `"$report`"" 'the setup check'
-    $checked = if (Test-Path -LiteralPath $report) { Get-Content -Raw -LiteralPath $report | ConvertFrom-Json } else { $null }
-    Expect 'check.exit' ($code -eq 0) "code $code"
-    $page = if ($checked) { $checked.page } else { $null }
-    Expect 'check.page' ($page -and $page.ok -and $page.fonts.DynaPuff -and $page.fonts.Lexend -and $page.pictures -gt 0) "art $($page.art), $($page.pictures) pictures, fonts $(if ($page) { ($page.fonts.PSObject.Properties | ForEach-Object { "$($_.Name) $($_.Value)" }) -join ', ' })"
-    Expect 'check.payload' ($checked -and $checked.payload -eq 'ok') "the NSIS setup inside: $(if ($checked) { $checked.payload } else { 'no report' })"
-    Note "WebView2 $(if ($checked) { $checked.webview } else { 'unknown' })"
+    Check-Page
 
     # ---------- fresh and silent, with /D=, on a profile that has never had the app
     $customDir = Join-Path $env:LOCALAPPDATA ('Desktop Buddies elsewhere ' + [guid]::NewGuid().ToString('n').Substring(0, 8))
@@ -360,8 +463,11 @@ public static class OnScreen {
 
     # ---------- the setup as a person runs it, with no switches: its window, the install, then the app
     $temps = Setup-Temps
+    $started = [DateTime]::UtcNow
     $ran = Run-Watched '' 'the setup window'
     Expect 'window.exit' ($ran.code -eq 0) $ran.said
+    $changed = [FileTimes]::Changed($installedExe)
+    Expect 'window.installed' ($changed -gt $started) "the installed exe was written again $([int]($changed - $started).TotalMilliseconds) ms after the setup started"
     Expect 'window.shown' ($ran.windows -gt 0 -and $ran.webviews -gt 0) $ran.seen
     Expect 'window.app_opened' (Wait-For 'the app to open' { @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $installedExe }).Count -gt 0 } 30) 'the installed exe, opened as the setup closed'
     Expect 'window.temp_gone' (Wait-For 'its Temp folder to go' { (New-Temps $temps).Count -eq 0 } 20) "left: $((New-Temps $temps) -join ', ')"
@@ -370,6 +476,87 @@ public static class OnScreen {
     foreach ($p in @(Get-CimInstance Win32_Process | Where-Object { Under $_.ExecutablePath $installDir })) { Stop-Process -Id $p.ProcessId -Force; Note 'the app the setup opened was stopped by its PID' }
     Expect 'window.app_stopped' (Wait-For 'its processes to go' { (Ours).Count -eq 0 } 15) "$((Ours).Count) left"
     Expect 'window.run_value_kept' ((Run-Value) -eq $runValue) "Start with Windows: $(if ($null -eq (Run-Value)) { 'gone' } else { 'as it was' })"
+
+    # ---------- with Desktop Buddies open, the window asks first: Not now, then Update
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $installedExe; $psi.UseShellExecute = $false; $psi.Arguments = "--seconds 120 --no-manager"
+    $script:appProc = [System.Diagnostics.Process]::Start($psi)
+    $first = $script:appProc.Id
+    Expect 'asked.app_open' (Wait-For 'the app to open' { -not $script:appProc.HasExited } 10) "PID $first"
+    $exeChanged = [FileTimes]::Changed($installedExe)
+    $p = Start-Setup
+    $notNow = Find-Control @($p.Id) $null 'Not now' $button 30
+    Expect 'asked.not_now_shown' ([bool]$notNow) 'the window asks before it closes the app'
+    if (-not (Press $notNow)) { throw 'Not now could not be pressed' }
+    if (-not $p.WaitForExit(30000)) { throw 'the setup did not close after Not now' }
+    Expect 'asked.not_now_exit' ($p.ExitCode -eq 1) "code $($p.ExitCode)"
+    Expect 'asked.not_now_kept' (-not $script:appProc.HasExited -and [FileTimes]::Changed($installedExe) -eq $exeChanged) 'the app still running, the installed exe untouched'
+    $started = [DateTime]::UtcNow
+    $p = Start-Setup
+    $update = Find-Control @($p.Id) $null 'Update' $button 30
+    Expect 'asked.update_shown' ([bool]$update)
+    if (-not (Press $update)) { throw 'Update could not be pressed' }
+    if (-not $p.WaitForExit(180000)) { throw 'the setup did not finish after Update' }
+    Expect 'asked.update_exit' ($p.ExitCode -eq 0) "code $($p.ExitCode)"
+    Expect 'asked.update_closed' ($script:appProc.HasExited) "the app it found open, PID $first, closed"
+    Expect 'asked.update_installed' ([FileTimes]::Changed($installedExe) -gt $started) 'the installed exe was written again'
+    Expect 'asked.update_opened' (Wait-For 'the app to open again' { @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $installedExe -and $_.ProcessId -ne $first }).Count -gt 0 } 30) 'the installed exe, opened again'
+    foreach ($q in @(Get-CimInstance Win32_Process | Where-Object { Under $_.ExecutablePath $installDir })) { Stop-Process -Id $q.ProcessId -Force; Note 'the app the setup opened again was stopped by its PID' }
+    Expect 'asked.app_stopped' (Wait-For 'its processes to go' { (Ours).Count -eq 0 } 15) "$((Ours).Count) left"
+    Expect 'asked.run_value_kept' ((Run-Value) -eq $runValue) "Start with Windows: $(if ($null -eq (Run-Value)) { 'gone' } else { 'as it was' })"
+
+    # ---------- by hand: the uninstaller from the program folder, its box ticked, keeps the buddies
+    $beforeHand = Snapshot $userData
+    $unBefore = @(Get-Process | ForEach-Object Id)
+    [void](Run-Waited $uninstaller '' 'the uninstaller as it starts')
+    $title = "$product Uninstall"
+    $box = Find-Control $null $title $null $checkBox 30
+    Expect 'by_hand.box_words' ($box -and $box.Current.Name -eq 'Your buddies and settings are kept either way') "the box says '$(if ($box) { $box.Current.Name })'"
+    $toggle = $null
+    if (-not $box -or -not $box.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$toggle)) { throw 'the box could not be ticked' }
+    $toggle.Toggle()
+    Expect 'by_hand.box_ticked' ($toggle.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On)
+    if (-not (Press (Find-Control $null $title 'Uninstall' $button 10))) { throw 'Uninstall could not be pressed' }
+    $t = [Diagnostics.Stopwatch]::StartNew()
+    Expect 'by_hand.uninstalled' (Wait-For 'the uninstall' { Uninstall-Done } 60) "after $($t.ElapsedMilliseconds) ms"
+    $close = Find-Control $null $title 'Close' $button 30
+    if ($close) { [void](Press $close) }
+    [void](Wait-For 'the uninstaller to close' { -not @([OnScreen]::Titles() | Where-Object { $_ -eq $title }).Count } 15)
+    foreach ($q in @(Get-Process | Where-Object { $unBefore -notcontains $_.Id -and $_.MainWindowTitle -eq $title })) { Stop-Process -Id $q.Id -Force; Note 'the uninstaller was stopped by its PID' }
+    $installed = -not (Wait-For 'the program folder to go' { -not (Test-Path -LiteralPath $installDir) } 15)
+    Expect 'by_hand.files_gone' (-not $installed) "left: $(Plain (Files-In $installDir))"
+    Expect 'by_hand.data_kept' ((Snapshot $userData) -eq $beforeHand) "every file in %APPDATA%, by its hash, with the box ticked"
+
+    # ---------- the fallback: the last release again, then the setup with WebView2 made unusable to it
+    $installed = $true
+    $code = Run-Waited $OldSetup '/S' 'the old install, again'
+    Expect 'fallback.old_exit' ($code -eq 0) "code $code"
+    if ($null -eq (Run-Value)) { New-ItemProperty -LiteralPath $runKey -Name $product -Value $runValue -PropertyType String | Out-Null }
+    $beforeFallback = Snapshot $userData
+    $noWebView = Join-Path $work 'no-webview2'
+    New-Item -ItemType Directory -Force $noWebView | Out-Null
+    $temps = Setup-Temps
+    $started = [DateTime]::UtcNow
+    $ran = Run-Watched '' 'the setup without WebView2' 180 @{ WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = $noWebView }
+    Expect 'fallback.exit' ($ran.code -eq 0) "$($ran.said), $upgradeKind"
+    Expect 'fallback.no_webview' ($ran.webviews -eq 0 -and $ran.windows -gt 0) "$($ran.seen): the NSIS setup's own progress window, no WebView2"
+    Note "fallback: the setup inside $(if ($ran.uninstaller) { 'ran the installed version''s uninstaller first, passively' } else { 'ran no uninstaller' })"
+    Expect 'fallback.installed' ((Test-Path -LiteralPath $installedExe) -and (Hash-Of $installedExe) -eq (Hash-Of $Exe) -and [FileTimes]::Changed($installedExe) -gt $started -and (App-Differs $installedApp).Count -eq 0) 'this build, written by this run'
+    $arp = Get-ItemProperty -LiteralPath $arpKey -ErrorAction SilentlyContinue
+    Expect 'fallback.arp' ($arp -and $arp.DisplayVersion -eq $Version -and $arp.UninstallString -eq ('"' + $uninstaller + '" /P')) "Installed apps: '$($arp.DisplayVersion)', uninstall '$($arp.UninstallString)'"
+    Expect 'fallback.app_opened' (Wait-For 'the app to open' { @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $installedExe }).Count -gt 0 } 30) '/R: the installed exe, opened after'
+    Expect 'fallback.temp_gone' (Wait-For 'its Temp folder to go' { (New-Temps $temps).Count -eq 0 } 20) "left: $((New-Temps $temps) -join ', ')"
+    foreach ($q in @(Get-CimInstance Win32_Process | Where-Object { Under $_.ExecutablePath $installDir })) { Stop-Process -Id $q.ProcessId -Force; Note 'the app the fallback opened was stopped by its PID' }
+    Expect 'fallback.app_stopped' (Wait-For 'its processes to go' { (Ours).Count -eq 0 } 15) "$((Ours).Count) left"
+    Expect 'fallback.buddies_kept' ((Buddies (Snapshot $userData)) -eq (Buddies $beforeFallback) -and (Buddies $beforeFallback)) 'every file in %APPDATA%\library, by its hash'
+    if ([version]$OldVersion -lt [version]$Version) {
+      Expect 'fallback.run_value_kept' ((Run-Value) -eq $runValue) "Start with Windows: $(if ($null -eq (Run-Value)) { 'gone' } else { 'as it was' })"
+    } else {
+      # Tauri's passive install over the same version runs the installed uninstaller first, which takes
+      # Start with Windows away; an upgrade doesn't. Said, not failed, until the version moves on.
+      Note "fallback, the same version: Start with Windows $(if ($null -eq (Run-Value)) { 'gone, as Tauri''s passive reinstall uninstalls first' } else { 'as it was' })"
+      if ($null -eq (Run-Value)) { New-ItemProperty -LiteralPath $runKey -Name $product -Value $runValue -PropertyType String | Out-Null }
+    }
     $beforeUninstall = Snapshot $userData
 
     # ---------- uninstall, as winget's silent uninstall runs it
@@ -385,6 +572,7 @@ public static class OnScreen {
     Expect 'uninstall.arp_gone' (-not (Test-Path -LiteralPath $arpKey))
     Expect 'uninstall.data_kept' ((Snapshot $userData) -eq $beforeUninstall) "every file in %APPDATA%, by its hash: $(@($beforeUninstall -split "`n").Count) files"
     Note "WebView2 folder: $(if (Test-Path -LiteralPath $webData) { 'kept' } else { 'gone' })"
+  }
   }
 } catch {
   # written before any cleanup, so a cleanup that goes wrong can't lose it

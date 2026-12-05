@@ -411,7 +411,7 @@ test('installer-check.ps1: both uninstall lines are run as Windows and winget ru
   assert.match(ps, /Expect 'fresh\.data_kept' \(\(Snapshot \$userData\) -eq \$kept\)/);
   /* the uninstaller copies itself away and returns at once: its files are what say it's done */
   assert.match(ps, /function Uninstall-Done\(\$from = \$uninstaller\) \{ return -not \(Test-Path -LiteralPath \$from\) -and -not \(Test-Path -LiteralPath \$arpKey\) \}/);
-  assert.equal([...ps.matchAll(/Wait-For 'the uninstall' \{ Uninstall-Done( \$customUninstaller)? \}/g)].length, 2);
+  assert.equal([...ps.matchAll(/Wait-For 'the uninstall' \{ Uninstall-Done( \$customUninstaller)? \}/g)].length, 3, 'the fresh one, the one by hand, the quiet one');
 });
 
 test("installer-check.ps1: an upgrade is the new setup run over the old install, as winget's UpgradeBehavior install runs it", () => {
@@ -477,7 +477,12 @@ test('installer-check.ps1: the cleanup touches only what this run made, and only
 
 test('installer-check.ps1: every check it promises is made, and none passes by being skipped', () => {
   const ps = body(read('installer-check.ps1'));
-  for (const name of ['check.exit', 'check.page', 'check.payload',
+  for (const name of ['check.exit', 'check.page', 'check.art', 'check.payload', 'check.alone', 'window.installed',
+    'asked.app_open', 'asked.not_now_shown', 'asked.not_now_exit', 'asked.not_now_kept', 'asked.update_shown', 'asked.update_exit', 'asked.update_closed',
+    'asked.update_installed', 'asked.update_opened', 'asked.app_stopped', 'asked.run_value_kept',
+    'by_hand.box_words', 'by_hand.box_ticked', 'by_hand.uninstalled', 'by_hand.files_gone', 'by_hand.data_kept',
+    'fallback.old_exit', 'fallback.exit', 'fallback.no_webview', 'fallback.installed', 'fallback.arp', 'fallback.app_opened', 'fallback.temp_gone',
+    'fallback.app_stopped', 'fallback.buddies_kept', 'fallback.run_value_kept',
     'fresh.exit', 'fresh.silent', 'fresh.temp_gone', 'fresh.in_its_folder', 'fresh.nowhere_else', 'fresh.not_opened', 'fresh.start_menu', 'fresh.desktop', 'fresh.arp',
     'fresh.uninstall_exit', 'fresh.uninstalled', 'fresh.files_gone', 'fresh.data_kept',
     'upgrade.silent', 'upgrade.temp_gone',
@@ -492,6 +497,63 @@ test('installer-check.ps1: every check it promises is made, and none passes by b
   }
   assert.ok(!/skip/i.test(ps), 'nothing is skipped');
   assert.match(ps, /if \(\$fails\.Count -or \$passes -eq 0\) \{ exit 1 \}/);
+});
+
+test('installer-check.ps1: -Art holds the page to one mascot, and -CheckOnly runs that check alone', () => {
+  const ps = body(read('installer-check.ps1'));
+  assert.match(read('installer-check.ps1'), /\[ValidateSet\('rumi', 'pip', 'either'\)\]\[string\]\$Art = 'either'/);
+  assert.match(ps, /Expect 'check\.art' \(\$page -and \(\$Art -eq 'either' -or \$page\.art -eq \$Art\)\)/);
+  /* --check with anything else is refused, with this setup's own code */
+  assert.match(ps, /\$code = Run-Waited \$Setup "--check `"\$report`" \/S" 'the setup check with \/S'\n\s*Expect 'check\.alone' \(\$code -eq 14\)/);
+  assert.match(fs.readFileSync(new URL('../setup/src/outcome.rs', import.meta.url), 'utf8'), /pub const REFUSED: u32 = 14;/);
+  /* -CheckOnly: the page and nothing else, before anything of the profile is looked at */
+  const only = ps.indexOf('if ($CheckOnly) {\n    Check-Page\n  } else {');
+  assert.ok(only > 0 && only < ps.indexOf("$product = 'Desktop Buddies'") && only < ps.indexOf('$owned = $true'), 'before the profile');
+  assert.ok(ps.indexOf("if ($env:GITHUB_ACTIONS -ne 'true') { throw") < only);
+});
+
+test('installer-check.ps1: the window really installs, and with the app open it asks: Not now keeps it, Update replaces it', () => {
+  const ps = body(read('installer-check.ps1'));
+  /* NSIS gives a file its build's modified time: the change time says it was written by this run */
+  assert.match(read('installer-check.ps1'), /public static DateTime Changed\(string path\)[\s\S]*GetFileInformationByHandleEx\(h, 0, out b,[\s\S]*FromFileTimeUtc\(b\.Change\)/);
+  assert.match(ps, /\$started = \[DateTime\]::UtcNow\n\s*\$ran = Run-Watched '' 'the setup window'/);
+  assert.match(ps, /Expect 'window\.installed' \(\$changed -gt \$started\)/);
+  /* the app open, then the setup, and its buttons pressed through UI Automation */
+  const open = ps.indexOf("$psi.FileName = $installedExe; $psi.UseShellExecute = $false; $psi.Arguments = \"--seconds 120 --no-manager\"");
+  const notNow = ps.indexOf("Find-Control @($p.Id) $null 'Not now' $button 30");
+  const update = ps.indexOf("Find-Control @($p.Id) $null 'Update' $button 30");
+  assert.ok(open > ps.indexOf("Run-Watched '' 'the setup window'") && open < notNow && notNow < update, `${open} ${notNow} ${update}`);
+  assert.match(ps, /Expect 'asked\.not_now_exit' \(\$p\.ExitCode -eq 1\)/);
+  assert.match(ps, /Expect 'asked\.not_now_kept' \(-not \$script:appProc\.HasExited -and \[FileTimes\]::Changed\(\$installedExe\) -eq \$exeChanged\)/);
+  assert.match(ps, /Expect 'asked\.update_closed' \(\$script:appProc\.HasExited\)/);
+  assert.match(ps, /Expect 'asked\.update_installed' \(\[FileTimes\]::Changed\(\$installedExe\) -gt \$started\)/);
+  assert.match(ps, /\$invoke\.Invoke\(\)/);
+});
+
+test('installer-check.ps1: by hand, with the box ticked, the uninstaller keeps the buddies, and says so', () => {
+  const ps = body(read('installer-check.ps1'));
+  const english = fs.readFileSync(new URL('../setup/English.nsh', import.meta.url), 'utf8');
+  const words = /LangString deleteAppData \$\{LANG_ENGLISH\} "([^"]+)"/.exec(english)![1];
+  assert.ok(ps.includes(`Expect 'by_hand.box_words' ($box -and $box.Current.Name -eq '${words}')`), words);
+  assert.match(ps, /\[void\]\(Run-Waited \$uninstaller '' 'the uninstaller as it starts'\)/);
+  assert.match(ps, /\$toggle\.Toggle\(\)\n\s*Expect 'by_hand\.box_ticked' \(\$toggle\.Current\.ToggleState -eq \[System\.Windows\.Automation\.ToggleState\]::On\)/);
+  assert.match(ps, /Find-Control \$null \$title 'Uninstall' \$button 10/);
+  assert.match(ps, /\$beforeHand = Snapshot \$userData/);
+  assert.match(ps, /Expect 'by_hand\.data_kept' \(\(Snapshot \$userData\) -eq \$beforeHand\)/);
+});
+
+test('installer-check.ps1: without WebView2, over the last release, the setup runs the NSIS setup passively and keeps the buddies', () => {
+  const ps = body(read('installer-check.ps1'));
+  const old = ps.indexOf("Run-Waited $OldSetup '/S' 'the old install, again'");
+  const run = ps.indexOf("$ran = Run-Watched '' 'the setup without WebView2' 180 @{ WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = $noWebView }");
+  assert.ok(old > ps.indexOf("Expect 'by_hand.data_kept'") && old < run, `${old} ${run}`);
+  assert.ok(run < ps.indexOf("Run-Line (Get-ItemProperty -LiteralPath $arpKey).QuietUninstallString"), 'before the quiet uninstall');
+  assert.match(ps, /foreach \(\$k in \$envs\.Keys\) \{ \$psi\.EnvironmentVariables\[\$k\] = \$envs\[\$k\] \}/);
+  assert.match(ps, /Expect 'fallback\.no_webview' \(\$ran\.webviews -eq 0 -and \$ran\.windows -gt 0\)/);
+  /* an uninstaller's page left open stops the run, said as such */
+  assert.match(ps, /elseif \(\$since\.Elapsed\.TotalSeconds -gt 20\) \{ throw "\$what left an uninstaller's window open for 20 s/);
+  assert.match(ps, /Expect 'fallback\.buddies_kept' \(\(Buddies \(Snapshot \$userData\)\) -eq \(Buddies \$beforeFallback\) -and \(Buddies \$beforeFallback\)\)/);
+  assert.match(ps, /if \(\[version\]\$OldVersion -lt \[version\]\$Version\) \{\n\s*Expect 'fallback\.run_value_kept'/);
 });
 
 test('installer-check.ps1: the exe is named only by -Exe, so no log line carries its name', () => {
@@ -544,7 +606,7 @@ test("shell.yml: the installer job builds as the release does, on the build job'
   assert.match(build, /- uses: actions\/upload-artifact@v4\n        with:\n          name: setup-page\n          path: apps\/desktop\/dist\/setup\n/);
   assert.match(job, /- uses: actions\/download-artifact@v4\n        with:\n          name: setup-page\n          path: apps\/desktop\/dist\/setup\n/);
   assert.match(job, /run: cargo test --locked --manifest-path apps\/desktop\/setup\/Cargo\.toml\n/);
-  assert.match(step, /apps\/desktop\/shell-check\/installer-check\.ps1 -Setup installer\/desktop-buddies-\$v-setup-x64\.exe -OldSetup installer-old\/desktop-buddies-\$old-setup-x64\.exe -OldVersion \$old -Exe exe\/desktop-buddies\.exe -App apps\/desktop\/dist\/app -Version \$v -Out results/);
+  assert.match(step, /apps\/desktop\/shell-check\/installer-check\.ps1 -Setup installer\/desktop-buddies-\$v-setup-x64\.exe -OldSetup installer-old\/desktop-buddies-\$old-setup-x64\.exe -OldVersion \$old -Exe exe\/desktop-buddies\.exe -App apps\/desktop\/dist\/app -Version \$v -Art pip -Out results/);
   for (const line of step.split('\n').filter(l => /^\s*python /.test(l))) {
     const next = step.split('\n')[step.split('\n').indexOf(line) + 1] ?? '';
     assert.match(next, /^\s*if \(\$LASTEXITCODE\) \{ throw /, `a failed ${line.trim()} stops the step`);
@@ -559,6 +621,16 @@ test("shell.yml: the installer job builds as the release does, on the build job'
   assert.match(wv, /if \(\$LASTEXITCODE -and \$said -notmatch 'validation succeeded'\) \{ throw/);
   assert.match(wv, /::warning::winget isn't on this runner/);
   assert.match(job, /name: installer-results\n          path: results\n/);
+});
+
+test("release.yml: the finished setup's --check must show Rumi, so a release can't ship Pip", () => {
+  const release = fs.readFileSync(new URL('../../../.github/workflows/release.yml', import.meta.url), 'utf8');
+  const at = release.indexOf('- name: Setup check');
+  assert.ok(at > release.indexOf('- name: Installer'), 'after the setup is built');
+  const step = release.slice(at, release.indexOf('\n\n', at));
+  assert.match(step, /shell: pwsh\n/);
+  assert.match(step, /run: apps\/desktop\/shell-check\/installer-check\.ps1 -CheckOnly -Setup "out\/desktop-buddies-\$env:VERSION-setup-x64\.exe" -Art rumi -Out setup-check$/);
+  assert.ok(at < release.indexOf('          name: release\n'), 'before the release is uploaded');
 });
 
 test("release.yml: the setup takes Rumi from rumi.json's URL, over https, and installer.py checks her bytes", () => {

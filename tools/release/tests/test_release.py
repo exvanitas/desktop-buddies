@@ -4,6 +4,7 @@ version check.
     python3 -I tools/release/tests/test_release.py
 """
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -119,6 +120,9 @@ class Repo:
         self.put("in/Rumi.buddy", RUMI)
         self.put("apps/desktop/setup/rumi.json", json.dumps({"file": "Rumi.buddy", "url": "https://example.org/Rumi.buddy", "bytes": len(RUMI), "sha256": hashlib.sha256(RUMI).hexdigest(), "credit": "Rumi by Eslezer"}).encode())
         self.put("apps/desktop/setup/setup-art.py", FAKE_ART.encode())
+        # the NSIS toolset the bundler used, as installer.py's --nsis
+        for rel in ("Plugins/x86-unicode/System.dll", "Plugins/x86-unicode/nsDialogs.dll", "Plugins/x86-unicode/additional/nsis_tauri_utils.dll", "Contrib/Graphics/Wizard/win.bmp"):
+            self.put(f"nsis/{rel}", f"MZ {rel}".encode())
 
     def put(self, rel, data):
         (self.dir / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -149,10 +153,11 @@ class Repo:
         tauri = self.tool("tauri", FAKE_TAURI + "\n# the bundler's English.nsh, built into the CLI\nENGLISH = r\"\"\"" + english.decode() + "\"\"\"\n")
         sevenzip = self.tool("7z", FAKE_7Z)
         cargo = self.tool("cargo", FAKE_CARGO)
-        env = dict(os.environ, FAKE_MODE=mode, FAKE_RECORD=str(self.dir / "record.json"), FAKE_CARGO_RECORD=str(self.dir / "cargo.json"), **(env or {}))
+        env = dict(os.environ, FAKE_MODE=mode, FAKE_RECORD=str(self.dir / "record.json"), FAKE_CARGO_RECORD=str(self.dir / "cargo.json"),
+                   FAKE_NSIS=str(self.dir / "nsis"), **(env or {}))
         return subprocess.run([sys.executable, "-I", str(self.dir / "apps/desktop/scripts/installer.py"), "--release", version,
                                "--zip", zip, "--out-dir", "out", "--tauri", str(tauri), "--sevenzip", str(sevenzip), "--cargo", str(cargo),
-                               *extra], cwd=self.dir, capture_output=True, text=True, env=env)
+                               "--nsis", str(self.dir / "nsis"), *extra], cwd=self.dir, capture_output=True, text=True, env=env)
 
     def zip_parts(self, zip=ZIP):
         with zipfile.ZipFile(self.dir / zip) as z:
@@ -198,9 +203,14 @@ if mode == "drop":
     del parts["app/world.js"]
 if mode == "extra":
     parts["app/stray.js"] = b"stray()"
+# NSIS's own files, as the NSIS toolset (FAKE_NSIS) has them; anything else, or a changed one, isn't ours
+own = {"$PLUGINSDIR/System.dll": "Plugins/x86-unicode/System.dll", "$PLUGINSDIR/nsDialogs.dll": "Plugins/x86-unicode/nsDialogs.dll",
+       "$PLUGINSDIR/nsis_tauri_utils.dll": "Plugins/x86-unicode/additional/nsis_tauri_utils.dll", "$PLUGINSDIR/modern-wizard.bmp": "Contrib/Graphics/Wizard/win.bmp"}
+def bytes_of(name):
+    return (pathlib.Path(os.environ["FAKE_NSIS"]) / own[name]).read_bytes() if name in own and not mode.startswith("changed-") else b"not ours"
 if mode.startswith("beside:"):
-    parts[mode[len("beside:"):]] = b"not ours"
-outside = mode[len("outside:"):] if mode.startswith("outside:") else None
+    parts[mode[len("beside:"):]] = bytes_of(mode[len("beside:"):])
+outside = mode.split(":", 1)[1] if mode.startswith(("outside:", "changed-outside:")) else None
 if mode == "changed":
     parts["LICENSE"] = b"Another licence\n"
 version = json.loads(pathlib.Path("tauri.conf.json").read_text())["version"]
@@ -210,13 +220,22 @@ out.mkdir(parents=True)
 if mode != "none":
     with zipfile.ZipFile(out / name, "w") as z:
         z.writestr("[NSIS].nsi", "; the script")
-        z.writestr("$PLUGINSDIR/System.dll", "MZ plugin")
+        z.writestr("$PLUGINSDIR/System.dll", bytes_of("$PLUGINSDIR/System.dll") if mode != "plugin" else b"MZ another plugin")
         if outside:
-            z.writestr(outside, "not ours")
+            z.writestr(outside, bytes_of(outside))
         for n, d in parts.items():
             z.writestr("$INSTDIR/" + n, d)
 if mode == "two":
     (out / "Desktop Buddies_0.0.1_x64-setup.exe").write_bytes(b"old")
+# the script it wrote for this build, where Tauri writes it: the hooks file, and the uninstall section
+# with the pre-uninstall hook first, as tauri-bundler 2.10.4's template has it
+hook = "  !ifmacrodef NSIS_HOOK_PREUNINSTALL\n    !insertmacro NSIS_HOOK_PREUNINSTALL\n  !endif\n"
+script = ("\ufeff!include MUI2.nsh\n" + ("" if mode == "nsi-noinclude" else f'!include "{pathlib.Path(nsis["installerHooks"]).resolve()}"\n')
+          + "Section Install\nSectionEnd\nSection Uninstall\n" + ("" if mode in ("nsi-nohook", "nsi-late") else hook)
+          + '  Delete "$INSTDIR\\uninstall.exe"\n' + ("  !insertmacro NSIS_HOOK_PREUNINSTALL\n" if mode == "nsi-late" else "")
+          + '  ${If} $DeleteAppDataCheckboxState = 1\n    RmDir /r "$APPDATA\\${BUNDLEID}"\n  ${EndIf}\nSectionEnd\n')
+(release / "nsis" / "x64").mkdir(parents=True, exist_ok=True)
+(release / "nsis" / "x64" / "installer.nsi").write_text(script, "utf-8")
 """
 
 # 7-Zip's `7z x <archive> -o<dir> -y`, for the zip above.
@@ -250,11 +269,29 @@ out.mkdir(parents=True)
 if mode == "cargo-none":
     sys.exit(0)
 sha = bytes.fromhex(os.environ["SETUP_PAYLOAD_SHA256"]) if mode != "cargo-nosha" else b"\0" * 32
+# A 64-bit PE with one section at RVA 0x1000: the SHA-256, then its imports, any delay-loaded ones, and
+# its load config with the DependentLoadFlags the linker writes.
 head = bytearray(0x200); head[:2] = b"MZ"; struct.pack_into("<I", head, 0x3C, 0x80); head[0x80:0x84] = b"PE\0\0"
 struct.pack_into("<HH", head, 0x84, 0x8664, 1); struct.pack_into("<H", head, 0x94, 0xF0)
-body = b"the setup window " + sha; body += b"\0" * (-len(body) % 0x200)
-struct.pack_into("<II", head, 0x80 + 24 + 0xF0 + 16, len(body), 0x200)
-exe = bytes(head) + body + (b"an overlay" if mode == "cargo-overlay" else b"")
+opt = 0x98
+struct.pack_into("<H", head, opt, 0x20B); struct.pack_into("<I", head, opt + 108, 16)
+sec = bytearray(0x600)
+body = b"the setup window " + sha
+sec[:len(body)] = body
+imports = ["kernel32.dll", "USER32.dll", "dwmapi.dll"] + (["version.dll"] if mode == "cargo-import" else [])
+names = 0x200
+for i, name in enumerate(imports):
+    struct.pack_into("<I", sec, 0x100 + i * 20 + 12, 0x1000 + names)
+    sec[names:names + len(name)] = name.encode(); names += len(name) + 1
+struct.pack_into("<II", head, opt + 112 + 1 * 8, 0x1000 + 0x100, 20 * (len(imports) + 1))
+if mode == "cargo-delay":
+    struct.pack_into("<I", sec, 0x1C0 + 4, 0x1000 + names); sec[names:names + 11] = b"uxtheme.dll"
+    struct.pack_into("<II", head, opt + 112 + 13 * 8, 0x1000 + 0x1C0, 64)
+struct.pack_into("<I", sec, 0x400, 0x140)
+struct.pack_into("<H", sec, 0x400 + 0x4E, 0 if mode == "cargo-noflag" else 0x800)
+struct.pack_into("<II", head, opt + 112 + 10 * 8, 0x1000 + 0x400, 0x140)
+struct.pack_into("<IIII", head, 0x80 + 24 + 0xF0 + 8, len(sec), 0x1000, len(sec), 0x200)
+exe = bytes(head) + bytes(sec) + (b"an overlay" if mode == "cargo-overlay" else b"")
 (out / "desktop-buddies-setup.exe").write_bytes(exe)
 """
 
@@ -496,6 +533,56 @@ class Installer(Base):
                 r = self.repo.setup(mode=f"beside:{name}")
                 self.assertEqual(r.returncode, 0, r.stderr)
 
+    def test_nsis_own_plugins_are_the_toolsets_own_bytes(self):
+        self.refused_setup(self.repo.setup(mode="plugin"), "$PLUGINSDIR/System.dll isn't the NSIS toolset's Plugins/x86-unicode/System.dll")
+        for name in ("$PLUGINSDIR/nsis_tauri_utils.dll", "$PLUGINSDIR/modern-wizard.bmp"):
+            with self.subTest(name):
+                self.refused_setup(self.repo.setup(mode=f"changed-outside:{name}"), f"{name} isn't the NSIS toolset's")
+        (self.repo.dir / "another-nsis").mkdir()
+        self.refused_setup(self.repo.setup("--nsis", self.repo.dir / "another-nsis"), "no Plugins/x86-unicode/System.dll in the NSIS toolset")
+
+    def test_7zip_opens_the_bytes_that_ship(self):
+        """One read of the bundler's setup: 7-Zip opens a private copy of it, and those bytes are embedded."""
+        r = self.repo.setup()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        _, _, inner = outer_parts((self.repo.dir / "out" / self.SETUP).read_bytes())
+        with zipfile.ZipFile(io.BytesIO(inner)) as z:
+            got = {n[len("$INSTDIR/"):]: z.read(n) for n in z.namelist() if n.startswith("$INSTDIR/")}
+        self.assertEqual(got, self.zipped())
+        src = (REPO / "apps/desktop/scripts/installer.py").read_text()
+        main = src[src.index("def main():"):]
+        self.assertEqual(main.count("setup.read_bytes()"), 1, "the setup is read once")
+        self.assertLess(main.index("inner = setup.read_bytes()"), main.index("opened(o, inner, stage)"))
+
+    def test_the_uninstall_script_runs_the_hook_first(self):
+        """The script the bundler wrote for this build must include hooks.nsh and run the pre-uninstall hook
+        before anything reads the box or deletes app data: a Tauri that moves or drops it stops the build."""
+        self.refused_setup(self.repo.setup(mode="nsi-nohook"), "runs the pre-uninstall hook 0 times, not once")
+        self.refused_setup(self.repo.setup(mode="nsi-late"), 'does something before the pre-uninstall hook: Delete "$INSTDIR\\uninstall.exe"')
+        self.refused_setup(self.repo.setup(mode="nsi-noinclude"), "it doesn't include hooks.nsh")
+
+    def test_the_real_template_runs_the_hook_first(self):
+        """tauri-bundler 2.10.4's own template, with hooks.nsh named as Tauri names it, passes; and with
+        the hook moved below the box, or gone, it doesn't."""
+        found = sorted(pathlib.Path.home().glob(".cargo/registry/src/*/tauri-bundler-2.10.4/src/bundle/windows/nsis/installer.nsi"))
+        if not found:
+            self.skipTest("tauri-bundler 2.10.4 isn't in the cargo registry here")
+        spec = importlib.util.spec_from_file_location("installer", REPO / "apps/desktop/scripts/installer.py")
+        installer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(installer)
+        hooks = REPO / "apps/desktop/setup/hooks.nsh"
+        t = found[0].read_text().replace("{{installer_hooks}}", str(hooks.resolve()))
+        nsi = self.repo.dir / "installer.nsi"
+        nsi.write_text(t)
+        self.assertEqual(installer.check_script(nsi, hooks), [])
+        hook = "  !ifmacrodef NSIS_HOOK_PREUNINSTALL\n    !insertmacro NSIS_HOOK_PREUNINSTALL\n  !endif\n"
+        self.assertIn(hook, t)
+        box = "  ${If} $DeleteAppDataCheckboxState = 1"
+        nsi.write_text(t.replace(hook, "").replace(box, hook + box))
+        self.assertTrue(installer.check_script(nsi, hooks))
+        nsi.write_text(t.replace(hook, ""))
+        self.assertTrue(installer.check_script(nsi, hooks))
+
     def test_refuses_any_file_outside_the_install_folder_but_nsis_own(self):
         """7-Zip shows the install folder beside NSIS's own files: everything there is looked at too."""
         for name in ("$APPDATA/stray.json", "stray.json", "$PLUGINSDIR/evil.dll", "$INSTDIR2/x.txt", "$APPDATA/LICENSE", "elsewhere/app/hub.html"):
@@ -681,6 +768,20 @@ class Installer(Base):
     def test_refuses_when_cargo_fails_or_makes_nothing(self):
         self.refused_setup(self.repo.setup(mode="cargo-fail"), "cargo couldn't build the setup window")
         self.refused_setup(self.repo.setup(mode="cargo-none"), "cargo made no desktop-buddies-setup.exe")
+
+    def test_the_window_imports_only_the_listed_dlls_from_system32(self):
+        self.refused_setup(self.repo.setup(mode="cargo-noflag"), "DependentLoadFlags are 0x0, not 0x800 (System32 only)")
+        self.refused_setup(self.repo.setup(mode="cargo-import"), "the setup window imports version.dll, which isn't on the list")
+        self.refused_setup(self.repo.setup(mode="cargo-delay"), "the setup window delay-loads uxtheme.dll")
+
+    def test_the_window_imports_the_crate_asks_for(self):
+        """build.rs links it with System32-only dependent loads, and main() sets the same for what it loads."""
+        build = (REPO / "apps/desktop/setup/build.rs").read_text()
+        self.assertIn('cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800', build)
+        win = (REPO / "apps/desktop/setup/src/win/mod.rs").read_text()
+        main = win[win.index("pub fn main() -> u32 {"):]
+        self.assertLess(main.index("SetDefaultDllDirectories"), main.index("parse_line"), "first thing in main")
+        self.assertNotIn("DwmSetWindowAttribute(", (REPO / "apps/desktop/setup/src/win/window.rs").read_text().replace('s!("DwmSetWindowAttribute")', ""))
 
     def test_refuses_a_window_built_for_another_setup_or_with_bytes_after_it(self):
         self.refused_setup(self.repo.setup(mode="cargo-nosha"), "wasn't built with this NSIS setup's SHA-256")

@@ -14,14 +14,18 @@ Everything goes in from the zip, byte for byte: the zip is unpacked into a stagi
 src-tauri, the bundler takes the exe and the files from there, and is told not to patch or sign the
 exe. The build's own target folder is never touched. The version is tauri.conf.json's, which is the
 exe's own, and must be <X.Y.Z>. Every name in the zip must be a plain relative path to one of the
-release's files, checked before anything is written. Once it's built, 7-Zip opens the installer again
-to check it holds the zip's files, the same bytes, and nothing else but NSIS's own named files.
+release's files, checked before anything is written. Once it's built, the installer is read once,
+and 7-Zip opens a private copy of those bytes to check they hold the zip's files, the same bytes, and
+nothing else but NSIS's own named files; the plugins among those must be the NSIS toolset's own
+(--nsis), byte for byte. Those same bytes are the ones that ship.
 
 Its uninstaller never deletes the buddies: apps/desktop/setup/hooks.nsh, Tauri's own hook file, has
 Installed apps run it past its confirm page and its "Delete the application data" box, and has it
 leave %APPDATA% alone even when that box is ticked by hand. apps/desktop/setup/English.nsh, Tauri's
 customLanguageFiles, words that box for what it now does: "Your buddies and settings are kept either
 way". It's the bundler's own English.nsh but that line, checked against the copy in --tauri itself.
+The script the bundler wrote for this build (installer.nsi) is read too: it must include hooks.nsh,
+and its uninstall section must run the hook before anything in it reads that box or deletes app data.
 
 Then the setup window goes round it (apps/desktop/setup): cargo builds it with the NSIS setup's SHA-256
 and length, the release's file list and the window's page (--setup-ui, from vite.setup.config.ts)
@@ -29,7 +33,9 @@ built in, and the NSIS setup goes after it, byte for byte, behind a 16-byte head
 it from a fresh folder in %TEMP% after checking it against that SHA-256; with /S it shows nothing and
 runs it with /S. The finished file is checked again: the setup window as cargo built it, the header,
 and the NSIS setup that 7-Zip checked, and nothing else. Every crate in the setup window's lock must be
-one the app's lock has, at the same version, so the notices cover them.
+one the app's lock has, at the same version, so the notices cover them. The setup window runs from
+Downloads, where anything can sit beside it, so it must import only the DLLs named here, with none
+delay-loaded, and load them from System32 only (its DependentLoadFlags).
 
 With --art, the Rumi.buddy apps/desktop/setup/rumi.json pins by size and SHA-256, the window shows
 her poses, taken from it by apps/desktop/setup/setup-art.py (which needs Pillow 11.3 or later). Without
@@ -38,7 +44,8 @@ it, the window draws Pip.
 It writes desktop-buddies-<X.Y.Z>-setup-x64.exe into <dir> and its line into SHA256SUMS.txt there,
 beside the zip's. --tauri is the Tauri CLI (cargo-tauri, from `cargo install tauri-cli`), --sevenzip
 is 7-Zip, and --cargo is cargo; --target is passed on to the bundler, and is the setup window's target
-too (x86_64-pc-windows-msvc without it).
+too (x86_64-pc-windows-msvc without it). --nsis is the NSIS toolset the bundler used,
+%LOCALAPPDATA%\\tauri\\NSIS on Windows, where Tauri keeps it.
 """
 import argparse
 import hashlib
@@ -77,6 +84,20 @@ NOTICES = "THIRD-PARTY-NOTICES.txt"
 # script, and the uninstaller. Anything else in the installer is refused.
 NSIS_OWN = {"[NSIS].nsi", "uninstall.exe", *(f"$PLUGINSDIR/{n}" for n in (
     "System.dll", "nsDialogs.dll", "StartMenu.dll", "NSISdl.dll", "nsis_tauri_utils.dll", "modern-wizard.bmp"))}
+# Where each of NSIS's own plugins in the installer comes from in the NSIS toolset Tauri uses (--nsis).
+# The wizard's picture is MUI's own default. (Tauri checks nsis_tauri_utils.dll's SHA-1 as it downloads it.)
+NSIS_FROM = {
+    **{f"$PLUGINSDIR/{n}": f"Plugins/x86-unicode/{n}" for n in ("System.dll", "nsDialogs.dll", "StartMenu.dll", "NSISdl.dll")},
+    "$PLUGINSDIR/nsis_tauri_utils.dll": "Plugins/x86-unicode/additional/nsis_tauri_utils.dll",
+    "$PLUGINSDIR/modern-wizard.bmp": "Contrib/Graphics/Wizard/win.bmp",
+}
+# The DLLs the setup window may import, and from System32 only: LOAD_LIBRARY_SEARCH_SYSTEM32 as its
+# DependentLoadFlags. A new one stops the build until it's looked at.
+WINDOW_IMPORTS = {
+    "kernel32.dll", "ntdll.dll", "user32.dll", "gdi32.dll", "advapi32.dll", "shell32.dll", "shlwapi.dll", "ole32.dll",
+    "oleaut32.dll", "combase.dll", "comctl32.dll", "imm32.dll", "dwmapi.dll", "bcryptprimitives.dll", "api-ms-win-core-synch-l1-2-0.dll",
+}
+LOAD_SYSTEM32 = 0x800
 # Characters a Windows file name can't hold, or holds as something else: a drive or stream, a folder.
 NOT_IN_NAMES = set('\\:<>"|?*') | {chr(c) for c in range(32)}
 BUNDLE = {
@@ -219,16 +240,24 @@ def build(o, stage, exe, cfg):
     made = sorted(p.name for p in (release / "bundle" / "nsis").glob("*.exe")) if (release / "bundle" / "nsis").is_dir() else []
     if made != [name]:
         stop(f"the bundler should have made {name} alone, and made {made or 'nothing'}")
-    return release / "bundle" / "nsis" / name
+    # the bundler writes its script for this build in nsis\<arch>, beside where it builds
+    return release / "bundle" / "nsis" / name, release / "nsis" / "x64" / "installer.nsi"
 
 
-def opened(o, setup, stage):
+def opened(o, inner, stage):
     """Every file in the installer, as 7-Zip opens it, by path, and the folder the install folder's files
-    are in: the exe's."""
+    are in: the exe's. 7-Zip opens a copy of `inner`, the bytes that ship, in a folder of the stage's own,
+    and the copy must still be those bytes after."""
+    look = stage / "look"
+    look.mkdir()
+    setup = look / "setup.exe"
+    setup.write_bytes(inner)
     into = stage / "opened"
     r = subprocess.run([o.sevenzip, "x", str(setup), f"-o{into}", "-y"], capture_output=True, text=True)
     if r.returncode != 0:
-        stop(f"7-Zip couldn't open {setup.name}: {(r.stderr or r.stdout).strip()[-500:]}")
+        stop(f"7-Zip couldn't open the installer: {(r.stderr or r.stdout).strip()[-500:]}")
+    if setup.read_bytes() != inner:
+        stop("the installer's copy changed while 7-Zip opened it")
     exes = [p for p in into.rglob(EXE_NAME) if p.is_file()]
     if len(exes) != 1:
         stop(f"the installer holds {len(exes)} copies of the exe, not one")
@@ -253,6 +282,154 @@ def compare(want, opened_files):
         name = n[len(inside):] if n.startswith(inside) else None
         if name not in want and name not in NSIS_OWN and n not in NSIS_OWN:
             out.append(f"{n} shouldn't be there")
+    return out
+
+
+def nsis_root(o):
+    """The NSIS toolset the bundler used: --nsis, or where Tauri keeps it on Windows."""
+    if o.nsis:
+        return o.nsis
+    local = os.environ.get("LOCALAPPDATA")
+    if os.name != "nt" or not local:
+        stop("--nsis: the NSIS toolset the bundler used (it's %LOCALAPPDATA%\\tauri\\NSIS only on Windows)")
+    return pathlib.Path(local) / "tauri" / "NSIS"
+
+
+def check_own(opened_files, root):
+    """What's wrong with NSIS's own files in the installer: each plugin and the wizard's picture, where
+    7-Zip shows it beside the install folder or in it, must be the NSIS toolset's own file, byte for byte.
+    The script and the uninstaller are made by makensis for this build, so there's no file of the
+    toolset's to hold them to: the script is checked as installer.nsi instead (check_script)."""
+    files, inside = opened_files
+    out = []
+    for path, data in sorted(files.items()):
+        name = path if path in NSIS_FROM else path[len(inside):] if path.startswith(inside) else None
+        if name not in NSIS_FROM:
+            continue
+        theirs = root / NSIS_FROM[name]
+        try:
+            want = theirs.read_bytes()
+        except OSError as e:
+            out.append(f"{name}: no {NSIS_FROM[name]} in the NSIS toolset to hold it to ({e.strerror})")
+            continue
+        if data != want:
+            out.append(f"{path} isn't the NSIS toolset's {NSIS_FROM[name]}")
+    return out
+
+
+def uninstall_section(script):
+    """installer.nsi's Section Uninstall, line by line, without the comments, or None."""
+    lines = [line.split(";", 1)[0].strip() for line in script.splitlines()]
+    starts = [i for i, line in enumerate(lines) if re.fullmatch(r"Section\s+Uninstall", line, re.I)]
+    if len(starts) != 1:
+        return None
+    end = next((i for i in range(starts[0] + 1, len(lines)) if re.fullmatch(r"SectionEnd", lines[i], re.I)), None)
+    return None if end is None else [line for line in lines[starts[0] + 1:end] if line]
+
+
+def check_script(nsi, hooks):
+    """What's wrong with the NSIS script the bundler wrote for this build: it must include hooks.nsh, and
+    its uninstall section must start with the pre-uninstall hook, before anything reads the box's state
+    or deletes app data. A Tauri that moves the hook, or drops it, stops the build here."""
+    try:
+        script = nsi.read_text("utf-8-sig")
+    except (OSError, UnicodeDecodeError) as e:
+        return [f"couldn't read the bundler's script {nsi.name}: {e}"]
+    out = []
+    includes = [m.group(1) for m in re.finditer(r'(?im)^\s*!include\s+"([^"]+)"', script)]
+    if not any(pathlib.Path(p).name == hooks.name and pathlib.Path(p).is_file() and pathlib.Path(p).samefile(hooks) for p in includes):
+        out.append(f"it doesn't include {hooks.name}")
+    section = uninstall_section(script)
+    if section is None:
+        return out + ["it has no one Section Uninstall"]
+    hook = "!insertmacro NSIS_HOOK_PREUNINSTALL"
+    at = [i for i, line in enumerate(section) if line == hook]
+    if len(at) != 1:
+        return out + [f"its uninstall section runs the pre-uninstall hook {len(at)} times, not once"]
+    before = [line for line in section[:at[0]] if line != "!ifmacrodef NSIS_HOOK_PREUNINSTALL"]
+    if before:
+        out.append(f"its uninstall section does something before the pre-uninstall hook: {before[0]}")
+    risky = re.compile(r"DeleteAppDataCheckboxState|\$(APPDATA|LOCALAPPDATA)\b", re.I)
+    first_risky = next((i for i, line in enumerate(section) if risky.search(line)), None)
+    if first_risky is None:
+        out.append("its uninstall section never reads the box's state: the template has changed, look again")
+    elif first_risky < at[0]:
+        out.append(f"its uninstall section reads the box or app data before the hook: {section[first_risky]}")
+    sets = [line for line in section[at[0] + 1:] if re.search(r"(StrCpy|SendMessage|Pop|IntOp)\b.*\$DeleteAppDataCheckboxState", line, re.I) and not line.startswith("${")]
+    if sets:
+        out.append(f"its uninstall section sets the box's state after the hook: {sets[0]}")
+    return out
+
+
+def pe_parts(exe):
+    """A 64-bit PE's imports, delay-loaded imports and DependentLoadFlags, as Windows reads them."""
+    def u(fmt, at):
+        if at < 0 or at + struct.calcsize(fmt) > len(exe):
+            raise ValueError("cut short")
+        return struct.unpack_from(fmt, exe, at)[0]
+    if exe[:2] != b"MZ":
+        raise ValueError("no MZ")
+    pe = u("<I", 0x3C)
+    if exe[pe:pe + 4] != b"PE\0\0":
+        raise ValueError("no PE signature")
+    count, optional = u("<H", pe + 6), u("<H", pe + 20)
+    opt = pe + 24
+    if u("<H", opt) != 0x20B:
+        raise ValueError("not a 64-bit PE")
+    dirs = u("<I", opt + 108)
+    table = opt + optional
+    sections = [(u("<I", table + i * 40 + 12), max(u("<I", table + i * 40 + 8), u("<I", table + i * 40 + 16)), u("<I", table + i * 40 + 20)) for i in range(count)]
+
+    def at(rva):
+        for va, size, raw in sections:
+            if va <= rva < va + size:
+                return rva - va + raw
+        raise ValueError(f"RVA {rva:#x} is in no section")
+
+    def directory(i):
+        return (u("<I", opt + 112 + i * 8), u("<I", opt + 112 + i * 8 + 4)) if i < dirs else (0, 0)
+
+    def name(rva):
+        start = at(rva)
+        end = exe.index(b"\0", start)
+        return exe[start:end].decode("ascii").lower()
+
+    imports = []
+    rva, size = directory(1)
+    if rva:
+        d = at(rva)
+        while u("<I", d + 12):
+            imports.append(name(u("<I", d + 12)))
+            d += 20
+    delayed = []
+    rva, size = directory(13)
+    if rva and size:
+        d = at(rva)
+        while u("<I", d + 4):
+            delayed.append(name(u("<I", d + 4)))
+            d += 32
+    rva, size = directory(10)
+    flags = None
+    if rva and size >= 0x50 and u("<I", at(rva)) >= 0x50:
+        flags = u("<H", at(rva) + 0x4E)
+    return imports, delayed, flags
+
+
+def check_window(window):
+    """What's wrong with the setup window as an exe that runs from Downloads: an import not in
+    WINDOW_IMPORTS, any delay-loaded one, or DependentLoadFlags that aren't System32 only."""
+    try:
+        imports, delayed, flags = pe_parts(window)
+    except (ValueError, UnicodeDecodeError) as e:
+        return [f"the setup window's imports can't be read: {e}"]
+    out = []
+    extra = sorted(set(imports) - WINDOW_IMPORTS)
+    if extra:
+        out.append(f"the setup window imports {', '.join(extra)}, which isn't on the list: look at why, then add it")
+    if delayed:
+        out.append(f"the setup window delay-loads {', '.join(delayed)}")
+    if flags != LOAD_SYSTEM32:
+        out.append(f"the setup window's DependentLoadFlags are {'missing' if flags is None else hex(flags)}, not {LOAD_SYSTEM32:#x} (System32 only)")
     return out
 
 
@@ -338,7 +515,11 @@ def build_window(o, stage, inner, want, art_dir):
     built = target_dir / target / "release" / SETUP_EXE
     if not built.is_file():
         stop(f"cargo made no {SETUP_EXE}")
-    return built.read_bytes()
+    window = built.read_bytes()
+    problems = check_window(window)
+    if problems:
+        stop("; ".join(problems))
+    return window
 
 
 def assemble(window, inner):
@@ -389,6 +570,7 @@ def main():
     args.add_argument("--cargo", default="cargo")
     args.add_argument("--setup-ui", type=pathlib.Path, default=DESKTOP / "dist" / "setup", help="the setup window's page, built by vite.setup.config.ts")
     args.add_argument("--art", type=pathlib.Path, help="the Rumi.buddy rumi.json pins, whose poses the window shows")
+    args.add_argument("--nsis", type=pathlib.Path, help="the NSIS toolset the bundler used (%%LOCALAPPDATA%%\\tauri\\NSIS on Windows)")
     o = args.parse_args()
 
     want = from_zip(o, packer())
@@ -396,11 +578,16 @@ def main():
     # Beside src-tauri, so on its drive: Tauri reads a resource by its path relative to src-tauri.
     stage = pathlib.Path(tempfile.mkdtemp(prefix=".installer-", dir=DESKTOP))
     try:
-        setup = build(o, stage, want[EXE_NAME], stage_files(want, stage))
-        problems = compare(want, opened(o, setup, stage))
+        setup, nsi = build(o, stage, want[EXE_NAME], stage_files(want, stage))
+        problems = check_script(nsi, HOOKS)
+        if problems:
+            stop(f"the bundler's script for this build won't keep the buddies: {'; '.join(problems)}")
+        # One read: these bytes are checked, and these bytes ship.
+        inner = setup.read_bytes()
+        files = opened(o, inner, stage)
+        problems = compare(want, files) + check_own(files, nsis_root(o))
         if problems:
             stop(f"the installer isn't the zip: {'; '.join(problems)}")
-        inner = setup.read_bytes()
         window = build_window(o, stage, inner, want, art(o, stage))
         outer = assemble(window, inner)
         problems = check_assembled(outer, window, inner)

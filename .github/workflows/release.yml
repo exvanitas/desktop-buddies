@@ -214,6 +214,14 @@ jobs:
           "$tmp/setup-py/Scripts/python" -I apps/desktop/scripts/installer.py --release "$VERSION" --zip "out/desktop-buddies-$VERSION-windows-x64.zip" --out-dir out --art "$tmp/rumi/Rumi.buddy"
           grep -- "-setup-x64.exe$" out/SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
 
+      # The finished setup's own --check, on this runner's WebView2: its page loads, the NSIS setup inside
+      # is whole, and it shows Rumi. A release can't ship Pip.
+      - name: Setup check
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: apps/desktop/shell-check/installer-check.ps1 -CheckOnly -Setup "out/desktop-buddies-$env:VERSION-setup-x64.exe" -Art rumi -Out setup-check
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release

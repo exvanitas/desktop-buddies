@@ -243,7 +243,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'packing the zip failed' }
           python -I apps/desktop/scripts/installer.py --release $v --zip installer/desktop-buddies-$v-windows-x64.zip --out-dir installer
           if ($LASTEXITCODE) { throw 'building the installer failed' }
-          apps/desktop/shell-check/installer-check.ps1 -Setup installer/desktop-buddies-$v-setup-x64.exe -OldSetup installer-old/desktop-buddies-$old-setup-x64.exe -OldVersion $old -Exe exe/desktop-buddies.exe -App apps/desktop/dist/app -Version $v -Out results
+          apps/desktop/shell-check/installer-check.ps1 -Setup installer/desktop-buddies-$v-setup-x64.exe -OldSetup installer-old/desktop-buddies-$old-setup-x64.exe -OldVersion $old -Exe exe/desktop-buddies.exe -App apps/desktop/dist/app -Version $v -Art pip -Out results
 
       # winget's own check of the manifests, written for the installer just built. A runner image with
       # no winget says so in a warning and the summary: then the schema tests in tools/release are all.
