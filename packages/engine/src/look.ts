@@ -59,14 +59,18 @@ export function createLook(world: WorldState, me: Character, P: PetState, { bubb
     return r;
   }
 
+  /* the frame a pose's art ends on when its time is up at `end`: the last one shown before then */
+  const ending = (r: Resolved, end: number) => (Math.max(Math.ceil(end * r.fps / 60 - 1e-9), 1) - 1) % r.frames.length;
   /* `dt`: the world time since the last render, which a hand-on between animations counts down.
-     `entry`: which run of a behaviour or clip this is, so starting the same one again hands on too. */
-  function render(pose: string, anim: string | undefined, once: boolean, dt = 0, entry = 0) {
+     `entry`: which run of a behaviour or clip this is, so starting the same one again hands on too.
+     `end`: when the pose's time is up (60 Hz frames); from then on the frame it ends on holds. */
+  function render(pose: string, anim: string | undefined, once: boolean, dt = 0, entry = 0, end = Infinity) {
     const key = pose as PoseKey;
     const r = resolve(key);
     let fi;
     if ((key === 'dragL' || key === 'dragR') && r.exact && r.frames.length === 2) fi = Math.abs(P.swing) > 30 ? 1 : 0;
     else if (once) fi = Math.min(Math.floor(P.t * r.fps / 60), r.frames.length - 1);
+    else if (P.t >= end) fi = ending(r, end);
     else fi = Math.floor(P.t * r.fps / 60) % r.frames.length;
     const f = r.frames[fi]!;
     /* a format 3 frame is its pose's AVIF and which picture: anim.ts in the view draws it */
@@ -197,8 +201,14 @@ export function createLook(world: WorldState, me: Character, P: PetState, { bubb
     /* the character changed: art and name start again */
     refresh() { cache.clear(); tag.text = me.data.name || ''; },
     center: () => ({ x: geo.cx, y: geo.cy, s: me.size, k: P.k }),
-    /* Is what she shows for this pose, her own art or a fallback's, clearly lower than her standing art? The main image isn't. */
-    down(pose: string) { const r = resolve(pose as PoseKey); return !!r.key && tall(r) < DOWN * tall(resolve('stand')); }
+    /* Is what she shows for this pose, her own art or a fallback's, clearly lower than her standing art? The main image isn't.
+       `end`: the pose is ending at this time of its art (60 Hz frames), so the frame it ends on is judged, the last one
+       before that time: a Dizzy that ends lying down gets up, however the ticks fall. Without it, the pose's whole box;
+       a file whose frames all carry the pose's whole box is judged as before either way. */
+    down(pose: string, end?: number) {
+      const r = resolve(pose as PoseKey), bb = end === undefined ? r.bb : r.frames[ending(r, end)]!.bb;
+      return !!r.key && (bb.y1 - bb.y0) * r.scale < DOWN * tall(resolve('stand'));
+    }
   };
 }
 export type Look = ReturnType<typeof createLook>;

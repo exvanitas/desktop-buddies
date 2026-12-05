@@ -52,9 +52,60 @@ test('the line is 90% of standing, by height times scale', () => {
   assert.strictEqual(at(.6), 'stand_up');
 });
 
-test('every frame counts: one tall frame makes the pose tall', () => {
-  assert.strictEqual(getsUp({ stand: art('stand', [.9]), dizzy: art('dizzy', [.5, .9, .5]), stand_up: UP }), null);
-  assert.strictEqual(getsUp({ stand: art('stand', [.5, .9]), dizzy: art('dizzy', [.6]), stand_up: UP }), 'stand_up', 'and in Stand too');
+test('the frame she ends on counts: a Dizzy that sinks down gets up, one that ends standing doesn\'t', () => {
+  assert.strictEqual(getsUp({ stand: art('stand', [.9]), dizzy: art('dizzy', [.9, .9, .5]), stand_up: UP }), 'stand_up');
+  assert.strictEqual(getsUp({ stand: art('stand', [.9]), dizzy: art('dizzy', [.5, .5, .9]), stand_up: UP }), null);
+});
+
+/* Three passes of a 30-tick Dizzy at 6 fps. A tick landing exactly on its end shows the first frame of a pass
+   that never plays; one stepping over it never shows that frame. Either way she ends on the last frame. */
+test('the frame she ends on is the last of her last pass, wherever the ticks fall', () => {
+  for (const [hs, want] of [[[.9, .9, .5], 'stand_up'], [[.5, .5, .9], null]] as const) {
+    for (const dt of [1, 2.4]) {
+      const { pet } = onFloor({ stand: art('stand', [.9]), dizzy: art('dizzy', [...hs]), stand_up: UP });
+      pet.go('dizzy'); pet.P.dur = 90;
+      let landed = false;
+      for (let i = 0; i < 200 && !pet.P.clip && pet.P.state === 'dizzy'; i++) { pet.tick(dt); if (pet.P.t === 90) landed = true; }
+      assert.strictEqual(landed, dt === 1, `ticks of ${dt}: one lands on the end exactly or none does`);
+      assert.strictEqual(pet.P.clip ? pet.P.clip.pose : null, want, `ending ${hs.join()}, ticks of ${dt}`);
+    }
+  }
+});
+
+/* What's drawn from her last pass of Dizzy into Stand up holds no upright frame: once Dizzy's time is up
+   its last frame holds, so a tick landing exactly on its end doesn't flash the first frame of a pass
+   that never plays. Ticks of 1 and 3 land on 90; ticks of 2.4 step over it. */
+test('no upright frame is drawn between Dizzy and Stand up, wherever the ticks fall', () => {
+  for (const dt of [1, 3, 2.4]) {
+    const { pet } = onFloor({ stand: art('stand', [.9]), dizzy: art('dizzy', [.9, .9, .5]), stand_up: UP });
+    pet.go('dizzy'); pet.P.dur = 90;
+    const shown: string[] = [];
+    let landed = false;
+    for (let i = 0; i < 200 && pet.P.clip?.pose !== 'stand_up'; i++) {
+      pet.tick(dt); if (pet.P.t === 90) landed = true;
+      shown.push(pet.frame({ x: 0, y: 0, scale: 1 }).src!.split(',')[1]!);
+    }
+    assert.strictEqual(landed, dt !== 2.4, `ticks of ${dt}: one lands on the end exactly or none does`);
+    const last = shown.lastIndexOf('dizzy2');
+    assert.ok(last >= 0 && shown.length - last <= 2, `ticks of ${dt}: Dizzy ends lying down (${shown.slice(-3)})`);
+    assert.deepStrictEqual(shown.slice(last + 1), ['up0'], `ticks of ${dt}: then straight into Stand up`);
+  }
+});
+
+/* Only a pose that ends is judged by its last frame. Asked to sit while Stand shows a frame at 85% of
+   her full height, she is standing, so she sits down. */
+test('a request made mid-pose judges the pose by its whole box', () => {
+  const { w, pet } = onFloor({ stand: art('stand', [1, .85]), sit: art('sit', [.6]), sit_down: art('sitdown', [.9, .6]) });
+  assert.ok(w.until(() => pet.P.state === 'idle' && !pet.P.clip && Math.floor(pet.P.t * 6 / 60) % 2 === 1, 600), 'Stand shows its low frame');
+  pet.act('sit');
+  assert.strictEqual(pet.P.clip?.pose, 'sit_down');
+});
+
+test('a file whose frames all carry the pose\'s whole box: one tall frame makes the pose tall, as before', () => {
+  const whole = (name: string, hs: number[]) => { const a = art(name, hs), top = 1 - Math.max(...hs); for (const f of a.frames) f.bb.y0 = top; return a; };
+  assert.strictEqual(getsUp({ stand: art('stand', [.9]), dizzy: whole('dizzy', [.5, .9, .5]), stand_up: UP }), null);
+  assert.strictEqual(getsUp({ stand: whole('stand', [.5, .9]), dizzy: art('dizzy', [.6]), stand_up: UP }), 'stand_up', 'and in Stand: its whole box');
+  assert.strictEqual(getsUp({ stand: art('stand', [.5, .9]), dizzy: art('dizzy', [.6]), stand_up: UP }), 'stand_up', 'Stand is always its whole box');
 });
 
 test('with no Stand art, standing is the main image', () => {

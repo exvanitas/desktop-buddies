@@ -96,8 +96,9 @@ export interface Actor {
   clipLength(pose: string): number;
   /* How long one pass of her own art for a pose lasts, or 0 when it has one frame or none. */
   loop(pose: string): number;
-  /* Is her own art for this pose clearly lower than her standing art? Without art of its own, yes. */
-  down(pose: string): boolean;
+  /* Is her own art for this pose clearly lower than her standing art? Without art of its own, yes.
+     `end`, as the pose ends: the time of its art it ends at, so the frame it ends on is judged. */
+  down(pose: string, end?: number): boolean;
   /* how the pace table is read */
   duration(name: string): number | [number, number];
   weight(name: string): number;
@@ -142,9 +143,9 @@ export function createRunner<A extends Actor>(book: Book, parts: Parts<A>, actor
     if (arg && arg.line != null) { if (step.say) actor.say(arg.line); }
     else if (step.say && (step.odds === undefined || actor.random() < step.odds)) actor.say(actor.line(step.say));
   }
-  /* the clip to play, if she has art for it and its pose asks for it */
-  function drawn(c: Clip | undefined, pose: string) {
-    if (!c || (c.ifDown && !actor.down(pose))) return null;
+  /* the clip to play, if she has art for it and its pose asks for it (by the frame it ends on, at `end`) */
+  function drawn(c: Clip | undefined, pose: string, end?: number) {
+    if (!c || (c.ifDown && !actor.down(pose, end))) return null;
     return actor.hasArt(c.clip) ? c.clip : c.or && actor.hasArt(c.or) ? c.or : null;
   }
   /* the pose a clip that just ended showed, while it hands on */
@@ -241,8 +242,13 @@ export function createRunner<A extends Actor>(book: Book, parts: Parts<A>, actor
   function clip(pose: string, then: () => void) {
     P.clip = { pose, then }; P.t = 0; P.dur = actor.clipLength(pose); entered++;
   }
+  /* When a timed step's art ends: the end of the pass its time is up in (passEnd), or never for a step
+     that isn't timed, or one a motion stopped (its time is 0). */
+  function ends(step: Step) { return (step.hold || step.once) && P.dur > 0 ? passEnd(P.dur, step.hold ? actor.loop(pose()) : 0) : Infinity; }
+  /* How she gets up is chosen by the frame the step ends on: its time is up at the end of its pass, or now
+     if a motion stopped it, whatever the size of the ticks that got there. */
   function finish(b: Behaviour) {
-    const exit = drawn(b.exit, b.main.pose);
+    const end = ends(b.main), exit = drawn(b.exit, b.main.pose, end < Infinity ? end : P.t);
     if (exit) return clip(exit, () => after(b));
     after(b);
   }
@@ -300,6 +306,8 @@ export function createRunner<A extends Actor>(book: Book, parts: Parts<A>, actor
     anim: () => P.clip ? undefined : book.behaviours[P.state]!.main.anim,
     /* does the art stop on its last frame? */
     once: () => !!P.clip || !!book.behaviours[P.state]!.main.once,
+    /* when the art stops: past it, the frame it ended on holds until the step hands on */
+    end: () => P.clip ? Infinity : ends(book.behaviours[P.state]!.main),
     calm: () => !!book.behaviours[P.state]!.calm
   };
 }
