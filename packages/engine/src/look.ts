@@ -70,7 +70,7 @@ export function createLook(world: WorldState, me: Character, P: PetState, { bubb
     /* a blink she turns in: her shut frames shared out over it, on the motion's clock (a tick's world
        time isn't a whole frame to the last bit, so the same allowance as its turn) */
     const b = P.blink && P.blink.pose === key && r.exact && r.blink ? P.blink : null;
-    if (b) fi = r.blink![Math.min(r.blink!.length - 1, Math.floor((b.t + 1e-6) / TURN.blink * r.blink!.length))]!;
+    if (b) fi = r.blink![clamp(Math.floor((b.t + 1e-6) / TURN.blink * r.blink!.length), 0, r.blink!.length - 1)]!;
     else if ((key === 'dragL' || key === 'dragR') && r.exact && r.frames.length === 2) fi = Math.abs(P.swing) > 30 ? 1 : 0;
     else if (once) fi = Math.min(Math.floor(P.t * r.fps / 60), r.frames.length - 1);
     else fi = Math.floor(P.t * r.fps / 60) % r.frames.length;

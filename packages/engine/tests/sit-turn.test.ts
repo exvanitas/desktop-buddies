@@ -28,7 +28,7 @@ function sitting(o: Options = {}) {
   const step = o.step || 1;
   let t = w.now.t;
   /* one tick with the cursor `dx` across from her middle and `up` above her feet; the frame drawn */
-  const tick = (dx: number, up = 50) => { w.sim.input.pointer(x + dx, y - up); t += 16.667 * step; w.now.t = t; w.sim.advance(t); return w.sim.frame({ x: 0, y: 0, scale: 1 }).pets[0]!; };
+  const tick = (dx: number, up = 50, by = step) => { w.sim.input.pointer(x + dx, y - up); t += 16.667 * by; w.now.t = t; w.sim.advance(t); return w.sim.frame({ x: 0, y: 0, scale: 1 }).pets[0]!; };
   /* Ticks for `frames` 60 Hz frames, the cursor where `at` says at each tick's time. Gives the time of
      each turn, counting the first tick of the hold as 0. */
   const hold = (frames: number, at: (f: number) => [number, number?]) => {
@@ -217,3 +217,37 @@ test('her standing height is Stand\'s, and never under a quarter of her size: a 
   assert.deepStrictEqual(b.hold(60, () => [-60]), [30]);
   assert.deepStrictEqual(b.hold(60, () => [200]), [], 'and 90 px is past her reach that way: 3 x 30');
 });
+
+test('met a hair under the dwell by float error, the blink starts at 0, and a blink clock under 0 still draws a shut frame', () => {
+  const s = sitting({ blink: [1] });
+  s.P.behind = TURN.dwell - 1 - 5e-7;
+  s.tick(-200);
+  assert.ok(s.P.blink, 'the rule is met');
+  assert.ok(s.P.blink.t >= 0 && s.P.blink.t < 1e-9, String(s.P.blink.t));
+  /* the frame index clamps too, wherever the clock came from */
+  s.P.blink.t = -1e-5;
+  s.w.sim.advance(s.w.now.t);
+  assert.strictEqual(s.w.sim.frame({ x: 0, y: 0, scale: 1 }).pets[0]!.src, SRC('watch', 1));
+});
+
+/* Watch held 199 frames with two frames at 12 fps: its last pass ends at 200. The cursor goes behind her
+   at `seen` and stays; ticks of `step`. Her facing as she gets up. */
+function leaving(step: number, seen: number, blink?: number[]) {
+  const art = { fps: 12, frames: [0, 1].map(i => ({ src: SRC('watch', i), bb: { x0: .2, y0: .3, x1: .8, y1: 1 } })), ...(blink ? { blink } : {}) };
+  const s = sitting({ step, poses: { watch_cursor: art, stand_from_sit: getUp } }), P = s.P;
+  s.pet.go('watch_cursor'); P.dur = 199; P.dir = 1;
+  assert.strictEqual(passEnd(P.dur, 10), 200);
+  for (let i = 0; i < 400; i++) {
+    s.tick(P.t + step >= seen - 1e-6 ? -200 : 100);
+    if (P.clip) { assert.strictEqual(P.clip.pose, 'stand_from_sit'); assert.strictEqual(P.blink, null); return P.dir; }
+  }
+  throw new Error('she never got up');
+}
+for (const blink of [[1], undefined]) {
+  test(`the turn on her way out is judged as of her watching's due end, so the tick length never decides it (${blink ? 'blink' : 'no blink'})`, () => {
+    /* seen at 171, the rule is met at 201: after the end at 200, so no turn, at ticks of 1 or 3 */
+    assert.deepStrictEqual([1, 3].map(step => leaving(step, 171, blink)), [1, 1]);
+    /* seen at 168, met at 198: she turns, at ticks of 1 or 3 */
+    assert.deepStrictEqual([1, 3].map(step => leaving(step, 168, blink)), [-1, -1]);
+  });
+}

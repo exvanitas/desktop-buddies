@@ -62,10 +62,12 @@ export const MOTIONS: Record<string, Motion<Actor>> = {
   },
   /* Sitting, she turns to the cursor by TURN's rule, in a blink when her art names one. A turn the rule
      has settled on always happens: halfway through the blink, to the facing chosen as it began, or as
-     her watching ends on its own, if that's sooner. Cut short by something else, the new behaviour
-     sets her up its own way (a greeting faces her to who greets her). */
+     her watching ends on its own, if the rule was met by its due end. Judged as of that end, not the
+     tick that ends it, so the length of a tick never decides it: a plain turn made in the late part of
+     that tick is undone. Cut short by something else, the new behaviour sets her up its own way (a
+     greeting faces her to who greets her). */
   watch: {
-    start(c) { c.P.behind = -1; c.P.blink = null; },
+    start(c) { c.P.behind = -1; c.P.blink = null; c.P.plain = NaN; },
     tick(c, dt) {
       const { P } = c;
       if (P.blink) P.blink.t += dt;
@@ -74,16 +76,22 @@ export const MOTIONS: Record<string, Motion<Actor>> = {
         const behind = dx * P.dir < -TURN.past * h && Math.abs(dx) <= TURN.across * h && P.y - m.y <= TURN.up * h;
         P.behind = !behind ? -1 : P.behind < 0 ? 0 : P.behind + dt;
         if (P.behind < TURN.dwell - 1e-6) return;
-        const over = P.behind - TURN.dwell;
+        /* float error can put the extra a hair under 0 */
+        const over = Math.max(0, P.behind - TURN.dwell);
         P.behind = -1;
-        if (!c.blinks('watch_cursor')) { P.dir = -P.dir; return; }
-        P.blink = { pose: 'watch_cursor', t: over, to: -P.dir, turned: false };
+        if (!c.blinks('watch_cursor')) { P.dir = -P.dir; P.plain = P.t - over; return; }
+        P.blink = { pose: 'watch_cursor', t: over, to: -P.dir, turned: false, at: P.t - over };
       }
       const b = P.blink;
       if (!b.turned && b.t >= TURN.blink / 2 - 1e-6) { P.dir = b.to; b.turned = true; }
       if (b.t >= TURN.blink - 1e-6) P.blink = null;
     },
-    end(c) { const b = c.P.blink; if (b && !b.turned) c.P.dir = b.to; c.P.blink = null; }
+    end(c, late) {
+      const { P } = c, due = P.t - late + 1e-6, b = P.blink;
+      if (b && !b.turned && b.at <= due) P.dir = b.to;
+      if (!b && P.plain > due) P.dir = -P.dir;
+      P.blink = null; P.plain = NaN;
+    }
   },
   /* On her Roll art, which already turns, at her own pace. On Stand, which the tumble turns like a
      wheel, at the pace nearest hers that ends on whole turns, one at least, when the roll really ends
