@@ -1,13 +1,14 @@
 //! What the setup reads from Windows: the light or dark setting, where Desktop Buddies is installed and
 //! whether it's running, and how far the files in its folder have got. All of it is only read.
+use super::folder;
 use crate::progress::Seen;
 use std::collections::HashMap;
 use std::os::windows::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE};
 use windows::Win32::Storage::FileSystem::{
-    CreateFileW, FileIdBothDirectoryInfo, FileIdBothDirectoryRestartInfo, GetFileInformationByHandleEx, FILE_FLAG_BACKUP_SEMANTICS, FILE_ID_BOTH_DIR_INFO,
+    CreateFileW, FileIdBothDirectoryInfo, FileIdBothDirectoryRestartInfo, GetFileInformationByHandleEx, GetShortPathNameW, FILE_FLAG_BACKUP_SEMANTICS, FILE_ID_BOTH_DIR_INFO,
     FILE_LIST_DIRECTORY, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
 use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
@@ -70,9 +71,15 @@ pub fn local_app_data() -> String {
     std::env::var("LOCALAPPDATA").unwrap_or_default()
 }
 
-/// Whether a process is running from this exe path, compared without case, as Windows names paths.
+/// Whether a process is running from this very file: the same file by identity (volume and file id),
+/// whatever path, short name, link or drive letter it was started by. Only processes whose image is
+/// named like it, by its long or short name, are opened to compare.
 pub fn running(exe: &Path) -> bool {
-    let want = exe.display().to_string().to_lowercase();
+    let Some(want) = folder::file_id(exe) else { return false };
+    let mut names = vec![EXE.to_lowercase()];
+    if let Some(short) = short_name(exe) {
+        names.push(short.to_lowercase());
+    }
     unsafe {
         let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return false };
         let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
@@ -80,21 +87,38 @@ pub fn running(exe: &Path) -> bool {
         let mut ok = Process32FirstW(snap, &mut entry).is_ok();
         while ok && !found {
             let end = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
-            if String::from_utf16_lossy(&entry.szExeFile[..end]).eq_ignore_ascii_case(EXE) {
-                if let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, entry.th32ProcessID) {
-                    let mut buf = [0u16; 1024];
-                    let mut len = buf.len() as u32;
-                    if QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).is_ok() {
-                        found = String::from_utf16_lossy(&buf[..len as usize]).to_lowercase() == want;
-                    }
-                    let _ = CloseHandle(p);
+            let listed = String::from_utf16_lossy(&entry.szExeFile[..end]).to_lowercase();
+            if !names.contains(&listed) {
+                ok = Process32NextW(snap, &mut entry).is_ok();
+                continue;
+            }
+            if let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, entry.th32ProcessID) {
+                let mut buf = [0u16; 1024];
+                let mut len = buf.len() as u32;
+                if QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).is_ok() {
+                    let image = PathBuf::from(String::from_utf16_lossy(&buf[..len as usize]));
+                    let named = image.file_name().map(|n| n.to_string_lossy().to_lowercase()).is_some_and(|n| names.contains(&n));
+                    found = named && folder::file_id(&image) == Some(want);
                 }
+                let _ = CloseHandle(p);
             }
             ok = Process32NextW(snap, &mut entry).is_ok();
         }
         let _ = CloseHandle(snap);
         found
     }
+}
+
+/// A file's 8.3 name, if its volume keeps them.
+fn short_name(p: &Path) -> Option<String> {
+    let wide = wide_path(p);
+    let mut buf = [0u16; 1024];
+    let n = unsafe { GetShortPathNameW(PCWSTR(wide.as_ptr()), Some(&mut buf)) } as usize;
+    if n == 0 || n >= buf.len() {
+        return None;
+    }
+    let short = PathBuf::from(String::from_utf16_lossy(&buf[..n]));
+    short.file_name().map(|n| n.to_string_lossy().into_owned())
 }
 
 /// Now, as Windows stamps files: 100 ns since 1601.

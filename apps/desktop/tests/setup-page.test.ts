@@ -17,7 +17,7 @@ describe('the setup window\'s words', () => {
     expect([a.yes, a.no]).toEqual(['Update', 'Not now']);
   });
   it('has words for every ending outcome.rs names, and the code where it\'s unknown', () => {
-    const states: words.Ending[] = ['done', 'cancelled', 'stopped', 'bad-payload', 'no-temp', 'not-started', 'other'];
+    const states: words.Ending[] = ['done', 'installed', 'cancelled', 'stopped', 'bad-payload', 'no-temp', 'not-started', 'other'];
     for (const s of states) {
       const l = words.ended(s, 7);
       expect(l.title.length).toBeGreaterThan(0);
@@ -27,9 +27,12 @@ describe('the setup window\'s words', () => {
     expect(words.ended('other', 1223).sub).toContain('1223');
     expect(words.ended('bad-payload', 10).sub).toContain('nothing was installed');
   });
+  it('says where to open it when it installed but didn\'t open', () => {
+    expect(words.ended('installed', 0)).toEqual({ title: 'Installed', sub: "Desktop Buddies didn't open by itself. Open it from the Start menu." });
+  });
   it('never uses an em dash', () => {
     const all = JSON.stringify([words.installing('1', '0'), words.asking('1', '0'), words.done, words.close,
-      ...(['cancelled', 'stopped', 'bad-payload', 'no-temp', 'not-started', 'other'] as const).map(s => words.ended(s, 3))]);
+      ...(['installed', 'cancelled', 'stopped', 'bad-payload', 'no-temp', 'not-started', 'other'] as const).map(s => words.ended(s, 3))]);
     expect(all).not.toMatch(/—/);
   });
 });

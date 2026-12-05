@@ -26,7 +26,10 @@ const READY_WITHIN: Duration = Duration::from_secs(20);
 enum Ev {
     Js(String),
     Ipc(String),
-    Finished(u32),
+    /// The setup's exit code, and whether Desktop Buddies was seen running after it said it was done.
+    Finished(u32, bool),
+    /// Desktop Buddies started while the page loaded, before anyone said Update: ask first.
+    NowRunning,
     ReadyTimeout,
     Close,
 }
@@ -35,7 +38,7 @@ enum Ev {
 pub enum Ended {
     /// The exit code: the NSIS setup's, or this setup's own.
     Code(u32),
-    /// The window couldn't be shown and nothing was installed: run the NSIS setup's own pages.
+    /// The window couldn't be shown and nothing was installed: run the NSIS setup passively instead.
     Fallback,
 }
 
@@ -84,15 +87,29 @@ fn json_str(s: &str) -> String {
     out
 }
 
+/// Round corners on Windows 11 (Windows 10 has no such setting and ignores it). This setup's own use of
+/// dwmapi.dll loads it here, from System32 only, rather than importing it. (tao imports it too: that
+/// import is held to System32 by the exe's DependentLoadFlags, build.rs.)
+fn round_corners(hwnd: windows::Win32::Foundation::HWND) {
+    use windows::core::{s, w, HRESULT};
+    use windows::Win32::Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
+    type SetAttribute = unsafe extern "system" fn(windows::Win32::Foundation::HWND, u32, *const core::ffi::c_void, u32) -> HRESULT;
+    unsafe {
+        let Ok(dwm) = LoadLibraryExW(w!("dwmapi.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) else { return };
+        let Some(f) = GetProcAddress(dwm, s!("DwmSetWindowAttribute")) else { return };
+        let set: SetAttribute = std::mem::transmute(f);
+        let round = DWMWCP_ROUND;
+        let _ = set(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE.0 as u32, &round as *const _ as *const core::ffi::c_void, std::mem::size_of_val(&round) as u32);
+    }
+}
+
 fn set_look(hwnd: isize, hinstance: isize) {
     use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
-    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DWM_WINDOW_CORNER_PREFERENCE};
     use windows::Win32::UI::WindowsAndMessaging::{LoadImageW, SendMessageW, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTSIZE, WM_SETICON};
     let hwnd = HWND(hwnd as _);
+    round_corners(hwnd);
     unsafe {
-        // Round corners on Windows 11; Windows 10 ignores it.
-        let round = DWMWCP_ROUND;
-        let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, (&round as *const DWM_WINDOW_CORNER_PREFERENCE).cast(), std::mem::size_of_val(&round) as u32);
         // The exe's own icon, resource 1 (build.rs), on the taskbar and Alt+Tab.
         for (which, size) in [(ICON_BIG, 0), (ICON_SMALL, 16)] {
             if let Ok(icon) = LoadImageW(Some(HINSTANCE(hinstance as _)), windows::core::PCWSTR(1 as _), IMAGE_ICON, size, size, LR_DEFAULTSIZE) {
@@ -118,17 +135,29 @@ fn watch(dir: PathBuf, proxy: EventLoopProxy<Ev>, stop: Arc<AtomicBool>) {
     }
 }
 
-fn start_install(setup: Option<Vec<u8>>, work: Arc<Workdir>, args: &Args, dir: PathBuf, proxy: EventLoopProxy<Ev>) -> std::thread::JoinHandle<()> {
-    let args = Args { silent: true, dir: args.dir.clone(), rest: args.rest.clone(), check: None };
+/// How long after the setup is done Desktop Buddies has to be seen running before the window says
+/// where to open it instead.
+const OPENS_WITHIN: Duration = Duration::from_secs(5);
+
+/// Places the setup and runs it with /S /R, on a thread of its own. `asked`: whether the person said
+/// Update. If they didn't and Desktop Buddies is running by the time the setup would start, it doesn't
+/// start: the window asks first.
+fn start_install(setup: Option<Arc<Vec<u8>>>, work: Arc<Workdir>, args: &Args, dir: PathBuf, asked: bool, proxy: EventLoopProxy<Ev>) -> std::thread::JoinHandle<()> {
+    let args = Args { silent: true, dir: args.dir.clone(), rest: args.rest.clone(), ..Args::default() };
     std::thread::spawn(move || {
+        let exe = dir.join(system::EXE);
         let code = match setup {
             None => outcome::BAD_PAYLOAD,
             Some(setup) => match work.place(&setup) {
                 Err(code) => code,
+                Ok(_) if !asked && system::running(&exe) => {
+                    let _ = proxy.send_event(Ev::NowRunning);
+                    return;
+                }
                 Ok(placed) => {
                     let stop = Arc::new(AtomicBool::new(false));
                     let watcher = {
-                        let (stop, proxy) = (stop.clone(), proxy.clone());
+                        let (stop, proxy, dir) = (stop.clone(), proxy.clone(), dir.clone());
                         std::thread::spawn(move || watch(dir, proxy, stop))
                     };
                     // /R: the NSIS setup opens the app when it's done, as its own Run would.
@@ -139,11 +168,26 @@ fn start_install(setup: Option<Vec<u8>>, work: Arc<Workdir>, args: &Args, dir: P
                 }
             },
         };
-        let _ = proxy.send_event(Ev::Finished(code));
+        // The NSIS setup doesn't say whether the app opened: see for ourselves.
+        let opened = code == outcome::DONE && {
+            let t = std::time::Instant::now();
+            loop {
+                if system::running(&exe) {
+                    break true;
+                }
+                if t.elapsed() >= OPENS_WITHIN {
+                    break false;
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        };
+        let _ = proxy.send_event(Ev::Finished(code, opened));
     })
 }
 
 pub fn run(args: &Args, start: Start, install_dir: &Path) -> Ended {
+    // WebView2's data goes in the work folder and nowhere else, whatever the environment says.
+    std::env::remove_var("WEBVIEW2_USER_DATA_FOLDER");
     let setup = inner::read();
     let payload_note = match &setup {
         Ok(_) => "ok".to_string(),
@@ -225,8 +269,8 @@ pub fn run(args: &Args, start: Start, install_dir: &Path) -> Ended {
 
     let mut phase = Phase::Loading;
     let mut ended: Option<Ended> = None;
-    let mut setup = setup.ok();
-    let mut installer: Option<std::thread::JoinHandle<()>> = None;
+    let setup = setup.ok().map(Arc::new);
+    let mut installers: Vec<std::thread::JoinHandle<()>> = Vec::new();
     let check_file = match &start {
         Start::Check(f) => Some(f.clone()),
         _ => None,
@@ -243,10 +287,14 @@ pub fn run(args: &Args, start: Start, install_dir: &Path) -> Ended {
             }
             Event::UserEvent(Ev::Ipc(m)) => message = Some(m),
             Event::UserEvent(Ev::Close) => close_asked = true,
-            Event::UserEvent(Ev::Finished(code)) => {
+            Event::UserEvent(Ev::NowRunning) => {
+                phase = Phase::Asking;
+                let _ = webview.evaluate_script("window.setupAsk()");
+            }
+            Event::UserEvent(Ev::Finished(code, opened)) => {
                 phase = Phase::Ended(code);
-                let _ = webview.evaluate_script(&outcome::finish_script(code));
-                if code == outcome::DONE {
+                let _ = webview.evaluate_script(&outcome::finish_script(code, opened));
+                if code == outcome::DONE && opened {
                     // The page closes itself once it has said so; this is in case it can't.
                     let proxy = proxy.clone();
                     std::thread::spawn(move || {
@@ -260,7 +308,7 @@ pub fn run(args: &Args, start: Start, install_dir: &Path) -> Ended {
                     ended = Some(match &check_file {
                         Some(f) => {
                             let _ = std::fs::write(f, format!("{{\"ok\":false,\"why\":\"the page never said it was ready\",\"payload\":{}}}\n", json_str(&payload_note)));
-                            Ended::Code(1)
+                            Ended::Code(outcome::CANCELLED)
                         }
                         None => Ended::Fallback,
                     });
@@ -276,9 +324,10 @@ pub fn run(args: &Args, start: Start, install_dir: &Path) -> Ended {
                 "ready" if phase == Phase::Loading => {
                     if let Some(f) = &check_file {
                         let webview_version = wry::webview_version().unwrap_or_default();
-                        let _ = std::fs::write(f, format!("{{\"page\":{rest},\"payload\":{},\"webview\":{}}}\n", json_str(&payload_note), json_str(&webview_version)));
-                        let ok = rest.contains("\"ok\":true") && payload_note == "ok";
-                        ended = Some(Ended::Code(if ok { 0 } else { 1 }));
+                        let written = std::fs::write(f, format!("{{\"page\":{rest},\"payload\":{},\"webview\":{}}}\n", json_str(&payload_note), json_str(&webview_version)));
+                        // A check whose report can't be written hasn't passed.
+                        let ok = written.is_ok() && rest.contains("\"ok\":true") && payload_note == "ok";
+                        ended = Some(Ended::Code(if ok { outcome::DONE } else { outcome::CANCELLED }));
                     } else {
                         window.set_visible(true);
                         window.set_focus();
@@ -286,13 +335,13 @@ pub fn run(args: &Args, start: Start, install_dir: &Path) -> Ended {
                             phase = Phase::Asking;
                         } else {
                             phase = Phase::Installing;
-                            installer = Some(start_install(setup.take(), work.clone(), args, install_dir.to_path_buf(), proxy.clone()));
+                            installers.push(start_install(setup.clone(), work.clone(), args, install_dir.to_path_buf(), false, proxy.clone()));
                         }
                     }
                 }
                 "update" if phase == Phase::Asking => {
                     phase = Phase::Installing;
-                    installer = Some(start_install(setup.take(), work.clone(), args, install_dir.to_path_buf(), proxy.clone()));
+                    installers.push(start_install(setup.clone(), work.clone(), args, install_dir.to_path_buf(), true, proxy.clone()));
                 }
                 "not-now" if phase == Phase::Asking => ended = Some(Ended::Code(outcome::CANCELLED)),
                 "close" => close_asked = true,
@@ -319,7 +368,7 @@ pub fn run(args: &Args, start: Start, install_dir: &Path) -> Ended {
     drop(webview);
     drop(context);
     drop(window);
-    if let Some(t) = installer {
+    for t in installers {
         let _ = t.join();
     }
     // The last handle on the work folder goes here, and it's taken away.

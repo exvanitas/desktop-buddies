@@ -72,7 +72,16 @@ fn resources(version: &str) {
     embed_resource::compile(&out, embed_resource::NONE).manifest_required().unwrap();
 }
 
+/// The setup runs from Downloads, where anything can sit beside it: its own imports load from System32
+/// only (LOAD_LIBRARY_SEARCH_SYSTEM32), never from its own folder. installer.py checks the built exe.
+fn dll_search() {
+    if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+    }
+}
+
 fn main() {
+    dll_search();
     for v in VARS.iter().chain(&["SETUP_ART"]) {
         println!("cargo:rerun-if-env-changed={v}");
     }

@@ -16,6 +16,8 @@ pub const NO_TEMP: u32 = 11;
 pub const NOT_STARTED: u32 = 12;
 /// This exe was built without a setup inside: a development build.
 pub const NOT_BUILT: u32 = 13;
+/// The command line had `--check` with something else, or without its file: nothing ran.
+pub const REFUSED: u32 = 14;
 
 /// How the window shows an ending.
 #[derive(Debug, PartialEq, Eq)]
@@ -56,9 +58,11 @@ impl Outcome {
     }
 }
 
-/// The call that tells the page how it ended.
-pub fn finish_script(code: u32) -> String {
-    format!("window.setupFinish({{\"state\":\"{}\",\"code\":{code}}})", from_code(code).key())
+/// The call that tells the page how it ended. `opened`: whether Desktop Buddies was seen running after
+/// the setup said it was done. If it wasn't, the page says it's installed and where to open it.
+pub fn finish_script(code: u32, opened: bool) -> String {
+    let state = if code == DONE && !opened { "installed" } else { from_code(code).key() };
+    format!("window.setupFinish({{\"state\":\"{state}\",\"code\":{code}}})")
 }
 
 #[cfg(test)]
@@ -79,15 +83,21 @@ mod tests {
 
     #[test]
     fn ours_never_take_an_nsis_code() {
-        for c in [BAD_PAYLOAD, NO_TEMP, NOT_STARTED, NOT_BUILT] {
+        for c in [BAD_PAYLOAD, NO_TEMP, NOT_STARTED, NOT_BUILT, REFUSED] {
             assert!(c > STOPPED, "{c}");
         }
     }
 
     #[test]
     fn the_page_hears_the_state_and_the_code() {
-        assert_eq!(finish_script(0), r#"window.setupFinish({"state":"done","code":0})"#);
-        assert_eq!(finish_script(2), r#"window.setupFinish({"state":"stopped","code":2})"#);
-        assert_eq!(finish_script(3221225477), r#"window.setupFinish({"state":"other","code":3221225477})"#);
+        assert_eq!(finish_script(0, true), r#"window.setupFinish({"state":"done","code":0})"#);
+        assert_eq!(finish_script(2, true), r#"window.setupFinish({"state":"stopped","code":2})"#);
+        assert_eq!(finish_script(2, false), r#"window.setupFinish({"state":"stopped","code":2})"#);
+        assert_eq!(finish_script(3221225477, false), r#"window.setupFinish({"state":"other","code":3221225477})"#);
+    }
+
+    #[test]
+    fn done_without_the_app_open_says_installed() {
+        assert_eq!(finish_script(0, false), r#"window.setupFinish({"state":"installed","code":0})"#);
     }
 }

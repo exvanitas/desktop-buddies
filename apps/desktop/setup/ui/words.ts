@@ -1,7 +1,7 @@
 /* Every word the setup's window says, by what it knows: its version, the version installed if any, and
    how the install ended (the state names are outcome.rs's). No em dashes. */
 
-export type Ending = 'done' | 'cancelled' | 'stopped' | 'bad-payload' | 'no-temp' | 'not-started' | 'other';
+export type Ending = 'done' | 'installed' | 'cancelled' | 'stopped' | 'bad-payload' | 'no-temp' | 'not-started' | 'other';
 export interface Line { title: string; sub: string }
 
 export function installing(version: string, installed: string | null): Line {
@@ -26,6 +26,7 @@ export const done: Line = { title: 'All set', sub: 'Opening Desktop Buddies…' 
 export function ended(state: Ending, code: number): Line {
   switch (state) {
     case 'done': return done;
+    case 'installed': return { title: 'Installed', sub: "Desktop Buddies didn't open by itself. Open it from the Start menu." };
     case 'cancelled': return { title: 'Setup stopped', sub: 'It stopped before it finished. Run it again to install Desktop Buddies.' };
     case 'stopped': return { title: "Setup couldn't finish", sub: "Desktop Buddies may still be open, or its folder can't be written to. Quit it from the tray and run the setup again." };
     case 'bad-payload': return { title: 'This setup is damaged', sub: 'Part of it is missing or changed, so nothing was installed. Download it again from the Releases page.' };

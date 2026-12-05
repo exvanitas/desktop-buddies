@@ -1,5 +1,6 @@
 /* The setup window's page. Rust (src/win/window.rs) sets window.SETUP before it loads, calls
-   setupProgress(f) while the install runs and setupFinish({state, code}) when it ends; the page answers
+   setupProgress(f) while the install runs, setupAsk() if Desktop Buddies opened before the install
+   could start, and setupFinish({state, code}) when it ends; the page answers
    over IPC with one word each: ready:<report>, update, not-now, close, drag. */
 import { loadArt, loads, play, type Art } from './art';
 import * as words from './words';
@@ -13,6 +14,7 @@ declare global {
     ipc?: { postMessage(m: string): void };
     setupProgress?: (f: number) => void;
     setupFinish?: (f: Finish) => void;
+    setupAsk?: () => void;
   }
 }
 
@@ -45,13 +47,20 @@ $('not-now').addEventListener('click', () => say('not-now'));
 
 let stops: (() => void)[] = [];
 let target = 0, shown = 0, started = 0, finished: Finish | null = null;
+/* Which walk is on: a walk that's been called off stops at its next frame. */
+let walking = 0;
+
+function stopAll() { stops.forEach(s => s()); stops = []; }
 
 function walk(art: Art) {
   const walker = $<HTMLImageElement>('walker'), bar = $('bar'), line = $('line');
   stops.push(play(walker, art.poses.walk, reduced));
   if (art.faces === 'left') walker.classList.add('flip');
   started = performance.now();
+  target = 0; shown = 0; finished = null;
+  const mine = ++walking;
   const tick = (now: number) => {
+    if (mine !== walking) return;
     shown = shownProgress(shown, target, now - started, finished?.state === 'done');
     bar.style.width = `${(shown * 100).toFixed(1)}%`;
     line.setAttribute('aria-valuenow', String(Math.round(shown * 100)));
@@ -64,7 +73,7 @@ function walk(art: Art) {
 }
 
 function arrive(art: Art) {
-  stops.forEach(s => s()); stops = [];
+  stopAll();
   stops.push(play($<HTMLImageElement>('happy'), art.poses.happy, reduced));
   state('done');
   setTimeout(() => say('close'), 1600);
@@ -80,7 +89,8 @@ window.setupProgress = f => { if (Number.isFinite(f)) target = Math.max(target, 
 window.setupFinish = f => {
   finished = f;
   if (f.state === 'done') return; // the walk finishes the line, then arrive()
-  stops.forEach(s => s()); stops = [];
+  walking++;
+  stopAll();
   text('fail', words.ended(f.state, f.code));
   state('failed');
 };
@@ -100,7 +110,9 @@ async function main() {
   $('not-now').textContent = ask.no;
   $('close').textContent = words.close;
   if (art.credit) { const c = $('credit'); c.textContent = art.credit; c.hidden = false; }
-  $('update').addEventListener('click', () => { stops.forEach(s => s()); stops = []; say('update'); install(art); });
+  $('update').addEventListener('click', () => { stopAll(); say('update'); install(art); });
+  const askNow = () => { stops.push(play($<HTMLImageElement>('waver'), art.poses.wave, reduced)); state('asking'); };
+  window.setupAsk = () => { walking++; stopAll(); askNow(); };
 
   if (setup.mode === 'check') {
     const pictures = await Promise.all(Object.values(art.poses).flatMap(p => [...p.frames, p.still]).map(loads));
@@ -109,8 +121,7 @@ async function main() {
     return;
   }
   if (setup.mode === 'ask') {
-    stops.push(play($<HTMLImageElement>('waver'), art.poses.wave, reduced));
-    state('asking');
+    askNow();
   } else {
     install(art);
   }
