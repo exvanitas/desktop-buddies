@@ -111,7 +111,7 @@ for (const [name, text] of [
 
 test('a newer app\'s file says so, by its file name, and adds nobody', async () => {
   const h = await started([]);
-  await h.maker.importBuddy({ ...textFile(JSON.stringify({ app: 'desktop-buddies', version: 4, buddy: FILE })), name: 'Mochi.buddy' });
+  await h.maker.importBuddy({ ...textFile(JSON.stringify({ app: 'desktop-buddies', version: 5, buddy: FILE })), name: 'Mochi.buddy' });
   assert.deepStrictEqual(h.toasts, ['Mochi was made with a newer Desktop Buddies. Update Desktop Buddies to open her.']);
   assert.strictEqual(h.maker.state.pets.length, 0);
 });

@@ -70,7 +70,7 @@ function ref(v: unknown): ImageRef {
 }
 /* Frames of the pose, by index: 1 to LIMIT.blink of them, each once, in the order shown. */
 function blink(v: unknown, frames: number, what: string): number[] {
-  if (!Array.isArray(v) || !v.length || v.length > LIMIT.blink) return bad(`${what} names no frames or too many`);
+  if (!Array.isArray(v) || !v.length || v.length > LIMIT.blink) return bad(what + ' names no frames or too many');
   const seen = new Set<number>();
   for (const i of v) {
     if (!Number.isInteger(i) || i < 0 || i >= frames) bad(what + ' names a frame the pose has not got');
