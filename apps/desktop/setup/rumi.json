@@ -1,7 +1,7 @@
 {
   "about": "The one Rumi.buddy a release's setup window takes her poses from: Rumi, by Eslezer, all rights reserved, used with permission. Her art isn't in this repo. release.yml fetches it from url; installer.py --art refuses any file but this one, by size and SHA-256. The url is the site's gallery copy for now, and moves to the release asset of the same bytes once a release carries it.",
   "file": "Rumi.buddy",
-  "url": "https://desktopbuddies.exvanitas.ai/gallery/rumi/59afd85fd33cb963cbe55555aa2af4e3f5c32ff6b88b7a15bae4d48350a13bf5/Rumi.buddy",
+  "url": "https://buddies.exvanitas.ai/gallery/rumi/59afd85fd33cb963cbe55555aa2af4e3f5c32ff6b88b7a15bae4d48350a13bf5/Rumi.buddy",
   "bytes": 4867140,
   "sha256": "59afd85fd33cb963cbe55555aa2af4e3f5c32ff6b88b7a15bae4d48350a13bf5",
   "credit": "Rumi by Eslezer"
