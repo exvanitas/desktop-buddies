@@ -60,6 +60,24 @@ test('a buddy is written in the oldest version that holds her: 4 only with a bli
   assert.strictEqual(JSON.parse(write(read(file(none)))).version, 3);
 });
 
+test('a blink on any pose makes her version 4: here only on an animated Walk', () => {
+  const b = filed(); delete b.poses.watch_cursor.blink;
+  const text = write(read(file(b)));
+  assert.strictEqual(JSON.parse(text).version, 4);
+  assert.deepStrictEqual(read(text).poses.walk!.blink, [2]);
+  assert.strictEqual(read(text).poses.watch_cursor!.blink, undefined);
+});
+
+test('the order shown is kept through every writer: [4, 3] stays [4, 3]', () => {
+  const b = filed(); b.poses.watch_cursor.blink = [4, 3];
+  const text = write(read(file(b)));
+  assert.deepStrictEqual(JSON.parse(text).buddy.poses.watch_cursor.blink, [4, 3]);
+  assert.deepStrictEqual(read(text).poses.watch_cursor!.blink, [4, 3]);
+  const u = unpack(read(text));
+  assert.deepStrictEqual(JSON.parse(u.manifest).buddy.poses.watch_cursor.blink, [4, 3]);
+  assert.deepStrictEqual(pack(u.manifest, n => u.images.find(i => i.name === n)?.bytes).poses.watch_cursor!.blink, [4, 3]);
+});
+
 test('a blink in a version 1, 2 or 3 file is refused, as 1.0.1 refuses it', () => {
   rejects(b => { delete b.poses.walk; }, 'unknown field in watch_cursor: blink', 3);
   rejects(b => { delete b.poses.walk; }, 'unknown field in watch_cursor: blink', 2);

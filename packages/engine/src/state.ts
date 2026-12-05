@@ -12,10 +12,13 @@ export const GRAB_SPEED = 34;
 /* Sitting and watching the cursor, she turns to it only once it's well past her middle on the side
    she isn't facing (`past`), near her (`across` either way, `up` above her feet), and has stayed so for
    `dwell` frames of world time, counted from the first tick that sees it there. Distances are shares of
-   her standing height as drawn: for Rumi, 149 px tall at size 150, 70 px past, 450 across, 350 up.
-   With her shut-eyed frames named (a pose's `blink`), the turn is a blink `blink` frames long, her
-   shut frames shared out over it, and she turns halfway through. */
-export const TURN = { past: .47, across: 3.03, up: 2.36, dwell: 30, blink: 12 };
+   her standing height as drawn (Stand's art, as look.down measures it), and never less than `floor` of
+   her size, so art with no height can't stop her turning: for Rumi, 150.4 px tall at size 150, 70 px
+   past, 450 across, 350 up, as picked. With her shut-eyed frames named (a pose's `blink`), the turn is a blink
+   `blink` frames long from the moment the dwell is met, her shut frames shared out over it, and she
+   turns halfway through. Time past a moment, in a tick that crosses it, counts towards the next, so
+   each lands on the first tick at or after the same world time whatever the ticks' length. */
+export const TURN = { past: .465, across: 2.99, up: 2.327, dwell: 30, blink: 12, floor: .25 };
 
 interface Footing { surface: Surface; t: number }
 export interface PetState extends Playing {
@@ -34,9 +37,9 @@ export interface PetState extends Playing {
   shaken: boolean;
   /* a move the body or hands made at once, for the look to draw over a few ticks at its next drawing */
   ease: Ease | null;
-  /* Watching the cursor: how long it's been behind her (-1 while it isn't), and the blink she turns in,
-     on which pose, how far in and whether she's turned yet. */
-  behind: number; blink: { pose: string; t: number; turned: boolean } | null;
+  /* Watching the cursor: how long it's been behind her (-1 while it isn't), and the blink she turns in:
+     on which pose, how far in, the facing she turns to, and whether she has yet. */
+  behind: number; blink: { pose: string; t: number; to: number; turned: boolean } | null;
   /* How many times she's been put somewhere rather than moved there: called or brought, found lost, dropped
      in from the top, moved by a refit, let go. Nothing drawn carries across one: an animation's hand-on, or
      an overlay's drawing between frames. Leaving a wall or the ceiling isn't one: it's drawn as a move. */

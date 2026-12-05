@@ -78,6 +78,8 @@ export interface Book {
 export interface Motion<A> {
   start?(actor: A, arg: Arg | undefined): void;
   tick?(actor: A, dt: number): void;
+  /* its step's time is up and it ends on its own, before any exit clip: not when something cuts it short */
+  end?(actor: A): void;
   pose?(actor: A): string;
 }
 /* what the runner keeps on the buddy */
@@ -242,6 +244,7 @@ export function createRunner<A extends Actor>(book: Book, parts: Parts<A>, actor
     P.clip = { pose, then }; P.t = 0; P.dur = actor.clipLength(pose); entered++;
   }
   function finish(b: Behaviour) {
+    if (b.main.motion) parts.motions[b.main.motion]!.end?.(actor);
     const exit = drawn(b.exit, b.main.pose);
     if (exit) return clip(exit, () => after(b));
     after(b);

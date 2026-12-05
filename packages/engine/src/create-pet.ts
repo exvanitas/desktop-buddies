@@ -35,7 +35,7 @@ export function createPet(world: WorldState, data: BuddyData) {
   const { moves, place, ...physics } = body;
   const actor: Actor = {
     ...physics, ...tools, P, world, pace, terrain, random, place,
-    fx: look.fx, fxSize: look.fxSize, head: look.head, geo: look.geo,
+    fx: look.fx, fxSize: look.fxSize, head: look.head, geo: look.geo, standing: look.standing,
     say: voice.say, line: voice.line, canShow: pose => canShow(me.data, pose), hasArt: pose => hasArt(me.data, pose), size: () => me.size,
     down: look.down,
     clipLength(pose) { const p = me.data.poses[pose as PoseKey]; return p ? p.frames.length / (p.fps || 6) * 60 : 0; },

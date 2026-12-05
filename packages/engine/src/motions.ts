@@ -60,25 +60,30 @@ export const MOTIONS: Record<string, Motion<Actor>> = {
       if (Math.abs(dx) < bw * .5 && m.y < ground - bh * 1.4 && m.y > c.zone().y && c.random() < .02 * dt) { c.jump(-Math.min(17 * k, Math.sqrt(2 * GRAV * k * (ground - m.y)) + k), 0); P.next = 'chase'; }
     }
   },
-  /* Sitting, she turns to the cursor by TURN's rule, in a blink when her art names one. */
+  /* Sitting, she turns to the cursor by TURN's rule, in a blink when her art names one. A turn the rule
+     has settled on always happens: halfway through the blink, to the facing chosen as it began, or as
+     her watching ends on its own, if that's sooner. Cut short by something else, the new behaviour
+     sets her up its own way (a greeting faces her to who greets her). */
   watch: {
     start(c) { c.P.behind = -1; c.P.blink = null; },
     tick(c, dt) {
-      const { P } = c, b = P.blink;
-      if (b) {
-        b.t += dt;
-        if (!b.turned && b.t >= TURN.blink / 2 - 1e-6) { P.dir = -P.dir; b.turned = true; }
-        if (b.t >= TURN.blink - 1e-6) P.blink = null;
-        return;
+      const { P } = c;
+      if (P.blink) P.blink.t += dt;
+      else {
+        const h = Math.max(c.standing(), TURN.floor * c.size() * P.k), m = c.world.mouse, dx = m.x - P.x;
+        const behind = dx * P.dir < -TURN.past * h && Math.abs(dx) <= TURN.across * h && P.y - m.y <= TURN.up * h;
+        P.behind = !behind ? -1 : P.behind < 0 ? 0 : P.behind + dt;
+        if (P.behind < TURN.dwell - 1e-6) return;
+        const over = P.behind - TURN.dwell;
+        P.behind = -1;
+        if (!c.blinks('watch_cursor')) { P.dir = -P.dir; return; }
+        P.blink = { pose: 'watch_cursor', t: over, to: -P.dir, turned: false };
       }
-      const h = c.bh(), m = c.world.mouse, dx = m.x - P.x;
-      const behind = dx * P.dir < -TURN.past * h && Math.abs(dx) <= TURN.across * h && P.y - m.y <= TURN.up * h;
-      P.behind = !behind ? -1 : P.behind < 0 ? 0 : P.behind + dt;
-      if (P.behind < TURN.dwell - 1e-6) return;
-      P.behind = -1;
-      if (c.blinks('watch_cursor')) P.blink = { pose: 'watch_cursor', t: 0, turned: false };
-      else P.dir = -P.dir;
-    }
+      const b = P.blink;
+      if (!b.turned && b.t >= TURN.blink / 2 - 1e-6) { P.dir = b.to; b.turned = true; }
+      if (b.t >= TURN.blink - 1e-6) P.blink = null;
+    },
+    end(c) { const b = c.P.blink; if (b && !b.turned) c.P.dir = b.to; c.P.blink = null; }
   },
   /* On her Roll art, which already turns, at her own pace. On Stand, which the tumble turns like a
      wheel, at the pace nearest hers that ends on whole turns, one at least, when the roll really ends

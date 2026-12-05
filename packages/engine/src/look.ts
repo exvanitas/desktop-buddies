@@ -204,7 +204,9 @@ export function createLook(world: WorldState, me: Character, P: PetState, { bubb
     refresh() { cache.clear(); tag.text = me.data.name || ''; },
     center: () => ({ x: geo.cx, y: geo.cy, s: me.size, k: P.k }),
     /* Is what she shows for this pose, her own art or a fallback's, clearly lower than her standing art? The main image isn't. */
-    down(pose: string) { const r = resolve(pose as PoseKey); return !!r.key && tall(r) < DOWN * tall(resolve('stand')); }
+    down(pose: string) { const r = resolve(pose as PoseKey); return !!r.key && tall(r) < DOWN * tall(resolve('stand')); },
+    /* Her standing height as drawn, in px: her Stand art, or what stands in for it, as down() measures it. */
+    standing: () => tall(resolve('stand')) * me.size * P.k
   };
 }
 export type Look = ReturnType<typeof createLook>;
