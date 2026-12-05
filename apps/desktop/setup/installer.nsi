@@ -16,13 +16,18 @@
 ; - It alone decides whether Desktop Buddies is running from its folder, and closes it. With /NOCLOSE
 ;   it exits with 22 instead, before it changes anything, so whoever ran it can ask first.
 ; - Each step it needs is checked, and a failed one is never 0: the app not closed 23, a file 24, the
-;   uninstaller 25, the registry 26, WebView2 27.
+;   uninstaller 25, the registry 26, WebView2 27, the Start menu entry 28. The desktop shortcut is a
+;   nicety: the report says whether it was made.
+; - It installs only into a folder that isn't there, is empty, or is already Desktop Buddies' (its
+;   uninstall.exe in it, or the folder Installed apps has): any other exits with 29, nothing written.
 ; - Its uninstaller has no "delete app data" box and nothing that deletes the buddies, in %APPDATA% or
-;   %LOCALAPPDATA%: it removes the program folder, the shortcuts, its registry entries and the Run
-;   value. An install writes it over the old uninstaller, the one with the box.
+;   %LOCALAPPDATA%: it removes the program folder, and the shortcuts, Installed apps' entry, the folder
+;   for the next install and the Run value only where they lead into that folder, so an old copy
+;   elsewhere never takes the current install's away. An install writes it over the old uninstaller,
+;   the one with the box.
 ; - It says what it did in setup-report.txt in its %TEMP%, if that file is there already (the setup
-;   window makes it): the folder as it starts, then the version, the folder and whether it opened the
-;   app, once it's done.
+;   window makes it): the folder as it starts, then the version, the folder, whether it opened the
+;   app and whether it made the desktop shortcut, once it's done.
 Unicode true
 ManifestDPIAware true
 ManifestDPIAwareness PerMonitorV2
@@ -99,9 +104,12 @@ ManifestDPIAwareness PerMonitorV2
 !define EXIT_UNINSTALLER 25
 !define EXIT_REGISTRY 26
 !define EXIT_WEBVIEW2 27
+!define EXIT_SHORTCUT 28
+!define EXIT_FOLDER 29
 
 Var PassiveMode
 Var NoCloseMode
+Var DesktopLink
 
 Name "${PRODUCTNAME}"
 BrandingText "${COPYRIGHT}"
@@ -166,9 +174,85 @@ RequestExecutionLevel user
 !macro TakeLock
   System::Call 'kernel32::CreateMutexW(p 0, i 0, w "Local\${BUNDLEID}.setup") p .r0 ?e'
   Pop $1
-  ${If} $1 = 183 ; ERROR_ALREADY_EXISTS
+  ; No mutex at all (something else by that name, an event say) is no lock either: never go on without one.
+  ${If} $0 P= 0
+  ${OrIf} $1 = 183 ; ERROR_ALREADY_EXISTS
   ${OrIf} $1 = 5 ; ERROR_ACCESS_DENIED
     !insertmacro Fail ${EXIT_BUSY} "Another Desktop Buddies setup is running. Let it finish, then try again."
+  ${EndIf}
+!macroend
+
+; Whether $INSTDIR may take this install: not there, empty, or Desktop Buddies' already (its uninstaller
+; in it, or the folder Installed apps has). Anything else is someone else's folder: 29, nothing written.
+!macro CheckFolder
+  ${DirState} "$INSTDIR" $R7
+  ${If} $R7 = 1
+  ${AndIfNot} ${FileExists} "$INSTDIR\uninstall.exe"
+    ReadRegStr $R6 SHCTX "${UNINSTKEY}" "InstallLocation"
+    ${If} $R6 != "$\"$INSTDIR$\""
+    ${AndIf} $R6 != "$INSTDIR"
+      !insertmacro Fail ${EXIT_FOLDER} ""
+    ${EndIf}
+  ${ElseIf} ${FileExists} "$INSTDIR"
+  ${AndIfNot} ${FileExists} "$INSTDIR\*.*"
+    ; a file, not a folder
+    !insertmacro Fail ${EXIT_FOLDER} ""
+  ${EndIf}
+!macroend
+
+; WebView2's version, as its installs register it, in $4: "" if none says it's installed. A "pv" of
+; 0.0.0.0 is a leftover of one that's gone, so it counts as none, in each key read.
+!macro WebView2Version
+  StrCpy $4 ""
+  ${If} ${RunningX64}
+    ReadRegStr $5 HKLM "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\${WEBVIEW2APPGUID}" "pv"
+  ${Else}
+    ReadRegStr $5 HKLM "SOFTWARE\Microsoft\EdgeUpdate\Clients\${WEBVIEW2APPGUID}" "pv"
+  ${EndIf}
+  ${If} $5 != ""
+  ${AndIf} $5 != "0.0.0.0"
+    StrCpy $4 $5
+  ${EndIf}
+  ReadRegStr $5 HKCU "SOFTWARE\Microsoft\EdgeUpdate\Clients\${WEBVIEW2APPGUID}" "pv"
+  ${If} $4 == ""
+  ${AndIf} $5 != ""
+  ${AndIf} $5 != "0.0.0.0"
+    StrCpy $4 $5
+  ${EndIf}
+!macroend
+
+; Sets a shortcut's AppUserModelID to the app's, as utils.nsh's SetLnkAppUserModelId does, and says in
+; $R5 whether every step of it worked (1) or not (0).
+!macro SetShortcutId shortcut
+  StrCpy $R5 0
+  !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IShellLink} r0 ""
+  ${If} $0 P<> 0
+    ${IUnknown::QueryInterface} $0 '("${IID_IPersistFile}",.r1)'
+    ${If} $1 P<> 0
+      ${IPersistFile::Load} $1 '("${shortcut}", ${STGM_READWRITE})i.r6'
+      ${If} $6 >= 0
+        ${IUnknown::QueryInterface} $0 '("${IID_IPropertyStore}",.r2)'
+        ${If} $2 P<> 0
+          System::Call 'Oleaut32::SysAllocString(w "${BUNDLEID}") i.r3'
+          System::Call '*${SYSSTRUCT_PROPERTYKEY}(${PKEY_AppUserModel_ID})p.r4'
+          System::Call '*${SYSSTRUCT_PROPVARIANT}(${VT_BSTR},,&i4 $3)p.r5'
+          ${IPropertyStore::SetValue} $2 '($4,$5)i.r6'
+          ${If} $6 >= 0
+            ${IPropertyStore::Commit} $2 '()i.r6'
+            ${If} $6 >= 0
+              ${IPersistFile::Save} $1 '("${shortcut}",1)i.r6'
+              ${IfThen} $6 >= 0 ${|} StrCpy $R5 1 ${|}
+            ${EndIf}
+          ${EndIf}
+          System::Call 'Oleaut32::SysFreeString($3)'
+          System::Free $4
+          System::Free $5
+          ${IUnknown::Release} $2 ""
+        ${EndIf}
+      ${EndIf}
+      ${IUnknown::Release} $1 ""
+    ${EndIf}
+    ${IUnknown::Release} $0 ""
   ${EndIf}
 !macroend
 
@@ -217,7 +301,7 @@ RequestExecutionLevel user
     ${IfNot} ${Errors}
       FileWriteUTF16LE /BOM $R8 "dir=$INSTDIR$\r$\n"
       !if "${done}" == "done"
-        FileWriteUTF16LE $R8 "version=${VERSION}$\r$\nlaunched=$R9$\r$\ndone=1$\r$\n"
+        FileWriteUTF16LE $R8 "version=${VERSION}$\r$\nlaunched=$R9$\r$\ndesktop=$DesktopLink$\r$\ndone=1$\r$\n"
       !endif
       FileClose $R8
     ${EndIf}
@@ -266,6 +350,7 @@ Function .onInit
     StrCpy $INSTDIR "$LOCALAPPDATA\${PRODUCTNAME}"
     Call RestorePreviousInstallLocation
   ${EndIf}
+  !insertmacro CheckFolder
 
   ; With /NOCLOSE, an open app stops it here, before even WebView2.
   ${If} $NoCloseMode = 1
@@ -274,15 +359,8 @@ Function .onInit
 FunctionEnd
 
 Section WebView2
-  ; Check if Webview2 is already installed and skip this section
-  ${If} ${RunningX64}
-    ReadRegStr $4 HKLM "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\${WEBVIEW2APPGUID}" "pv"
-  ${Else}
-    ReadRegStr $4 HKLM "SOFTWARE\Microsoft\EdgeUpdate\Clients\${WEBVIEW2APPGUID}" "pv"
-  ${EndIf}
-  ${If} $4 == ""
-    ReadRegStr $4 HKCU "SOFTWARE\Microsoft\EdgeUpdate\Clients\${WEBVIEW2APPGUID}" "pv"
-  ${EndIf}
+  ; Skipped if WebView2 is installed already
+  !insertmacro WebView2Version
 
   ${If} $4 == ""
     !if "${INSTALLWEBVIEW2MODE}" == "downloadBootstrapper"
@@ -317,8 +395,15 @@ Section WebView2
     install_webview2:
       DetailPrint "Installing WebView2..."
       ; $6 holds the path to the webview2 installer
+      ; ExecWait sets the error flag, and no code, if it couldn't start it at all
+      StrCpy $1 ""
+      ClearErrors
       ExecWait '"$6" ${WEBVIEW2INSTALLERARGS} /install' $1
-      ${If} $1 <> 0
+      ${If} ${Errors}
+        DetailPrint "WebView2's installer couldn't be started"
+        !insertmacro Fail ${EXIT_WEBVIEW2} ""
+      ${EndIf}
+      ${If} $1 != "0"
         DetailPrint "WebView2's installer stopped with code $1"
         !insertmacro Fail ${EXIT_WEBVIEW2} ""
       ${EndIf}
@@ -331,6 +416,14 @@ Section Install
   !insertmacro Report "start"
 
   !insertmacro CloseApp
+
+  ; The uninstaller first, over any there was (an older one, with its box, goes), so a folder this
+  ; install has written to is Desktop Buddies' from the start, even if a step after fails.
+  ClearErrors
+  WriteUninstaller "$INSTDIR\uninstall.exe"
+  ${If} ${Errors}
+    !insertmacro Fail ${EXIT_UNINSTALLER} ""
+  ${EndIf}
 
   ; Each file is written, or the install stops: "try" skips a file it can't write, with no box to
   ; wait on, and says so in the error flag.
@@ -373,13 +466,6 @@ Section Install
     WriteRegStr SHCTX "Software\Classes\\{{protocol}}\shell\open\command" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
   {{/each}}
 
-  ; The uninstaller, over any there was: an older one, with its box, goes.
-  ClearErrors
-  WriteUninstaller "$INSTDIR\uninstall.exe"
-  ${If} ${Errors}
-    !insertmacro Fail ${EXIT_UNINSTALLER} ""
-  ${EndIf}
-
   ; Its folder, for the next install, and Installed apps' entry. Installed apps runs the uninstaller
   ; with /P, past its confirm page, since Windows asks first; winget runs the quiet line, /S.
   ClearErrors
@@ -418,11 +504,24 @@ Section Install
   !insertmacro Written "${UNINSTKEY}" "UninstallString" "$\"$INSTDIR\uninstall.exe$\" /P"
   !insertmacro Written "${UNINSTKEY}" "QuietUninstallString" "$\"$INSTDIR\uninstall.exe$\" /S"
 
-  ; The Start menu entry and the desktop shortcut, made again on each install.
+  ; The Start menu entry, with the app's id (notifications and the taskbar go by it): both needed.
+  ClearErrors
   CreateShortcut "$SMPROGRAMS\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
-  !insertmacro SetLnkAppUserModelId "$SMPROGRAMS\${PRODUCTNAME}.lnk"
+  ${If} ${Errors}
+    !insertmacro Fail ${EXIT_SHORTCUT} ""
+  ${EndIf}
+  !insertmacro SetShortcutId "$SMPROGRAMS\${PRODUCTNAME}.lnk"
+  ${If} $R5 <> 1
+    !insertmacro Fail ${EXIT_SHORTCUT} ""
+  ${EndIf}
+  ; The desktop shortcut: a nicety, made if it can be, and the report says whether it was.
+  StrCpy $DesktopLink 0
+  ClearErrors
   CreateShortcut "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
-  !insertmacro SetLnkAppUserModelId "$DESKTOP\${PRODUCTNAME}.lnk"
+  ${IfNot} ${Errors}
+    !insertmacro SetShortcutId "$DESKTOP\${PRODUCTNAME}.lnk"
+    StrCpy $DesktopLink $R5
+  ${EndIf}
 
   ; Auto close this page for passive mode
   ${If} $PassiveMode = 1
@@ -497,8 +596,6 @@ Section Uninstall
   {{/each}}
   RMDir "$INSTDIR"
 
-  !insertmacro DeleteAppUserModelId
-
   ; Remove the Start menu entry and the desktop shortcut, where they lead here
   !insertmacro IsShortcutTarget "$SMPROGRAMS\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
   Pop $0
@@ -513,15 +610,30 @@ Section Uninstall
     Delete "$DESKTOP\${PRODUCTNAME}.lnk"
   ${EndIf}
 
-  ; Its registry entries: Installed apps', its folder, and Start with Windows. Each must be gone.
-  DeleteRegKey SHCTX "${UNINSTKEY}"
-  DeleteRegKey SHCTX "${MANUPRODUCTKEY}"
+  ; Its registry entries: Installed apps', the folder for the next install, and Start with Windows,
+  ; each only where it leads into this folder. Another install, in another folder, keeps its own.
+  ; Each one removed must be gone.
+  ReadRegStr $R7 SHCTX "${UNINSTKEY}" "InstallLocation"
+  ${If} $R7 == "$\"$INSTDIR$\""
+  ${OrIf} $R7 == "$INSTDIR"
+    ; the app's jump list goes with the install Installed apps has
+    !insertmacro DeleteAppUserModelId
+    DeleteRegKey SHCTX "${UNINSTKEY}"
+    !insertmacro Removed SHCTX "${UNINSTKEY}" "UninstallString"
+    !insertmacro Removed SHCTX "${UNINSTKEY}" "DisplayName"
+  ${EndIf}
+  ReadRegStr $R7 SHCTX "${MANUPRODUCTKEY}" ""
+  ${If} $R7 == "$INSTDIR"
+    DeleteRegKey SHCTX "${MANUPRODUCTKEY}"
+    !insertmacro Removed SHCTX "${MANUPRODUCTKEY}" ""
+  ${EndIf}
   DeleteRegKey /ifempty SHCTX "${MANUKEY}"
-  DeleteRegValue HKCU "${RUNKEY}" "${PRODUCTNAME}"
-  !insertmacro Removed SHCTX "${UNINSTKEY}" "UninstallString"
-  !insertmacro Removed SHCTX "${UNINSTKEY}" "DisplayName"
-  !insertmacro Removed SHCTX "${MANUPRODUCTKEY}" ""
-  !insertmacro Removed HKCU "${RUNKEY}" "${PRODUCTNAME}"
+  ReadRegStr $R7 HKCU "${RUNKEY}" "${PRODUCTNAME}"
+  ${If} $R7 == "$\"$INSTDIR\${MAINBINARYNAME}.exe$\""
+  ${OrIf} $R7 == "$INSTDIR\${MAINBINARYNAME}.exe"
+    DeleteRegValue HKCU "${RUNKEY}" "${PRODUCTNAME}"
+    !insertmacro Removed HKCU "${RUNKEY}" "${PRODUCTNAME}"
+  ${EndIf}
 
   ; Auto close if passive mode
   ${If} $PassiveMode = 1

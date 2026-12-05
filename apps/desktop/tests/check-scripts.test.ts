@@ -483,6 +483,8 @@ test('installer-check.ps1: every check it promises is made, and none passes by b
     'asked.update_installed', 'asked.update_opened', 'asked.app_stopped', 'asked.run_value_kept',
     'inner.found', 'inner.needs_quiet', 'inner.app_open', 'inner.app_stopped', 'inner.busy', 'inner.busy_first', 'busy.silent_exit', 'busy.window_says', 'busy.window_exit',
     'missing_uninstaller.exit', 'missing_uninstaller.arp', 'registry_denied.exit', 'registry_denied.after', 'same.exit', 'same.run_value_kept', 'same.not_opened',
+    'folder.refused', 'two.installed', 'two.first_gone', 'two.arp_kept', 'two.run_value_kept', 'two.shortcuts_kept', 'two.second_gone', 'two.reinstalled',
+    'quoted.tab_after_name_refused',
     'by_hand.no_box', 'by_hand.uninstalled', 'by_hand.files_gone', 'by_hand.data_kept', 'quoted.nothing_ran',
     'fallback.old_exit', 'fallback.exit', 'fallback.no_webview', 'fallback.no_uninstaller', 'fallback.installed', 'fallback.arp', 'fallback.app_opened', 'fallback.temp_gone',
     'fallback.app_stopped', 'fallback.buddies_kept', 'fallback.run_value_kept',
@@ -550,7 +552,7 @@ test('installer-check.ps1: the NSIS setup inside, on its own, gives its own code
   assert.equal(lock, conf.identifier);
   assert.ok(nsi.includes('w "Local\\${BUNDLEID}.setup"'), 'the template names the same lock');
   assert.match(ps, /\$held = Wait-For 'the first to take its lock' \{ Lock-Held \} 30\n\s*\$code = Run-Waited \$inner '\/S' 'a second NSIS setup at once'/);
-  for (const [name, code] of [['inner.busy', 'BUSY'], ['busy.silent_exit', 'BUSY'], ['busy.window_exit', 'BUSY'], ['registry_denied.exit', 'REGISTRY']] as const) {
+  for (const [name, code] of [['inner.busy', 'BUSY'], ['busy.silent_exit', 'BUSY'], ['busy.window_exit', 'BUSY'], ['registry_denied.exit', 'REGISTRY'], ['folder.refused', 'FOLDER']] as const) {
     const m = new RegExp(`Expect '${name.replace('.', '\\.')}' \\([^\\n]*?-eq (\\d+)`).exec(ps);
     assert.equal(Number(m?.[1]), exits[code], name);
   }
@@ -565,6 +567,14 @@ test('installer-check.ps1: the NSIS setup inside, on its own, gives its own code
   /* /P over itself: a PASS, not a note */
   assert.match(ps, /\$ran = Run-Watched '\/P' 'the setup with \/P over itself' 180\n[\s\S]*?Expect 'same\.run_value_kept' \(\(Run-Value\) -eq \$runValue\)/);
   assert.match(ps, /\} catch \{\n\s*Expect 'inner\.error' \$false \(Error-Line \$_\)\n\s*\} finally \{/);
+  /* someone else's folder: refused, its file untouched by hash */
+  assert.match(ps, /\$code = Run-Waited \$Setup "\/S \/D=\$foreign" 'the setup into a folder with someone else''s files'\n\s*Expect 'folder\.refused' \(\$code -eq 29 -and \(Snapshot \$foreign\) -eq \$theirs\)/);
+  /* two folders: the second installed, the first's uninstaller run, and the second's entries kept */
+  const two = ps.indexOf(`$code = Run-Waited $Setup "/S /D=$twoDir" 'the setup into a second folder'`);
+  const first = ps.indexOf(`$code = Run-Waited $uninstaller '/S' 'the first folder''s uninstaller'`);
+  const kept = ps.indexOf("Expect 'two.shortcuts_kept'");
+  assert.ok(two > 0 && two < first && first < kept, `${two} ${first} ${kept}`);
+  assert.match(ps, /Tidy 'second-folder' \{ if \(\$owned -and \$twoInstalled/);
 });
 
 test('installer-check.ps1: by hand, the uninstaller shows no box, and keeps the buddies', () => {
@@ -589,6 +599,8 @@ test('installer-check.ps1: lines the setup doesn\'t take are refused with 14, be
   for (const line of [`line = '/ARGS "C:/Pictures"'`, `line = '/ARGS "example /P"'`, `line = '/UPDATE'`, `line = '/S /UPDATE'`, `line = 'junk /S'`, `line = '/s'`, `line = '/S /P'`,
     'line = "/S $([char]0xD800)"']) assert.ok(ps.includes(line), line);
   assert.match(ps, /\$ran = Run-Watched \$case\.line "the setup with the \$\(\$case\.name\) line" 60\n\s*Expect "quoted\.\$\(\$case\.name\)_refused" \(\$ran\.code -eq 14 -and \$ran\.windows -eq 0 -and -not \$ran\.wizard\)/);
+  /* a tab after an unquoted name, given to CreateProcess as it is */
+  assert.match(ps, /\$tabbed = \[Raw\]::Run\(\$Setup, "setup\.exe`t\/S", 60000\)\n\s*Expect 'quoted\.tab_after_name_refused' \(\$tabbed -eq 14\)/);
   assert.match(ps, /Expect 'quoted\.nothing_ran' \(\[FileTimes\]::Changed\(\$installedExe\) -eq \$oldChanged -and \(New-Temps \$temps\)\.Count -eq 0/);
   /* a dialog of the setup's process tree with its wizard button enabled for 5 s is a page waiting for a click: stopped by PID and said */
   assert.match(ps, /if \(\$next -ne \[IntPtr\]::Zero -and \[Dialogs\]::Enabled\(\$next\)\)/);

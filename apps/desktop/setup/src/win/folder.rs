@@ -266,27 +266,55 @@ pub fn file_id(path: &Path) -> Option<FileId> {
     ok.then_some(FileId { volume: info.VolumeSerialNumber, id: info.FileId.Identifier })
 }
 
-/// Takes a folder this run made and held away, once it's let go, with all in it, not following links. WebView2 and an antivirus
-/// scan can hold files a moment after they're done with, so it tries for ten seconds; what's left then
-/// is set to go at the next restart, if Windows lets this user ask, and written down either way.
-pub fn take_away(dir: &Path) {
-    for _ in 0..40 {
-        if std::fs::remove_dir_all(dir).is_ok() || std::fs::symlink_metadata(dir).is_err() {
-            return;
+impl Held {
+    /// Takes the folder away, with all in it, holding it the whole time: no one can rename it or put
+    /// another folder in its place while it's held, so what's deleted under its path is what's in it.
+    /// Everything in it goes first, by its path below the held folder and never through a link, then
+    /// the folder itself last, by its handle. WebView2 and an antivirus scan can hold files a moment
+    /// after they're done with, so it tries for ten seconds; what's left then is set to go at the next
+    /// restart, if Windows lets this user ask, and written down either way. The folder is never looked
+    /// up by its name again once it's let go.
+    pub fn take_away(self) {
+        for _ in 0..40 {
+            if empty_out(&self.path) && remove_if_empty(&self._handle) {
+                return; // it goes as the handle closes, here
+            }
+            std::thread::sleep(std::time::Duration::from_millis(250));
         }
-        std::thread::sleep(std::time::Duration::from_millis(250));
+        let mut left = Vec::new();
+        leftovers(&self.path, &mut left);
+        left.push(self.path.clone());
+        let scheduled = left.iter().filter(|p| remove_at_restart(p)).count();
+        log(&format!(
+            "couldn't remove {} ({} item(s) left); {} of them set to go at the next restart{}",
+            self.path.display(),
+            left.len(),
+            scheduled,
+            if scheduled < left.len() { ": Windows lets only an administrator ask for that, so delete the rest by hand" } else { "" }
+        ));
     }
-    let mut left = Vec::new();
-    leftovers(dir, &mut left);
-    left.push(dir.to_path_buf());
-    let scheduled = left.iter().filter(|p| remove_at_restart(p)).count();
-    log(&format!(
-        "couldn't remove {} ({} item(s) left); {} of them set to go at the next restart{}",
-        dir.display(),
-        left.len(),
-        scheduled,
-        if scheduled < left.len() { ": Windows lets only an administrator ask for that, so delete the rest by hand" } else { "" }
-    ));
+}
+
+/// Deletes everything in `dir`, which the caller holds: a link (a junction or a symbolic link) as the
+/// link alone, a folder with all in it (std's remove_dir_all, which never follows a link either), a
+/// file as itself. Whether it's all gone.
+fn empty_out(dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else { return false };
+    let mut all = true;
+    for e in entries {
+        let Ok(e) = e else {
+            all = false;
+            continue;
+        };
+        let p = e.path();
+        let gone = match e.file_type() {
+            Ok(t) if t.is_symlink() => std::fs::remove_dir(&p).or_else(|_| std::fs::remove_file(&p)),
+            Ok(t) if t.is_dir() => std::fs::remove_dir_all(&p),
+            _ => std::fs::remove_file(&p),
+        };
+        all &= gone.is_ok();
+    }
+    all
 }
 
 /// Everything under `dir`, files before the folders they're in, deepest first, not following links.

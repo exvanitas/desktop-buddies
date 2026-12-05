@@ -673,11 +673,27 @@ class Installer(Base):
         self.assertNotIn("${RUNKEY}", install.replace('!define RUNKEY "Software\\Microsoft\\Windows\\CurrentVersion\\Run"', ""))
         self.assertIn('DeleteRegValue HKCU "${RUNKEY}" "${PRODUCTNAME}"\n', code)
         self.assertIn('!insertmacro Removed HKCU "${RUNKEY}" "${PRODUCTNAME}"', code)
+        # the lock: no mutex at all stops it too
+        self.assertIn('${If} $0 P= 0\n${OrIf} $1 = 183', code)
+        # only a folder that isn't there, is empty, or is Desktop Buddies' already, checked in .onInit before anything is written
+        self.assertIn('!insertmacro CheckFolder', code[code.index('Function .onInit'):code.index('FunctionEnd', code.index('Function .onInit'))])
+        self.assertIn('!insertmacro Fail ${EXIT_FOLDER} ""', code)
+        # WebView2: a pv of 0.0.0.0 is none, and a bootstrapper that can't start is 27
+        self.assertEqual(code.count('${AndIf} $5 != "0.0.0.0"'), 2)
+        self.assertIn("ClearErrors\nExecWait '\"$6\" ${WEBVIEW2INSTALLERARGS} /install' $1\n${If} ${Errors}", code)
+        # the Start menu entry and its id are needed; the desktop shortcut isn't
+        self.assertIn('CreateShortcut "$SMPROGRAMS\\${PRODUCTNAME}.lnk" "$INSTDIR\\${MAINBINARYNAME}.exe"\n${If} ${Errors}\n!insertmacro Fail ${EXIT_SHORTCUT} ""', code)
+        self.assertIn('!insertmacro SetShortcutId "$SMPROGRAMS\\${PRODUCTNAME}.lnk"\n${If} $R5 <> 1\n!insertmacro Fail ${EXIT_SHORTCUT} ""', code)
+        # the uninstaller takes away only what leads into its own folder
+        un = code[code.index('Section Uninstall'):]
+        self.assertIn('ReadRegStr $R7 SHCTX "${UNINSTKEY}" "InstallLocation"\n${If} $R7 == "$\\"$INSTDIR$\\""', un)
+        self.assertLess(un.index('${If} $R7 == "$\\"$INSTDIR\\${MAINBINARYNAME}.exe$\\""'), un.index('DeleteRegValue HKCU "${RUNKEY}"'))
+        self.assertLess(un.index('ReadRegStr $R7 SHCTX "${UNINSTKEY}" "InstallLocation"'), un.index('DeleteRegKey SHCTX "${UNINSTKEY}"'))
         # and no UninstallString is read but to check what was written
         self.assertEqual([line for line in code.splitlines() if "UninstallString" in line and line.startswith("ReadRegStr")], [])
         outcome = (REPO / "apps/desktop/setup/src/outcome.rs").read_text()
         exits = dict(re.findall(r"!define EXIT_(\w+) (\d+)", code))
-        self.assertEqual(len(exits), 8)
+        self.assertEqual(len(exits), 10)
         for name, n in exits.items():
             self.assertIn(f"pub const {name}: u32 = {n};", outcome, name)
 

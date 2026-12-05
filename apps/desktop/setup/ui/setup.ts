@@ -1,7 +1,8 @@
 /* The setup window's page. Rust (src/win/window.rs) sets window.SETUP before it loads, calls
    setupProgress(f) while the install runs, setupAsk() if Desktop Buddies is open (the installer said
    so and changed nothing), and setupFinish({state, code}) when it ends; the page answers
-   over IPC with one word each: ready:<report>, update, not-now, close, drag. */
+   over IPC with one word each: ready:<report>, shown (it has the result), update, not-now, close,
+   drag. */
 import { loadArt, loads, play, type Art } from './art';
 import * as words from './words';
 import { shownProgress } from './progress';
@@ -87,6 +88,7 @@ function install(art: Art) {
 
 window.setupProgress = f => { if (Number.isFinite(f)) target = Math.max(target, Math.min(f, 0.95)); };
 window.setupFinish = f => {
+  say('shown'); // the window waits for this, and says the result itself if it never comes
   finished = f;
   if (f.state === 'done') return; // the walk finishes the line, then arrive()
   walking++;

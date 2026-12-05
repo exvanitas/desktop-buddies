@@ -23,12 +23,15 @@
 #     the second exits with 21. With the lock held, the setup passes 21 on, and its window says another
 #     setup is running. A registered uninstall line to a missing file: installed all the same, nothing
 #     waiting. Installed apps' entry made read-only with a deny entry: 26, never 0. /P over the same
-#     version: Start with Windows kept
+#     version: Start with Windows kept. A second install in another folder (/D=), then the first
+#     folder's uninstaller: the second's Installed apps entry, Start with Windows and shortcuts stay.
+#     /D= at a folder with someone else's LICENSE in it: 29, and the file untouched
 #   by hand: the uninstaller run from the program folder (it reruns itself from %TEMP%): its page has no
 #     box at all, and every file in %APPDATA% is kept, by its hash
 #   quoted: lines this setup doesn't take (/ARGS with a quoted /P in it, /UPDATE, junk, a lower-case
-#     switch, /S with /P, a lone surrogate), over the last release: each exits with 14, with no window,
-#     no Temp folder and nothing written
+#     switch, /S with /P, a lone surrogate, and a tab after an unquoted program name, given to
+#     CreateProcess as it is), over the last release: each exits with 14, with no window, no Temp
+#     folder and nothing written
 #   inner, by hand, quoted and fallback each report a failure of their own and let the next phase run
 #   fallback: the last release again, then the setup with WebView2 made unusable to it: no window of its
 #     own, the NSIS setup's progress window (/P) and no uninstaller of any version run, the app opened
@@ -108,7 +111,7 @@ function Under($path, $dir) { return [bool]$path -and $path.StartsWith($dir.Trim
 $owned = $false; $appProc = $null; $setupProc = $null; $installed = $false; $installDir = ''; $uninstaller = ''; $work = ''; $log = ''; $exeName = ''
 $customInstalled = $false; $customDir = ''; $customUninstaller = ''
 $userData = ''; $webData = ''; $productKey = ''; $makerKey = ''; $makerKeyWas = $true; $runKey = ''; $product = ''; $seededRun = $false; $runKeyMade = $false
-$denied = $false
+$denied = $false; $twoDir = ''; $twoInstalled = $false
 
 try {
   # ---------- the parameters, and nothing started yet
@@ -322,6 +325,26 @@ public static class Dialogs {
   public static void Tick(IntPtr h) { IntPtr r; SendMessageTimeoutW(h, 0x00F1, (IntPtr)1, IntPtr.Zero, 2, 2000, out r); }
   public static bool Ticked(IntPtr h) { IntPtr r; SendMessageTimeoutW(h, 0x00F0, IntPtr.Zero, IntPtr.Zero, 2, 2000, out r); return r == (IntPtr)1; }
   public static bool Command(IntPtr top, IntPtr button) { return PostMessageW(top, 0x0111, (IntPtr)GetDlgCtrlID(button), button); }
+}
+// A program started by its full path with its command line exactly as given, as a launcher can start
+// it (.NET quotes the program's name itself): its exit code, or -1 if it hadn't ended in time, when
+// it's stopped.
+public static class Raw {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct StartupInfo { public int cb; public string reserved, desktop, title; public int x, y, w, h, cx, cy, fill, flags; public short show, reserved2; public IntPtr reserved3, stdin, stdout, stderr; }
+  [StructLayout(LayoutKind.Sequential)] struct ProcessInfo { public IntPtr process, thread; public int pid, tid; }
+  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool CreateProcessW(string app, System.Text.StringBuilder line, IntPtr pa, IntPtr ta, bool inherit, uint flags, IntPtr env, string dir, ref StartupInfo si, out ProcessInfo pi);
+  [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr h, uint ms);
+  [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr h, out uint code);
+  [DllImport("kernel32.dll")] static extern bool TerminateProcess(IntPtr h, uint code);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  public static long Run(string app, string line, uint ms) {
+    var si = new StartupInfo(); si.cb = Marshal.SizeOf(typeof(StartupInfo)); ProcessInfo pi;
+    if (!CreateProcessW(app, new System.Text.StringBuilder(line), IntPtr.Zero, IntPtr.Zero, false, 0, IntPtr.Zero, null, ref si, out pi)) throw new System.ComponentModel.Win32Exception();
+    try {
+      if (WaitForSingleObject(pi.process, ms) != 0) { TerminateProcess(pi.process, 1); return -1; }
+      uint code; GetExitCodeProcess(pi.process, out code); return code;
+    } finally { CloseHandle(pi.process); CloseHandle(pi.thread); }
+  }
 }
 "@
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -672,6 +695,36 @@ public static class Dialogs {
       Expect 'same.exit' ($ran.code -eq 0 -and -not $ran.wizard -and -not $ran.uninstaller) "$($ran.said), $Version over $Version; $($ran.seen)"
       Expect 'same.run_value_kept' ((Run-Value) -eq $runValue) "Start with Windows: $(if ($null -eq (Run-Value)) { 'gone' } else { 'as it was' })"
       Expect 'same.not_opened' (-not (Wait-For 'the app to open (it shouldn''t)' { @(Get-CimInstance Win32_Process | Where-Object { Under $_.ExecutablePath $installDir }).Count -gt 0 } 5)) 'no /R given: the app stays closed'
+      # /D= at a folder with someone else's files: refused with its own code, and nothing written there
+      $foreign = Join-Path $work 'someone else''s project'
+      New-Item -ItemType Directory -Force $foreign | Out-Null
+      [IO.File]::WriteAllText((Join-Path $foreign 'LICENSE'), 'Their own licence, not ours')
+      $theirs = Snapshot $foreign
+      $code = Run-Waited $Setup "/S /D=$foreign" 'the setup into a folder with someone else''s files'
+      Expect 'folder.refused' ($code -eq 29 -and (Snapshot $foreign) -eq $theirs) "code $code; the folder holds $(Plain (Files-In $foreign))"
+      # a second install in another folder, then the first folder's uninstaller: the second keeps its
+      # Installed apps entry, its Start with Windows and its shortcuts
+      $twoDir = Join-Path $env:LOCALAPPDATA ('Desktop Buddies second ' + [guid]::NewGuid().ToString('n').Substring(0, 8))
+      $twoExe = Join-Path $twoDir $exeName
+      $twoInstalled = $true
+      $code = Run-Waited $Setup "/S /D=$twoDir" 'the setup into a second folder'
+      Expect 'two.installed' ($code -eq 0 -and (Test-Path -LiteralPath $twoExe)) "code $code"
+      $twoRun = '"' + $twoExe + '"'
+      Set-ItemProperty -LiteralPath $runKey -Name $product -Value $twoRun
+      $code = Run-Waited $uninstaller '/S' 'the first folder''s uninstaller'
+      Expect 'two.first_gone' ($code -eq 0 -and (Wait-For 'the first folder to go' { -not (Test-Path -LiteralPath $installedExe) } 60)) "code $code"
+      $arp = Get-ItemProperty -LiteralPath $arpKey -ErrorAction SilentlyContinue
+      Expect 'two.arp_kept' ($arp -and $arp.InstallLocation -eq ('"' + $twoDir + '"') -and $arp.UninstallString -eq ('"' + (Join-Path $twoDir 'uninstall.exe') + '" /P')) "Installed apps: '$($arp.InstallLocation)'"
+      Expect 'two.run_value_kept' ((Run-Value) -eq $twoRun) "Start with Windows: $(if ($null -eq (Run-Value)) { 'gone' } else { (Run-Value) })"
+      Expect 'two.shortcuts_kept' ((Link-Target $menuLink) -eq $twoExe -and (Link-Target $deskLink) -eq $twoExe) "Start menu to '$(Link-Target $menuLink)', desktop to '$(Link-Target $deskLink)'"
+      # and the second's own uninstaller takes all of them away
+      $code = Run-Waited (Join-Path $twoDir 'uninstall.exe') '/S' 'the second folder''s uninstaller'
+      $twoInstalled = -not (Wait-For 'the second folder to go' { -not (Test-Path -LiteralPath $twoExe) -and -not (Test-Path -LiteralPath $arpKey) } 60)
+      Expect 'two.second_gone' ($code -eq 0 -and -not $twoInstalled -and $null -eq (Run-Value) -and -not (Test-Path -LiteralPath $menuLink)) "code $code"
+      # back as the phases after expect it: this build in the default folder, Start with Windows on
+      $code = Run-Waited $Setup '/S' 'the install after the two folders'
+      Expect 'two.reinstalled' ($code -eq 0 -and (Test-Path -LiteralPath $installedExe)) "code $code"
+      New-ItemProperty -LiteralPath $runKey -Name $product -Value $runValue -PropertyType String -Force | Out-Null
     } catch {
       Expect 'inner.error' $false (Error-Line $_)
     } finally {
@@ -680,7 +733,8 @@ public static class Dialogs {
         if ($denied) { Set-Deny $false; Note 'the deny entry was taken off again' }
         if ($script:setupProc -and -not $script:setupProc.HasExited) { Stop-Tree $script:setupProc.Id; Note 'the setup was stopped by its PIDs' }
         foreach ($q in @(Get-CimInstance Win32_Process | Where-Object { Under $_.ExecutablePath $installDir })) { Stop-Process -Id $q.ProcessId -Force; Note 'a process in the program folder was stopped by its PID' }
-        if (-not (Test-Path -LiteralPath $uninstaller)) { $code = Run-Waited $Setup '/S' 'the install after the inner phase'; Note "the inner phase left no uninstaller: installed again, code $code" }
+        if (-not (Test-Path -LiteralPath $uninstaller)) { $code = Run-Waited $Setup "/S /D=$installDir" 'the install after the inner phase'; Note "the inner phase left no uninstaller: installed again, code $code" }
+        if ((Run-Value) -ne $runValue) { New-ItemProperty -LiteralPath $runKey -Name $product -Value $runValue -PropertyType String -Force | Out-Null }
       } catch { Expect 'inner.reset' $false (Error-Line $_) }
       $installed = Test-Path -LiteralPath $installDir
     }
@@ -743,6 +797,8 @@ public static class Dialogs {
         $ran = Run-Watched $case.line "the setup with the $($case.name) line" 60
         Expect "quoted.$($case.name)_refused" ($ran.code -eq 14 -and $ran.windows -eq 0 -and -not $ran.wizard) "$($ran.said); $($ran.seen)"
       }
+      $tabbed = [Raw]::Run($Setup, "setup.exe`t/S", 60000)
+      Expect 'quoted.tab_after_name_refused' ($tabbed -eq 14) "setup.exe<TAB>/S, as CreateProcess gets it: code $tabbed"
       Expect 'quoted.nothing_ran' ([FileTimes]::Changed($installedExe) -eq $oldChanged -and (New-Temps $temps).Count -eq 0 -and (Get-ItemProperty -LiteralPath $arpKey).DisplayVersion -eq $OldVersion) 'the last release as it was, and no Temp folder made'
     } catch {
       Expect 'quoted.error' $false (Error-Line $_)
@@ -810,6 +866,7 @@ public static class Dialogs {
   Save-Results
 } finally {
   # Only what this run made. A run that stopped at its checks owns nothing, and touches nothing.
+  Tidy 'second-folder' { if ($owned -and $twoInstalled -and $twoDir -and (Test-Path -LiteralPath $twoDir)) { if (Test-Path -LiteralPath (Join-Path $twoDir 'uninstall.exe')) { [void](Run-Waited (Join-Path $twoDir 'uninstall.exe') '/S' 'the cleanup uninstall'); [void](Wait-For 'the cleanup uninstall' { -not (Test-Path -LiteralPath (Join-Path $twoDir $exeName)) }) }; if (Test-Path -LiteralPath $twoDir) { Remove-Item -LiteralPath $twoDir -Recurse -Force }; Note 'the second folder was taken away in the cleanup' } }
   Tidy 'registry-deny' { if ($owned -and $denied) { Set-Deny $false; Note 'the deny entry was taken off in the cleanup' } }
   Tidy 'setup' { if ($owned -and $setupProc -and -not $setupProc.HasExited) { Stop-Process -Id $setupProc.Id -Force; [void]$setupProc.WaitForExit(10000); Note 'the setup was stopped by its PID' } }
   Tidy 'exe' { if ($owned -and $appProc -and -not $appProc.HasExited) { Stop-Process -Id $appProc.Id -Force; [void]$appProc.WaitForExit(10000); Note 'the app was stopped by its PID' } }

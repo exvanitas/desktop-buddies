@@ -1,6 +1,7 @@
 //! What the NSIS setup says it did, in setup-report.txt in its %TEMP%, the work folder: UTF-16LE with a
 //! byte order mark, one `name=value` a line. It writes `dir=` as it starts, then, once it's done,
-//! `dir=`, `version=`, `launched=` (1 if it opened the app) and `done=1`. The window shows what it says
+//! `dir=`, `version=`, `launched=` (1 if it opened the app), `desktop=` (1 if it made the desktop
+//! shortcut) and `done=1`. The window shows what it says
 //! and never works it out for itself. (installer.nsi's Report.)
 
 /// The report's file name, in the work folder.
@@ -13,6 +14,8 @@ pub struct Report {
     pub version: Option<String>,
     /// It opened the app (/R), as far as it could tell.
     pub launched: bool,
+    /// It made the desktop shortcut, a nicety it doesn't stop for.
+    pub desktop: bool,
     /// It got to the end.
     pub done: bool,
 }
@@ -32,6 +35,7 @@ pub fn parse(bytes: &[u8]) -> Report {
             "dir" if !value.is_empty() => out.dir = Some(value.to_string()),
             "version" if !value.is_empty() => out.version = Some(value.to_string()),
             "launched" => out.launched = value == "1",
+            "desktop" => out.desktop = value == "1",
             "done" => out.done = value == "1",
             _ => {}
         }
@@ -55,8 +59,8 @@ mod tests {
     fn reads_what_the_nsis_setup_writes() {
         let started = parse(&utf16("dir=D:\\Apps\\Zoë\\Desktop Buddies\r\n"));
         assert_eq!(started, Report { dir: Some(r"D:\Apps\Zoë\Desktop Buddies".into()), ..Report::default() });
-        let done = parse(&utf16("dir=D:\\a=b\r\nversion=1.0.2\r\nlaunched=1\r\ndone=1\r\n"));
-        assert_eq!(done, Report { dir: Some(r"D:\a=b".into()), version: Some("1.0.2".into()), launched: true, done: true });
+        let done = parse(&utf16("dir=D:\\a=b\r\nversion=1.0.2\r\nlaunched=1\r\ndesktop=1\r\ndone=1\r\n"));
+        assert_eq!(done, Report { dir: Some(r"D:\a=b".into()), version: Some("1.0.2".into()), launched: true, desktop: true, done: true });
         assert!(!parse(&utf16("dir=D:\\x\r\nversion=1.0.2\r\nlaunched=0\r\ndone=1\r\n")).launched);
     }
 

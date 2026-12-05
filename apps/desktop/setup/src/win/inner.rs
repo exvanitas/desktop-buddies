@@ -87,12 +87,12 @@ impl Workdir {
         report::parse(&std::fs::read(self.report_path()).unwrap_or_default())
     }
 
-    /// Lets go of the folder and takes it away, with all in it. Once only: after that, it does nothing.
+    /// Takes the folder away, with all in it, holding it until it's gone (folder::Held::take_away).
+    /// Once only: after that, it does nothing.
     pub fn close(&self) {
         let held = self.held.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(held) = held {
-            drop(held);
-            folder::take_away(&self.dir);
+            held.take_away();
         }
     }
 
@@ -211,19 +211,4 @@ pub fn run_asking(work: &Workdir, setup: &[u8], args: &cmdline::Args) -> u32 {
         outcome::APP_OPEN => outcome::CANCELLED,
         code => code,
     }
-}
-
-/// The fallback, in a work folder of its own.
-pub fn run_fallback(args: &cmdline::Args) -> u32 {
-    let setup = match read() {
-        Ok(s) => s,
-        Err(code) => return code,
-    };
-    let work = match Workdir::new() {
-        Ok(w) => w,
-        Err(code) => return code,
-    };
-    let code = run_asking(&work, &setup, args);
-    work.close();
-    code
 }

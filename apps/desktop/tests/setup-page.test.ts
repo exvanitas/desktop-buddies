@@ -19,7 +19,7 @@ describe('the setup window\'s words', () => {
   });
   it('has words for every ending outcome.rs names, and the code where it\'s unknown', () => {
     const states: words.Ending[] = ['done', 'installed', 'cancelled', 'stopped', 'bad-payload', 'no-temp', 'not-started',
-      'busy', 'not-closed', 'files', 'not-registered', 'webview2', 'other'];
+      'busy', 'not-closed', 'files', 'not-registered', 'webview2', 'shortcut', 'folder', 'other'];
     const outcome = readFileSync(new URL('../setup/src/outcome.rs', import.meta.url), 'utf8');
     const keys = [...outcome.matchAll(/Outcome::\w+(?:\(_\))? => "([a-z0-9-]+)"/g)].map(m => m[1]);
     expect([...keys, 'installed'].sort()).toEqual([...states].sort());
@@ -38,7 +38,7 @@ describe('the setup window\'s words', () => {
   });
   it('never uses an em dash', () => {
     const all = JSON.stringify([words.installing('1', '0'), words.asking('1', '0'), words.done, words.close,
-      ...(['installed', 'cancelled', 'stopped', 'bad-payload', 'no-temp', 'not-started', 'busy', 'not-closed', 'files', 'not-registered', 'webview2', 'other'] as const).map(s => words.ended(s, 3))]);
+      ...(['installed', 'cancelled', 'stopped', 'bad-payload', 'no-temp', 'not-started', 'busy', 'not-closed', 'files', 'not-registered', 'webview2', 'shortcut', 'folder', 'other'] as const).map(s => words.ended(s, 3))]);
     expect(all).not.toMatch(/—/);
   });
 });

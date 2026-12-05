@@ -37,6 +37,10 @@ pub const UNINSTALLER: u32 = 25;
 pub const REGISTRY: u32 = 26;
 /// WebView2 was missing and couldn't be installed.
 pub const WEBVIEW2: u32 = 27;
+/// The Start menu entry, or the app's id on it, couldn't be made.
+pub const SHORTCUT: u32 = 28;
+/// The folder given has someone else's files in it: nothing was written.
+pub const FOLDER: u32 = 29;
 
 /// How the window shows an ending.
 #[derive(Debug, PartialEq, Eq)]
@@ -52,6 +56,8 @@ pub enum Outcome {
     Files,
     NotRegistered,
     WebView2,
+    Shortcut,
+    Folder,
     Other(u32),
 }
 
@@ -68,6 +74,8 @@ pub fn from_code(code: u32) -> Outcome {
         FILES => Outcome::Files,
         UNINSTALLER | REGISTRY => Outcome::NotRegistered,
         WEBVIEW2 => Outcome::WebView2,
+        SHORTCUT => Outcome::Shortcut,
+        FOLDER => Outcome::Folder,
         other => Outcome::Other(other),
     }
 }
@@ -87,8 +95,31 @@ impl Outcome {
             Outcome::Files => "files",
             Outcome::NotRegistered => "not-registered",
             Outcome::WebView2 => "webview2",
+            Outcome::Shortcut => "shortcut",
+            Outcome::Folder => "folder",
             Outcome::Other(_) => "other",
         }
+    }
+}
+
+/// How it ended, in a few words for Windows' own message box: what the setup says when its page has
+/// stopped (ui/words.ts has the page's own, longer words).
+pub fn plain_words(code: u32, opened: bool) -> String {
+    match from_code(code) {
+        Outcome::Done if opened => "Desktop Buddies is installed and opening.".into(),
+        Outcome::Done => "Desktop Buddies is installed. Open it from the Start menu.".into(),
+        Outcome::Cancelled => "The setup stopped before it finished. Run it again to install Desktop Buddies.".into(),
+        Outcome::BadPayload => "This setup is damaged, so nothing was installed. Download it again.".into(),
+        Outcome::NoTemp => "The setup couldn't write to your Temp folder, so nothing was installed.".into(),
+        Outcome::NotStarted => "Windows didn't let the setup run its installer, so nothing was installed.".into(),
+        Outcome::Busy => "Another Desktop Buddies setup is running. Let it finish, then try again.".into(),
+        Outcome::NotClosed => "Desktop Buddies is still open and wouldn't close. Quit it from the tray and run the setup again.".into(),
+        Outcome::Files => "The setup couldn't write Desktop Buddies' files to its folder. Run it again.".into(),
+        Outcome::NotRegistered => "Windows wouldn't let the setup add Desktop Buddies to Installed apps. Run it again.".into(),
+        Outcome::WebView2 => "Desktop Buddies needs Microsoft Edge WebView2, and it couldn't be installed. Run the setup again.".into(),
+        Outcome::Shortcut => "The setup couldn't add Desktop Buddies to the Start menu. Run it again.".into(),
+        Outcome::Folder => "That folder already has other files in it, so nothing was installed. Pick an empty folder.".into(),
+        Outcome::Stopped | Outcome::Other(_) => format!("The setup stopped with code {code}. Run it again. If it happens again, that code helps in a bug report."),
     }
 }
 
@@ -118,6 +149,8 @@ mod tests {
         assert_eq!(from_code(25), Outcome::NotRegistered);
         assert_eq!(from_code(26), Outcome::NotRegistered);
         assert_eq!(from_code(27), Outcome::WebView2);
+        assert_eq!(from_code(28), Outcome::Shortcut);
+        assert_eq!(from_code(29), Outcome::Folder);
         assert_eq!(from_code(20), Outcome::Other(20));
         assert_eq!(from_code(3), Outcome::Other(3));
         assert_eq!(from_code(0xC000_0005), Outcome::Other(0xC000_0005));
@@ -125,7 +158,7 @@ mod tests {
 
     #[test]
     fn ours_never_take_an_nsis_code() {
-        let nsis = [DONE, CANCELLED, STOPPED, NEEDS_QUIET, BUSY, APP_OPEN, NOT_CLOSED, FILES, UNINSTALLER, REGISTRY, WEBVIEW2];
+        let nsis = [DONE, CANCELLED, STOPPED, NEEDS_QUIET, BUSY, APP_OPEN, NOT_CLOSED, FILES, UNINSTALLER, REGISTRY, WEBVIEW2, SHORTCUT, FOLDER];
         for c in [BAD_PAYLOAD, NO_TEMP, NOT_STARTED, NOT_BUILT, REFUSED] {
             assert!(!nsis.contains(&c), "{c}");
         }
@@ -142,5 +175,16 @@ mod tests {
     #[test]
     fn done_without_the_app_open_says_installed() {
         assert_eq!(finish_script(0, false), r#"window.setupFinish({"state":"installed","code":0})"#);
+    }
+
+    #[test]
+    fn plain_words_for_every_ending() {
+        assert!(plain_words(0, true).contains("opening"));
+        assert!(plain_words(0, false).contains("Start menu"));
+        assert!(plain_words(21, false).contains("Another Desktop Buddies setup is running"));
+        assert!(plain_words(1223, false).contains("1223"));
+        for code in [0, 1, 2, 10, 11, 12, 21, 22, 23, 24, 25, 26, 27, 28, 29, 3] {
+            assert!(!plain_words(code, false).contains('\u{2014}'), "{code}");
+        }
     }
 }

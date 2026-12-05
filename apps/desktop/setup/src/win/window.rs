@@ -6,7 +6,13 @@
 //! A watchdog starts before the window or WebView2 does: if the page hasn't said it's ready within 20
 //! seconds, however WebView2 got stuck, the watchdog runs the fallback itself (the NSIS setup's own
 //! progress window) and the process ends with its code. Who starts the NSIS setup, the window or the
-//! watchdog, is one atomic claim, so it never runs twice.
+//! watchdog, is one atomic claim, so it never runs twice. WebView2 is first asked whether it's there
+//! only once the watchdog runs.
+//!
+//! Once the result is in, the page must say it has it within 5 seconds, and if WebView2 says its page
+//! has failed, or the page never says so, Windows' own message box says the result instead and the
+//! setup ends with the NSIS setup's code. A page that fails while it asks Update or Not now is asked
+//! again in Windows' own box.
 use super::inner::{self, Workdir};
 use super::system;
 use crate::{built, cmdline::{Args, Inner}, outcome, progress};
@@ -36,8 +42,15 @@ enum Ev {
     Finished(u32, bool),
     /// The NSIS setup found Desktop Buddies open and changed nothing: ask first.
     NowRunning,
+    /// WebView2 says the page's process failed.
+    PageFailed,
+    /// The page has had the result for its time to say so.
+    AckDue,
     Close,
 }
+
+/// How long the page has to say it has the result before Windows' own box says it.
+const ACK_WITHIN: Duration = Duration::from_secs(5);
 
 /// Which way the window starts.
 pub enum Start {
@@ -265,6 +278,48 @@ impl Without {
     }
 }
 
+/// Tells the window when WebView2 says the page's process failed, as wry doesn't.
+fn watch_page(webview: &wry::WebView, proxy: EventLoopProxy<Ev>) {
+    use webview2_com::ProcessFailedEventHandler;
+    use wry::WebViewExtWindows;
+    let handler = ProcessFailedEventHandler::create(Box::new(move |_, _| {
+        let _ = proxy.send_event(Ev::PageFailed);
+        Ok(())
+    }));
+    let mut token = 0i64;
+    unsafe {
+        let _ = webview.webview().add_ProcessFailed(&handler, &mut token);
+    }
+}
+
+/// The result in Windows' own box, for a page that can't show it: the window hidden first, then the
+/// NSIS setup's code, to end with.
+fn say_natively(window: &tao::window::Window, code: u32, opened: bool) -> u32 {
+    use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_ICONINFORMATION, MB_OK};
+    window.set_visible(false);
+    let icon = if code == outcome::DONE { MB_ICONINFORMATION } else { MB_ICONERROR };
+    super::message(&outcome::plain_words(code, opened), "Desktop Buddies setup", MB_OK | icon);
+    code
+}
+
+/// Update or Not now, in Windows' own box, for a page that can't ask.
+fn ask_natively(
+    phase: &mut Phase,
+    ended: &mut Option<u32>,
+    installers: &mut Vec<std::thread::JoinHandle<()>>,
+    setup: &Option<Arc<Vec<u8>>>,
+    work: &Arc<Workdir>,
+    args: &Args,
+    proxy: &EventLoopProxy<Ev>,
+) {
+    if super::ask_update() {
+        *phase = Phase::Installing;
+        installers.push(start_install(setup.clone(), work.clone(), args, true, proxy.clone()));
+    } else {
+        *ended = Some(outcome::CANCELLED);
+    }
+}
+
 pub fn run(args: &Args, start: Start) -> u32 {
     // WebView2's data goes in the work folder and nowhere else, whatever the environment says.
     std::env::remove_var("WEBVIEW2_USER_DATA_FOLDER");
@@ -291,6 +346,10 @@ pub fn run(args: &Args, start: Start) -> u32 {
     let without = Without { claim: Arc::new(Claim(AtomicBool::new(false))), work: work.clone(), setup: setup.clone(), args: args.clone(), check: check_file.clone(), payload_note: payload_note.clone() };
     // Before the window or WebView2: either can hang, and the watchdog has to be running by then.
     without.watchdog();
+    if check_file.is_none() && wry::webview_version().is_err() {
+        // No WebView2: the NSIS setup's own progress window (/P /R), which fetches WebView2 first.
+        return without.give_up("there's no WebView2");
+    }
 
     let dark = system::dark();
     let mode = if check_file.is_some() { "check" } else { "install" };
@@ -353,9 +412,13 @@ pub fn run(args: &Args, start: Start) -> u32 {
             return without.give_up("WebView2 couldn't be started");
         }
     };
+    watch_page(&webview, proxy.clone());
 
     let mut phase = Phase::Loading;
     let mut ended: Option<u32> = None;
+    // The page: dead as WebView2 says, and whether it has said it has the result.
+    let (mut page_dead, mut shown) = (false, false);
+    let mut opened_at_end = false;
     let mut installers: Vec<std::thread::JoinHandle<()>> = Vec::new();
 
     event_loop.run_return(|event, _, flow| {
@@ -370,11 +433,39 @@ pub fn run(args: &Args, start: Start) -> u32 {
             Event::UserEvent(Ev::Close) => close_asked = true,
             Event::UserEvent(Ev::NowRunning) => {
                 phase = Phase::Asking;
-                let _ = webview.evaluate_script("window.setupAsk()");
+                if page_dead || webview.evaluate_script("window.setupAsk()").is_err() {
+                    page_dead = true;
+                    ask_natively(&mut phase, &mut ended, &mut installers, &setup, &work, args, &proxy);
+                }
+            }
+            Event::UserEvent(Ev::PageFailed) => {
+                page_dead = true;
+                match phase {
+                    Phase::Asking => ask_natively(&mut phase, &mut ended, &mut installers, &setup, &work, args, &proxy),
+                    Phase::Ended(code) => ended = Some(say_natively(&window, code, opened_at_end)),
+                    // Installing: said natively once it's done. Loading: the watchdog's.
+                    _ => {}
+                }
+            }
+            Event::UserEvent(Ev::AckDue) => {
+                if let Phase::Ended(code) = phase {
+                    if !shown {
+                        ended = Some(say_natively(&window, code, opened_at_end));
+                    }
+                }
             }
             Event::UserEvent(Ev::Finished(code, opened)) => {
                 phase = Phase::Ended(code);
-                let _ = webview.evaluate_script(&outcome::finish_script(code, opened));
+                opened_at_end = opened;
+                if page_dead || webview.evaluate_script(&outcome::finish_script(code, opened)).is_err() {
+                    ended = Some(say_natively(&window, code, opened));
+                } else {
+                    let proxy = proxy.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(ACK_WITHIN);
+                        let _ = proxy.send_event(Ev::AckDue);
+                    });
+                }
                 if code == outcome::DONE && opened {
                     // The page closes itself once it has said so; this is in case it can't.
                     let proxy = proxy.clone();
@@ -413,6 +504,7 @@ pub fn run(args: &Args, start: Start) -> u32 {
                     installers.push(start_install(setup.clone(), work.clone(), args, true, proxy.clone()));
                 }
                 "not-now" if phase == Phase::Asking => ended = Some(outcome::CANCELLED),
+                "shown" => shown = true,
                 "close" => close_asked = true,
                 "drag" => {
                     let _ = window.drag_window();

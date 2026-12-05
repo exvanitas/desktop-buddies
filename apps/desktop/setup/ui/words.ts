@@ -2,7 +2,7 @@
    how the install ended (the state names are outcome.rs's). No em dashes. */
 
 export type Ending = 'done' | 'installed' | 'cancelled' | 'stopped' | 'bad-payload' | 'no-temp' | 'not-started'
-  | 'busy' | 'not-closed' | 'files' | 'not-registered' | 'webview2' | 'other';
+  | 'busy' | 'not-closed' | 'files' | 'not-registered' | 'webview2' | 'shortcut' | 'folder' | 'other';
 export interface Line { title: string; sub: string }
 
 export function installing(version: string, installed: string | null): Line {
@@ -38,6 +38,8 @@ export function ended(state: Ending, code: number): Line {
     case 'files': return { title: "Setup couldn't finish", sub: "It couldn't write Desktop Buddies' files to its folder. Close anything using that folder and run the setup again." };
     case 'not-registered': return { title: "Setup couldn't finish", sub: "The files are in place, but Windows wouldn't let it add Desktop Buddies to Installed apps. Run the setup again." };
     case 'webview2': return { title: "Setup couldn't finish", sub: 'Desktop Buddies needs Microsoft Edge WebView2, and it couldn\'t be installed. Check your connection and run the setup again.' };
+    case 'shortcut': return { title: "Setup couldn't finish", sub: "Windows wouldn't let it add Desktop Buddies to the Start menu. Run the setup again." };
+    case 'folder': return { title: 'That folder is taken', sub: 'It already has other files in it, so nothing was installed there. Pick an empty folder, or leave it out to use the usual one.' };
     case 'other': return { title: "Setup couldn't finish", sub: `Its installer stopped with code ${code}. Run the setup again. If it happens again, that code helps in a bug report.` };
   }
 }

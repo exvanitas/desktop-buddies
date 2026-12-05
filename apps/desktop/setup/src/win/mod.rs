@@ -8,7 +8,7 @@ mod window;
 use crate::{built, cmdline, outcome};
 use std::path::PathBuf;
 
-fn message(text: &str, caption: &str, style: windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_STYLE) -> windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_RESULT {
+pub fn message(text: &str, caption: &str, style: windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_STYLE) -> windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_RESULT {
     use windows::Win32::UI::WindowsAndMessaging::MessageBoxW;
     let (text, caption) = (system::wide(text), system::wide(caption));
     unsafe { MessageBoxW(None, windows::core::PCWSTR(text.as_ptr()), windows::core::PCWSTR(caption.as_ptr()), style) }
@@ -66,11 +66,7 @@ pub fn main() -> u32 {
     if let Some(file) = &args.check {
         return window::run(&args, window::Start::Check(PathBuf::from(file)));
     }
-    if wry::webview_version().is_err() {
-        // No WebView2: the NSIS setup's own progress window (/P /R), which fetches WebView2 first.
-        let code = inner::run_fallback(&args);
-        tell(code);
-        return code;
-    }
+    // The window, or without WebView2 the NSIS setup's own progress window (/P /R), which fetches
+    // WebView2 first: window::run asks WebView2 only once its watchdog is running.
     window::run(&args, window::Start::Install)
 }

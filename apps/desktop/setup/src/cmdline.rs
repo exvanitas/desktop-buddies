@@ -57,8 +57,13 @@ pub fn after_program(line: &str) -> (Option<char>, &str) {
     }
 }
 
-/// The whole command line, as this setup reads it. Err: refused.
+/// The whole command line, as this setup reads it. Err: refused. An unquoted program name ends only at
+/// a space, so a tab or any other control character in it (`setup.exe<TAB>/S`, which a launcher can
+/// give) would hide switches inside the name: refused, never read as no switches.
 pub fn parse_line(line: &str) -> Result<Args, ()> {
+    if !line.starts_with('"') && line.split(' ').next().unwrap_or("").chars().any(char::is_control) {
+        return Err(());
+    }
     let (before, args) = after_program(line);
     parse_after(before, args)
 }
@@ -228,6 +233,11 @@ mod tests {
         ] {
             assert_eq!(parse(line), Err(()), "{line:?}");
         }
+        // a tab or another control character in an unquoted program name hides what follows it
+        for line in ["setup.exe\t/S", "C:\\t\\setup.exe\t/S /D=C:\\x", "setup.exe\t", "set\u{1}up.exe /S", "setup.exe\r\n/S"] {
+            assert_eq!(parse_line(line), Err(()), "{line:?}");
+        }
+        assert_eq!(parse_line("\"setup.exe\"\t/S"), Err(()), "a tab after a quoted name is no switch either");
         // " /D=" with no space before it is no folder to NSIS either
         assert_eq!(parse_line(r#""setup.exe"/D=C:\x"#), Err(()));
         assert_eq!(parse_after(None, r"/D=C:\x"), Err(()));
