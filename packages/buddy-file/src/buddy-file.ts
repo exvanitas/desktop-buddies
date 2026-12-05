@@ -2,7 +2,7 @@
  which throws on anything it doesn't know. A file is { app, version, buddy }. Version 2 added
  `character`, an id made once that stays with the character through export, import and copies.
  Version 3 added `anim`: a pose's pictures as one animated AVIF (see Anim in schema.ts). Version 4 added
- `blink`: which of a pose's frames have her eyes shut (see Pose in schema.ts).
+ pose hints, the first `blink`: which of a pose's frames have her eyes shut (see Pose in schema.ts).
 
  A buddy is always written in the OLDEST version that holds her: 4 only when a pose has `blink`, 3 only
  when a pose has `anim`, so every other buddy is the same version 2 file as before, which older apps
