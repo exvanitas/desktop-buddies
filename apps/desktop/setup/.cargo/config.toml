@@ -1,0 +1,4 @@
+# The setup runs before anything is installed, so it can't lean on VCRUNTIME140.dll: the C runtime is
+# linked in. Cargo reads this when it runs in this folder, as installer.py and the workflows run it.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
