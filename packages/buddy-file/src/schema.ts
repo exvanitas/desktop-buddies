@@ -108,7 +108,10 @@ export interface Frame { src: string; bb: ContentBox; at?: number }
    used. `n` is how many it holds. The frames still keep the time and the boxes: each one points into it
    with `at`, and `fps` is the clock, so the AVIF's own timing is never used. */
 export interface Anim { src: string; n: number }
-export interface Pose { frames: Frame[]; fps?: number; scale?: number; anim?: Anim }
+/* Format 4: `blink`, which of the pose's frames have her eyes shut, as indexes into `frames` in the
+   order they're shown (1 to LIMIT.blink of them, each once). Sitting and watching the cursor, she turns
+   round behind them: the first shown, the turn, the rest. A pose without it turns plainly. */
+export interface Pose { frames: Frame[]; fps?: number; scale?: number; anim?: Anim; blink?: number[] }
 /* how the main image was cut, so later frames keep its scale */
 export interface ImageRef { ow: number; oh: number; w: number; h: number; cx: number; by: number; side: number }
 export interface Kit { mode?: 'tags' | 'text'; appearance?: string; personality?: string; quality?: string; styleTags?: string; styleText?: string }

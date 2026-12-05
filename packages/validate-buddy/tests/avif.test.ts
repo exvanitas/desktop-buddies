@@ -86,8 +86,25 @@ test('a version 3 file that needs only 2 is flagged, so what the gallery lists o
 test('an animation in a version 2 file is the reader\'s refusal', () => fails(validate(file([[RAMP, 8]], 2)), 'reader'));
 
 test('a newer version is named as one, whatever new fields it has', () => {
-  const r = validate(file([[RAMP, 8]], 4));
+  const r = validate(file([[RAMP, 8]], 5));
   assert.deepStrictEqual(codes(r), ['newer-version']);
-  const more = JSON.parse(new TextDecoder().decode(file([[RAMP, 8]], 4)));
+  const more = JSON.parse(new TextDecoder().decode(file([[RAMP, 8]], 5)));
   assert.deepStrictEqual(codes(validate(new TextEncoder().encode(JSON.stringify({ ...more, metadata: { by: 'a newer app' } })))), ['newer-version']);
+});
+
+/* Format 4: a pose's blink, which of its frames have her eyes shut */
+function blinking(version: number, blink: unknown = [0]) {
+  return new TextEncoder().encode(JSON.stringify({ app: 'desktop-buddies', version, buddy: { character: 'c4', base: { src: PNG, bb: BOX }, poses: { watch_cursor: { frames: [{ src: PNG, bb: BOX }, { src: PNG, bb: BOX }], blink } } } }));
+}
+test('a version 4 file with a blink is clean; without one it is flagged as needing less', () => {
+  assert.deepStrictEqual(validate(blinking(4, [1, 0])).problems, []);
+  const none = JSON.parse(new TextDecoder().decode(blinking(4)));
+  delete none.buddy.poses.watch_cursor.blink;
+  const r = validate(new TextEncoder().encode(JSON.stringify(none)));
+  assert.deepStrictEqual(r.problems.map(p => [p.code, p.message]), [['not-oldest', 'is version 4, but needs only 2']]);
+});
+test('a blink in a version 3 file, or one naming a frame the pose has not got, is the reader\'s refusal', () => {
+  fails(validate(blinking(3)), 'reader');
+  fails(validate(blinking(4, [2])), 'reader');
+  fails(validate(blinking(4, [0, 0])), 'reader');
 });

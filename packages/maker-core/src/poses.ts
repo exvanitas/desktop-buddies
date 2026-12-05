@@ -125,11 +125,16 @@ export function createPoses(s: Session, deps: MakerDeps) {
     moveFrame(p: MakerBuddy, key: PoseKey, i: number, by: -1 | 1) {
       const F = p.poses[key]?.frames, j = i + by; if (!F || !F[i] || j < 0 || j >= F.length) return;
       [F[i], F[j]] = [F[j]!, F[i]!];
+      /* her shut-eyed frames go with them */
+      const ps = p.poses[key]!; if (ps.blink) ps.blink = ps.blink.map(n => n === i ? j : n === j ? i : n);
       s.save(true); poses(p);
     },
     removeFrame(p: MakerBuddy, key: PoseKey, i: number) {
       const F = p.poses[key]?.frames; if (!F || !F[i]) return;
       F.splice(i, 1);
+      /* a shut-eyed frame removed is out of her blink, and the frames after it move up one */
+      const ps = p.poses[key]!;
+      if (ps.blink) { const shut = ps.blink.filter(n => n !== i).map(n => n > i ? n - 1 : n); if (shut.length) ps.blink = shut; else delete ps.blink; }
       if (!F.length) delete p.poses[key];
       /* the last frame of its AVIF gone: the pose is its own pictures now */
       else if (p.poses[key]!.anim && !F.some(f => f.at !== undefined)) delete p.poses[key]!.anim;

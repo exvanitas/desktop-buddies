@@ -41,6 +41,7 @@ export function createPet(world: WorldState, data: BuddyData) {
     clipLength(pose) { const p = me.data.poses[pose as PoseKey]; return p ? p.frames.length / (p.fps || 6) * 60 : 0; },
     loop(pose) { const p = me.data.poses[pose as PoseKey]; return p && p.frames.length > 1 ? p.frames.length / (p.fps || 6) * 60 : 0; },
     signature: () => me.data.signature,
+    blinks(pose) { const p = me.data.poses[pose as PoseKey], shut = p && p.blink ? p.blink.filter(i => i >= 0 && i < p.frames.length) : []; return shut.length ? shut : null; },
     struggle() { runner.clip('struggle', hands.letGo); }, emit, dragHistory: hands.history,
     duration: name => pace[name as keyof typeof pace] as number | [number, number],
     weight(name) { const own = name === 'signature' && me.data.signature; return own && own.weight !== undefined ? own.weight : pace.weights[name] ?? 0; }

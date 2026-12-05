@@ -2,7 +2,7 @@
    them: adding one touches nothing else. */
 import type { Actor } from './actor';
 import { passEnd, type Motion } from './runner';
-import { GRAV } from './state';
+import { GRAV, TURN } from './state';
 
 const clamp = (n: number, a: number, b: number) => Math.min(b, Math.max(a, n));
 /* how long she'll stay held still, in frames of world time: 10 seconds */
@@ -60,8 +60,25 @@ export const MOTIONS: Record<string, Motion<Actor>> = {
       if (Math.abs(dx) < bw * .5 && m.y < ground - bh * 1.4 && m.y > c.zone().y && c.random() < .02 * dt) { c.jump(-Math.min(17 * k, Math.sqrt(2 * GRAV * k * (ground - m.y)) + k), 0); P.next = 'chase'; }
     }
   },
+  /* Sitting, she turns to the cursor by TURN's rule, in a blink when her art names one. */
   watch: {
-    tick(c) { const dx = c.world.mouse.x - c.P.x; if (dx) c.P.dir = Math.sign(dx); }
+    start(c) { c.P.behind = -1; c.P.blink = null; },
+    tick(c, dt) {
+      const { P } = c, b = P.blink;
+      if (b) {
+        b.t += dt;
+        if (!b.turned && b.t >= TURN.blink / 2 - 1e-6) { P.dir = -P.dir; b.turned = true; }
+        if (b.t >= TURN.blink - 1e-6) P.blink = null;
+        return;
+      }
+      const h = c.bh(), m = c.world.mouse, dx = m.x - P.x;
+      const behind = dx * P.dir < -TURN.past * h && Math.abs(dx) <= TURN.across * h && P.y - m.y <= TURN.up * h;
+      P.behind = !behind ? -1 : P.behind < 0 ? 0 : P.behind + dt;
+      if (P.behind < TURN.dwell - 1e-6) return;
+      P.behind = -1;
+      if (c.blinks('watch_cursor')) P.blink = { pose: 'watch_cursor', t: 0, turned: false };
+      else P.dir = -P.dir;
+    }
   },
   /* On her Roll art, which already turns, at her own pace. On Stand, which the tumble turns like a
      wheel, at the pace nearest hers that ends on whole turns, one at least, when the roll really ends

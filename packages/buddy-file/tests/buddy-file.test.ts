@@ -77,7 +77,7 @@ test('a version 2 file must carry a character', () => {
 for (const [name, text] of [
   ['not JSON', 'nope'], ['null', 'null'], ['an array', '[]'], ['a number', '3'],
   ['another app', file(good(), { app: 'other' })], ['no app', JSON.stringify({ version: 2, buddy: good() })],
-  ['a future version', file(good(), { version: 4 })], ['version as text', file(good(), { version: '2' })],
+  ['a future version', file(good(), { version: 5 })], ['version as text', file(good(), { version: '2' })],
   ['no buddy', JSON.stringify({ app: 'desktop-buddies', version: 2 })],
   ['a buddy that is not an object', file([1])],
   ['an extra top-level field', file(good(), { extra: 1 })]

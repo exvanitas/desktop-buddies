@@ -4,13 +4,14 @@ import type { SurfaceKind } from '@buddies/terrain';
 import { ANIMS, createHandOn, type Anim } from './anims';
 import { eased, norm, swingOf, type Away, type Corner, type Easing, type Size } from './ease';
 import type { Body } from './body';
-import type { Character, PetState } from './state';
+import { TURN, type Character, type PetState } from './state';
 import { BUBBLE, bubbleSize, type Voice } from './voice';
 import { bodyOf, type BodyParts, type ParticleKind, type ParticleOptions, type PetFrame, type Viewport, type WorldState } from './world';
 
 /* a pose worked out through its fallbacks */
 /* `anim`: a format 3 pose's AVIF, which its frames point into by `at` */
-interface Resolved { key: PoseKey | null; frames: ImageFrame[]; fps: number; scale: number; bb: ContentBox; exact: boolean; custom: boolean; anim?: string }
+/* `blink`: its frames with her eyes shut, those it has */
+interface Resolved { key: PoseKey | null; frames: ImageFrame[]; fps: number; scale: number; bb: ContentBox; exact: boolean; custom: boolean; anim?: string; blink?: number[] }
 
 const clamp = (n: number, a: number, b: number) => Math.min(b, Math.max(a, n));
 /* A pose under this share of her standing height is down. Seated art measures 62 to 86% of standing,
@@ -47,7 +48,8 @@ export function createLook(world: WorldState, me: Character, P: PetState, { bubb
       if (p && p.frames && p.frames.length) {
         let bb: ContentBox | null = null;
         for (const f of p.frames) bb = union(bb, f.bb);
-        r = { key: k as PoseKey, frames: p.frames, fps: p.fps || 6, scale: p.scale || 1, bb: bb!, exact: false, custom: false, ...(p.anim ? { anim: p.anim.src } : {}) };
+        const shut = p.blink ? p.blink.filter(i => Number.isInteger(i) && i >= 0 && i < p.frames.length) : [];
+        r = { key: k as PoseKey, frames: p.frames, fps: p.fps || 6, scale: p.scale || 1, bb: bb!, exact: false, custom: false, ...(p.anim ? { anim: p.anim.src } : {}), ...(shut.length ? { blink: shut } : {}) };
         break;
       }
       const slot: { fb: string | null } | undefined = POSE[k as PoseKey];
@@ -65,7 +67,11 @@ export function createLook(world: WorldState, me: Character, P: PetState, { bubb
     const key = pose as PoseKey;
     const r = resolve(key);
     let fi;
-    if ((key === 'dragL' || key === 'dragR') && r.exact && r.frames.length === 2) fi = Math.abs(P.swing) > 30 ? 1 : 0;
+    /* a blink she turns in: her shut frames shared out over it, on the motion's clock (a tick's world
+       time isn't a whole frame to the last bit, so the same allowance as its turn) */
+    const b = P.blink && P.blink.pose === key && r.exact && r.blink ? P.blink : null;
+    if (b) fi = r.blink![Math.min(r.blink!.length - 1, Math.floor((b.t + 1e-6) / TURN.blink * r.blink!.length))]!;
+    else if ((key === 'dragL' || key === 'dragR') && r.exact && r.frames.length === 2) fi = Math.abs(P.swing) > 30 ? 1 : 0;
     else if (once) fi = Math.min(Math.floor(P.t * r.fps / 60), r.frames.length - 1);
     else fi = Math.floor(P.t * r.fps / 60) % r.frames.length;
     const f = r.frames[fi]!;
