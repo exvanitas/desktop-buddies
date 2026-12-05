@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Builds the per-user Windows installer from the release zip, with Tauri's NSIS bundler.
+"""Builds the per-user Windows setup from the release zip: Tauri's NSIS setup, inside the setup window.
 
     python -I apps/desktop/scripts/installer.py --release <X.Y.Z>
         --zip <desktop-buddies-X.Y.Z-windows-x64.zip> --out-dir <dir>
+        [--art <Rumi.buddy>]
 
 The installer installs for the one user, into %LOCALAPPDATA%\\Desktop Buddies: what the zip holds but
 its README, which is the exe, the app folder beside it as app, LICENSE, NOTICE, TRADEMARKS.md and the
@@ -16,9 +17,26 @@ exe's own, and must be <X.Y.Z>. Every name in the zip must be a plain relative p
 release's files, checked before anything is written. Once it's built, 7-Zip opens the installer again
 to check it holds the zip's files, the same bytes, and nothing else but NSIS's own named files.
 
+Its uninstaller never deletes the buddies: apps/desktop/setup/hooks.nsh, Tauri's own hook file, has
+Installed apps run it past its confirm page and its "Delete the application data" box, and has it
+leave %APPDATA% alone even when that box is ticked by hand.
+
+Then the setup window goes round it (apps/desktop/setup): cargo builds it with the NSIS setup's SHA-256
+and length, the release's file list and the window's page (--setup-ui, from vite.setup.config.ts)
+built in, and the NSIS setup goes after it, byte for byte, behind a 16-byte header. The window runs
+it from a fresh folder in %TEMP% after checking it against that SHA-256; with /S it shows nothing and
+runs it with /S. The finished file is checked again: the setup window as cargo built it, the header,
+and the NSIS setup that 7-Zip checked, and nothing else. Every crate in the setup window's lock must be
+one the app's lock has, at the same version, so the notices cover them.
+
+With --art, the Rumi.buddy apps/desktop/setup/art-pin.json pins by size and SHA-256, the window shows
+her poses, taken from it by apps/desktop/setup/setup-art.py (which needs Pillow 11.3 or later). Without
+it, the window draws Pip.
+
 It writes desktop-buddies-<X.Y.Z>-setup-x64.exe into <dir> and its line into SHA256SUMS.txt there,
-beside the zip's. --tauri is the Tauri CLI (cargo-tauri, from `cargo install tauri-cli`) and
---sevenzip is 7-Zip; --target is passed on to the bundler.
+beside the zip's. --tauri is the Tauri CLI (cargo-tauri, from `cargo install tauri-cli`), --sevenzip
+is 7-Zip, and --cargo is cargo; --target is passed on to the bundler, and is the setup window's target
+too (x86_64-pc-windows-msvc without it).
 """
 import argparse
 import hashlib
@@ -28,6 +46,7 @@ import os
 import pathlib
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -35,6 +54,12 @@ import zipfile
 
 DESKTOP = pathlib.Path(__file__).resolve().parent.parent
 TAURI_DIR = DESKTOP / "src-tauri"
+SETUP_DIR = DESKTOP / "setup"
+HOOKS = SETUP_DIR / "hooks.nsh"
+ART_PIN = SETUP_DIR / "art-pin.json"
+SETUP_TARGET = "x86_64-pc-windows-msvc"
+# The NSIS setup goes after the setup window behind this: the magic and its length, little-endian.
+MAGIC = b"DBSETUP1"
 EXE_NAME = "desktop-buddies.exe"
 PRODUCT = "Desktop Buddies"
 NOTICES = "THIRD-PARTY-NOTICES.txt"
@@ -53,6 +78,7 @@ BUNDLE = {
     "shortDescription": "Little characters that live on your Windows desktop.",
     "windows": {"nsis": {"installMode": "currentUser"}},
 }
+SETUP_EXE = "desktop-buddies-setup.exe"
 
 
 def stop(why):
@@ -137,7 +163,8 @@ def stage_files(want, stage):
         (files / name).parent.mkdir(parents=True, exist_ok=True)
         (files / name).write_bytes(data)
     tops = sorted({name.split("/")[0] for name in want if name != EXE_NAME})
-    return {"bundle": {**BUNDLE, "resources": {rel(files / t): t for t in tops}}}
+    nsis = {**BUNDLE["windows"]["nsis"], "installerHooks": rel(HOOKS)}
+    return {"bundle": {**BUNDLE, "windows": {"nsis": nsis}, "resources": {rel(files / t): t for t in tops}}}
 
 
 def build(o, stage, exe, cfg):
@@ -193,6 +220,119 @@ def compare(want, opened_files):
     return out
 
 
+def image_end(exe):
+    """Where a PE file's last section ends: the first byte that isn't the program's. As payload.rs reads it."""
+    def u(fmt, at):
+        if at < 0 or at + struct.calcsize(fmt) > len(exe):
+            raise ValueError("cut short")
+        return struct.unpack_from(fmt, exe, at)[0]
+    if exe[:2] != b"MZ":
+        raise ValueError("no MZ")
+    pe = u("<I", 0x3C)
+    if exe[pe:pe + 4] != b"PE\0\0":
+        raise ValueError("no PE signature")
+    sections, optional = u("<H", pe + 6), u("<H", pe + 20)
+    if not 0 < sections <= 96:
+        raise ValueError("section count")
+    table = pe + 24 + optional
+    ends = [u("<I", table + i * 40 + 20) + u("<I", table + i * 40 + 16) for i in range(sections) if u("<I", table + i * 40 + 16)]
+    if not ends:
+        raise ValueError("no section has data")
+    return max(ends)
+
+
+def lock_packages(path):
+    return set(re.findall(r'(?m)^name = "([^"]+)"\nversion = "([^"]+)"', path.read_text("utf-8")))
+
+
+def check_lock():
+    """Every crate the setup window builds with is one the app's lock has, at the same version."""
+    extra = sorted(lock_packages(SETUP_DIR / "Cargo.lock") - lock_packages(TAURI_DIR / "Cargo.lock") - {("desktop-buddies-setup", "0.0.0")})
+    if extra:
+        stop(f"the setup window's Cargo.lock has crates the app's hasn't: {', '.join(f'{n} {v}' for n, v in extra)}")
+
+
+def check_ui(ui):
+    if not (ui / "index.html").is_file():
+        stop(f"{ui} has no index.html: build it with vite.setup.config.ts")
+    for p in ui.rglob("*"):
+        if p.is_symlink():
+            stop(f"{p} in the setup's page is a link")
+        if p.is_file() and p.relative_to(ui).parts[0] == "art":
+            stop(f"{ui} has an art folder of its own: art comes from --art")
+
+
+def art(o, stage):
+    """Rumi's poses for the window, from the .buddy art-pin.json pins, or None for Pip."""
+    if o.art is None:
+        return None
+    pin = json.loads(ART_PIN.read_text("utf-8"))
+    if not o.art.is_file():
+        stop(f"there's no {o.art}")
+    data = o.art.read_bytes()
+    if len(data) != pin["bytes"] or sha256(data) != pin["sha256"]:
+        stop(f"{o.art} isn't the Rumi.buddy art-pin.json pins: {len(data)} bytes, sha256 {sha256(data)}")
+    pinned = stage / "art.buddy"
+    pinned.write_bytes(data)
+    out = stage / "art"
+    cmd = [sys.executable, "-I", str(SETUP_DIR / "setup-art.py"), "--buddy", str(pinned), "--credit", pin["credit"], "--out", str(out)]
+    if subprocess.run(cmd).returncode != 0:
+        stop("setup-art.py couldn't take the poses from the art")
+    return out
+
+
+def build_window(o, stage, inner, want, art_dir):
+    """cargo builds the setup window with the NSIS setup's SHA-256 and length, the release's file list
+    and the page built in. Returns its bytes."""
+    check_lock()
+    check_ui(o.setup_ui)
+    files = stage / "files.txt"
+    files.write_text("".join(f"{len(want[n])}\t{n}\n" for n in sorted(want)), "utf-8", newline="\n")
+    target_dir = stage / "setup-target"
+    env = {k: v for k, v in os.environ.items() if k not in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "SETUP_ART")}
+    env.update(CARGO_TARGET_DIR=str(target_dir), SETUP_PAYLOAD_SHA256=sha256(inner), SETUP_PAYLOAD_LEN=str(len(inner)),
+               SETUP_VERSION=o.release, SETUP_FILES=str(files), SETUP_UI=str(o.setup_ui.resolve()))
+    if art_dir is not None:
+        env["SETUP_ART"] = str(art_dir)
+    target = o.target or SETUP_TARGET
+    # run in the crate's folder, so its .cargo/config.toml (the static C runtime) applies
+    cmd = [o.cargo, "build", "--release", "--locked", "--manifest-path", str(SETUP_DIR / "Cargo.toml"), "--target", target]
+    if subprocess.run(cmd, cwd=SETUP_DIR, env=env).returncode != 0:
+        stop("cargo couldn't build the setup window")
+    built = target_dir / target / "release" / SETUP_EXE
+    if not built.is_file():
+        stop(f"cargo made no {SETUP_EXE}")
+    return built.read_bytes()
+
+
+def assemble(window, inner):
+    """The setup window, the header, the NSIS setup."""
+    return window + MAGIC + struct.pack("<Q", len(inner)) + inner
+
+
+def check_assembled(outer, window, inner):
+    """What's wrong with the finished setup: anything but the window cargo built, ending where its last
+    section does, with the NSIS setup's SHA-256 inside, then the header and that setup, byte for byte."""
+    out = []
+    try:
+        end = image_end(window)
+    except ValueError as e:
+        return [f"the setup window isn't an exe: {e}"]
+    if end != len(window):
+        out.append(f"the setup window has {len(window) - end} bytes after its last section")
+    if bytes.fromhex(sha256(inner)) not in window:
+        out.append("the setup window wasn't built with this NSIS setup's SHA-256")
+    if not outer.startswith(window):
+        out.append("it doesn't start with the setup window")
+    header = outer[len(window):len(window) + 16]
+    if header[:8] != MAGIC or len(header) != 16 or struct.unpack("<Q", header[8:])[0] != len(inner):
+        out.append("the header after the setup window isn't the NSIS setup's")
+    rest = outer[len(window) + 16:]
+    if rest != inner:
+        out.append(f"what follows the header isn't the NSIS setup ({len(rest)} bytes, sha256 {sha256(rest)})")
+    return out
+
+
 def write_sums(out_dir, setup):
     """SHA256SUMS.txt with this setup's line, last, and every other line as it was."""
     sums = out_dir / "SHA256SUMS.txt"
@@ -210,6 +350,9 @@ def main():
     args.add_argument("--tauri", default="cargo-tauri")
     args.add_argument("--sevenzip", default="7z")
     args.add_argument("--target")
+    args.add_argument("--cargo", default="cargo")
+    args.add_argument("--setup-ui", type=pathlib.Path, default=DESKTOP / "dist" / "setup", help="the setup window's page, built by vite.setup.config.ts")
+    args.add_argument("--art", type=pathlib.Path, help="the Rumi.buddy art-pin.json pins, whose poses the window shows")
     o = args.parse_args()
 
     want = from_zip(o, packer())
@@ -220,13 +363,26 @@ def main():
         problems = compare(want, opened(o, setup, stage))
         if problems:
             stop(f"the installer isn't the zip: {'; '.join(problems)}")
+        inner = setup.read_bytes()
+        window = build_window(o, stage, inner, want, art(o, stage))
+        outer = assemble(window, inner)
+        problems = check_assembled(outer, window, inner)
+        if problems:
+            stop(f"the setup isn't the setup window round the NSIS setup: {'; '.join(problems)}")
         o.out_dir.mkdir(parents=True, exist_ok=True)
         out = o.out_dir / f"desktop-buddies-{o.release}-setup-x64.exe"
-        shutil.copyfile(setup, out)
+        out.write_bytes(outer)
+        if out.read_bytes() != outer:
+            stop(f"{out} didn't write back as it was made")
         write_sums(o.out_dir, out)
+    except BaseException:
+        if "out" in locals() and out.exists():
+            out.unlink()
+        raise
     finally:
         shutil.rmtree(stage, ignore_errors=True)
-    print(f"{out}: {len(want)} files from {o.zip.name}, {out.stat().st_size} bytes, exe sha256 {sha256(want[EXE_NAME])}")
+    print(f"{out}: {len(want)} files from {o.zip.name}, {out.stat().st_size} bytes; NSIS setup {len(inner)} bytes, sha256 {sha256(inner)}; "
+          f"setup window {len(window)} bytes; {'Rumi' if o.art else 'Pip'}; exe sha256 {sha256(want[EXE_NAME])}")
 
 
 if __name__ == "__main__":
