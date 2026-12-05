@@ -1,16 +1,21 @@
-# The per-user installer on the Actions Windows runner: an older build installed silently and run once
-# as smoke runs it, upgraded to this one as winget does it, run again, then uninstalled silently.
-#   old: -OldSetup, the same build at a lower version, -OldVersion, installs at that version
-#   run: the installed exe finds the installed app folder, takes the test buddy (first-buddy.ps1),
-#     quits by itself, leaves no process behind, and writes its settings and library
+# The setup on the Actions Windows runner: the setup window round the NSIS setup, as it ships.
+#   check: the setup's --check loads its page, fonts and pictures, and finds the NSIS setup inside whole
+#   fresh: /S with /D= on a profile that has never had the app: no window and no WebView2 at any point,
+#     its Temp folder gone after, the app installed in that folder and nowhere else, not opened, and
+#     Installed apps' uninstall line skips the uninstaller's "Delete the application data" box (/P).
+#     That line, run as Installed apps runs it, removes the app and keeps every file in %APPDATA%
+#   old: -OldSetup, the last release's own setup, installs at -OldVersion, and runs once as smoke runs it:
+#     the installed exe finds the installed app folder, takes the test buddy (first-buddy.ps1), quits by
+#     itself, leaves no process behind, and writes its settings and library
 #   upgrade: as winget's UpgradeBehavior install does it, -Setup with /S straight over the old install,
-#     with Start with Windows on: the setup's upgrade from a lower version. The Run value is as it was,
-#     and every data file is kept, by its hash
+#     with Start with Windows on. The Run value is as it was, and every data file is kept, by its hash
 #   install: the exe is -Exe byte for byte, the app folder is -App file for file, the licence files are
 #     there and nothing else, the Start menu entry points at the exe, and Installed apps has it at -Version
 #   second: the upgraded install runs, on the data the first run left
-#   uninstall: the program folder, the shortcuts and the Installed apps entry are gone, and every data
-#     file in %APPDATA% is kept, by its hash
+#   window: the setup run as a person runs it, with no switches: its window shows, it installs, closes by
+#     itself with code 0 and opens the app, and its Temp folder goes
+#   uninstall: QuietUninstallString, as winget runs it: the program folder, the shortcuts and the
+#     Installed apps entry are gone, and every data file in %APPDATA% is kept, by its hash
 # It installs into this user's real profile, so it refuses to run anywhere but the Actions runner, and
 # only on one that has never had the app. Once past those checks, everything this run made is its own,
 # and the cleanup takes it all away again, data included, so the runner is as it was.
@@ -78,7 +83,8 @@ function Under($path, $dir) { return [bool]$path -and $path.StartsWith($dir.Trim
 
 # What the cleanup reads. Each stays empty until the step that makes it. Nothing is this run's to clean
 # up until $owned, set once the profile is known to have had none of it.
-$owned = $false; $appProc = $null; $installed = $false; $installDir = ''; $uninstaller = ''; $work = ''; $log = ''; $exeName = ''
+$owned = $false; $appProc = $null; $setupProc = $null; $installed = $false; $installDir = ''; $uninstaller = ''; $work = ''; $log = ''; $exeName = ''
+$customInstalled = $false; $customDir = ''; $customUninstaller = ''
 $userData = ''; $webData = ''; $productKey = ''; $makerKey = ''; $makerKeyWas = $true; $runKey = ''; $product = ''; $seededRun = $false; $runKeyMade = $false
 
 try {
@@ -90,7 +96,8 @@ try {
   if (-not (Test-Path -LiteralPath $App -PathType Container)) { throw "-App '$App' is not a folder" }
   if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "-Version '$Version' isn't a version like 1.2.3" }
   if ($OldVersion -notmatch '^\d+\.\d+\.\d+$') { throw "-OldVersion '$OldVersion' isn't a version like 1.2.3" }
-  if ([version]$OldVersion -ge [version]$Version) { throw "-OldVersion $OldVersion isn't lower than -Version $Version" }
+  # the last release, so as long as this one hasn't moved on yet, the same version: then the setup reinstalls
+  if ([version]$OldVersion -gt [version]$Version) { throw "-OldVersion $OldVersion is above -Version $Version" }
   if ($Seconds -lt 10) { throw "-Seconds $Seconds is below 10" }
   $Setup = (Resolve-Path -LiteralPath $Setup).Path
   $OldSetup = (Resolve-Path -LiteralPath $OldSetup).Path
@@ -136,10 +143,10 @@ try {
     Note 'setup_only stopped before the install: no window opened, no process started, no mouse moved'
   } else {
     if (Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($exeName)) -ErrorAction SilentlyContinue) { throw 'Desktop Buddies is running already' }
-    # An installer or uninstaller with one switch, waited for. Its exit code comes back.
-    function Run-Silent($path, $flag, $what) {
+    # An installer or uninstaller with its switches, waited for. Its exit code comes back.
+    function Run-Waited($path, $flags, $what) {
       $psi = New-Object System.Diagnostics.ProcessStartInfo
-      $psi.FileName = $path; $psi.Arguments = $flag; $psi.UseShellExecute = $false
+      $psi.FileName = $path; $psi.Arguments = $flags; $psi.UseShellExecute = $false
       $p = [System.Diagnostics.Process]::Start($psi)
       if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "$what did not finish in 3 minutes" }
       return $p.ExitCode
@@ -150,7 +157,68 @@ try {
       Write-Host "gave up waiting for $what"
       return $false
     }
-    function Uninstall-Done { return -not (Test-Path -LiteralPath $uninstaller) -and -not (Test-Path -LiteralPath $arpKey) }
+    function Uninstall-Done($from = $uninstaller) { return -not (Test-Path -LiteralPath $from) -and -not (Test-Path -LiteralPath $arpKey) }
+    # An uninstall line as Installed apps keeps it, run as Windows runs it: the quoted exe, then its switches.
+    function Run-Line($line, $what) {
+      if ("$line" -notmatch '^"([^"]+)" (/\w+)$') { throw "$what isn't a quoted exe and one switch: '$line'" }
+      return Run-Waited $Matches[1] $Matches[2] $what
+    }
+    # The setup's own Temp folders, by name.
+    $tempRoot = [IO.Path]::GetTempPath()
+    function Setup-Temps { return @(Get-ChildItem -LiteralPath $tempRoot -Directory -Force -Filter 'desktop-buddies-setup-*' -ErrorAction SilentlyContinue | ForEach-Object Name | Sort-Object) }
+    function New-Temps($before) { return @(Setup-Temps | Where-Object { $before -notcontains $_ }) }
+    # Every top-level window on screen, by the PID of the process it belongs to.
+    Add-Type -TypeDefinition @"
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+public static class OnScreen {
+  delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  public static uint[] Owners() {
+    var seen = new HashSet<uint>();
+    EnumProc each = (h, l) => { if (IsWindowVisible(h)) { uint p; GetWindowThreadProcessId(h, out p); seen.Add(p); } return true; };
+    EnumWindows(each, IntPtr.Zero);
+    GC.KeepAlive(each);
+    var all = new uint[seen.Count]; seen.CopyTo(all); return all;
+  }
+}
+"@
+    # A process and every process it started, by PID, from one look at the process table.
+    function Tree($procs, $root) {
+      $ids = [System.Collections.Generic.HashSet[uint32]]::new(); [void]$ids.Add([uint32]$root)
+      do { $grew = $false; foreach ($p in $procs) { if ($ids.Contains([uint32]$p.ParentProcessId) -and $ids.Add([uint32]$p.ProcessId)) { $grew = $true } } } while ($grew)
+      return ,$ids
+    }
+    # The setup with its switches, watched every 100 ms until it ends: how often any process of it had
+    # a window on screen, or a WebView2 running. Its exit code comes back with what was seen.
+    function Run-Watched($flags, $what, $limit = 180) {
+      $psi = New-Object System.Diagnostics.ProcessStartInfo
+      $psi.FileName = $Setup; $psi.Arguments = $flags; $psi.UseShellExecute = $false
+      $t = [Diagnostics.Stopwatch]::StartNew()
+      $script:setupProc = [System.Diagnostics.Process]::Start($psi)
+      $windows = 0; $webviews = 0; $looks = 0
+      while (-not $script:setupProc.WaitForExit(100)) {
+        if ($t.Elapsed.TotalSeconds -gt $limit) { throw "$what did not finish in $limit seconds" }
+        $procs = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name)
+        $tree = Tree $procs $script:setupProc.Id
+        $windows += @([OnScreen]::Owners() | Where-Object { $tree.Contains([uint32]$_) }).Count
+        $webviews += @($procs | Where-Object { $_.Name -eq 'msedgewebview2.exe' -and $tree.Contains([uint32]$_.ProcessId) }).Count
+        $looks++
+      }
+      $script:setupProc.WaitForExit()
+      $code = $script:setupProc.ExitCode
+      return @{ code = $code; windows = $windows; webviews = $webviews; looks = $looks
+        said = "code $code after $($t.ElapsedMilliseconds) ms"; seen = "windows in $windows and WebView2 in $webviews of $looks looks" }
+    }
+    # The installed app folder's files that aren't -App's, byte for byte, and any it has besides.
+    function App-Differs($appDir) {
+      $got = Files-In $appDir
+      $differ = @($wantApp | Where-Object { -not (Test-Path -LiteralPath (Join-Path $appDir $_)) -or (Hash-Of (Join-Path $appDir $_)) -ne (Hash-Of (Join-Path $App $_)) })
+      return @($differ + @($got | Where-Object { $wantApp -notcontains $_ }))
+    }
     # The exe from the install folder, and WebView2's helpers on the app's own WebView2 folder.
     function Ours {
       return @(Get-CimInstance Win32_Process | Where-Object {
@@ -180,9 +248,51 @@ try {
     $work = Join-Path ([IO.Path]::GetTempPath()) ('installer-check-' + [guid]::NewGuid().ToString('n').Substring(0, 8))
     New-Item -ItemType Directory -Force $work | Out-Null
 
-    # ---------- the older build
+    # ---------- the setup's page, as its --check finds it
+    $report = Join-Path $Out 'setup-check.json'
+    $code = Run-Waited $Setup "--check `"$report`"" 'the setup check'
+    $checked = if (Test-Path -LiteralPath $report) { Get-Content -Raw -LiteralPath $report | ConvertFrom-Json } else { $null }
+    Expect 'check.exit' ($code -eq 0) "code $code"
+    $page = if ($checked) { $checked.page } else { $null }
+    Expect 'check.page' ($page -and $page.ok -and $page.fonts.DynaPuff -and $page.fonts.Lexend -and $page.pictures -gt 0) "art $($page.art), $($page.pictures) pictures, fonts $(if ($page) { ($page.fonts.PSObject.Properties | ForEach-Object { "$($_.Name) $($_.Value)" }) -join ', ' })"
+    Expect 'check.payload' ($checked -and $checked.payload -eq 'ok') "the NSIS setup inside: $(if ($checked) { $checked.payload } else { 'no report' })"
+    Note "WebView2 $(if ($checked) { $checked.webview } else { 'unknown' })"
+
+    # ---------- fresh and silent, with /D=, on a profile that has never had the app
+    $customDir = Join-Path $env:LOCALAPPDATA ('Desktop Buddies elsewhere ' + [guid]::NewGuid().ToString('n').Substring(0, 8))
+    $customExe = Join-Path $customDir $exeName
+    $customUninstaller = Join-Path $customDir 'uninstall.exe'
+    $temps = Setup-Temps
+    $customInstalled = $true
+    $ran = Run-Watched "/S /D=$customDir" 'the fresh install'
+    Expect 'fresh.exit' ($ran.code -eq 0) $ran.said
+    Expect 'fresh.silent' ($ran.looks -gt 0 -and $ran.windows -eq 0 -and $ran.webviews -eq 0) $ran.seen
+    Expect 'fresh.temp_gone' (Wait-For 'its Temp folder to go' { (New-Temps $temps).Count -eq 0 } 15) "left: $((New-Temps $temps) -join ', ')"
+    Expect 'fresh.in_its_folder' ((Test-Path -LiteralPath $customExe) -and (Hash-Of $customExe) -eq (Hash-Of $Exe) -and (App-Differs (Join-Path $customDir 'app')).Count -eq 0) "/D=$customDir"
+    Expect 'fresh.nowhere_else' (-not (Test-Path -LiteralPath $installDir)) 'nothing in the default folder'
+    Expect 'fresh.not_opened' (@(Get-CimInstance Win32_Process | Where-Object { Under $_.ExecutablePath $customDir }).Count -eq 0) 'a silent install never opens the app'
+    Expect 'fresh.start_menu' ((Link-Target $menuLink) -eq $customExe) "$product in the Start menu, to the exe in that folder"
+    Expect 'fresh.desktop' ((Link-Target $deskLink) -eq $customExe) 'a desktop shortcut, to the exe in that folder, as /S has always made'
+    $arp = Get-ItemProperty -LiteralPath $arpKey -ErrorAction SilentlyContinue
+    Expect 'fresh.arp' ($arp -and $arp.DisplayVersion -eq $Version -and $arp.UninstallString -eq ('"' + $customUninstaller + '" /P') -and $arp.QuietUninstallString -eq ('"' + $customUninstaller + '" /S')) "uninstall '$($arp.UninstallString)', quiet '$($arp.QuietUninstallString)'"
+    # a buddy's worth of data, for the uninstall to keep
+    New-Item -ItemType Directory -Force (Join-Path $userData 'library\kept') | Out-Null
+    [IO.File]::WriteAllText((Join-Path $userData 'library\kept\buddy.json'), '{"kept":"through the uninstall"}')
+    $kept = Snapshot $userData
+    $t = [Diagnostics.Stopwatch]::StartNew()
+    $code = Run-Line $arp.UninstallString 'the uninstall line Installed apps runs'
+    Expect 'fresh.uninstall_exit' ($code -eq 0) "code $code"
+    Expect 'fresh.uninstalled' (Wait-For 'the uninstall' { Uninstall-Done $customUninstaller }) "after $($t.ElapsedMilliseconds) ms"
+    $customInstalled = -not (Wait-For 'its folder to go' { -not (Test-Path -LiteralPath $customDir) } 15)
+    Expect 'fresh.files_gone' (-not $customInstalled) "left: $(Plain (Files-In $customDir))"
+    Expect 'fresh.data_kept' ((Snapshot $userData) -eq $kept) 'every file in %APPDATA%, by its hash'
+    # The rest starts as a new user does: no data, and no folder remembered from that install.
+    Remove-Item -LiteralPath $userData -Recurse -Force
+    if (Test-Path -LiteralPath $productKey) { Remove-Item -LiteralPath $productKey -Recurse -Force }
+
+    # ---------- the last release, as it shipped
     $installed = $true
-    $code = Run-Silent $OldSetup '/S' 'the old install'
+    $code = Run-Waited $OldSetup '/S' 'the old install'
     Expect 'old.exit' ($code -eq 0) "code $code"
     $oldArp = Get-ItemProperty -LiteralPath $arpKey -ErrorAction SilentlyContinue
     Expect 'old.arp_version' ($oldArp -and $oldArp.DisplayVersion -eq $OldVersion) "Installed apps says '$($oldArp.DisplayVersion)'"
@@ -210,18 +320,18 @@ try {
     if (-not (Test-Path -LiteralPath $runKey)) { New-Item -Path $runKey -Force | Out-Null; $runKeyMade = $true }
     New-ItemProperty -LiteralPath $runKey -Name $product -Value $runValue -PropertyType String | Out-Null
     $seededRun = $true
-    $t = [Diagnostics.Stopwatch]::StartNew()
-    $code = Run-Silent $Setup '/S' 'the install'
-    Expect 'install.exit' ($code -eq 0) "code $code after $($t.ElapsedMilliseconds) ms"
+    $temps = Setup-Temps
+    $ran = Run-Watched '/S' 'the upgrade'
+    Expect 'install.exit' ($ran.code -eq 0) $ran.said
+    Expect 'upgrade.silent' ($ran.looks -gt 0 -and $ran.windows -eq 0 -and $ran.webviews -eq 0) $ran.seen
+    Expect 'upgrade.temp_gone' (Wait-For 'its Temp folder to go' { (New-Temps $temps).Count -eq 0 } 15) "left: $((New-Temps $temps) -join ', ')"
     Expect 'upgrade.run_value_kept' ((Run-Value) -eq $runValue) "Start with Windows: $(if ($null -eq (Run-Value)) { 'gone' } else { 'as it was' })"
     Expect 'upgrade.data_kept' ((Snapshot $userData) -eq $beforeUpgrade) 'every file in %APPDATA%, by its hash'
 
     # ---------- this build, installed
     Expect 'install.exe_same' ((Test-Path -LiteralPath $installedExe) -and (Hash-Of $installedExe) -eq (Hash-Of $Exe)) 'the installed exe is the one given, byte for byte'
-    $gotApp = Files-In $installedApp
-    $differ = @($wantApp | Where-Object { -not (Test-Path -LiteralPath (Join-Path $installedApp $_)) -or (Hash-Of (Join-Path $installedApp $_)) -ne (Hash-Of (Join-Path $App $_)) })
-    $extra = @($gotApp | Where-Object { $wantApp -notcontains $_ })
-    Expect 'install.app_same' ($differ.Count -eq 0 -and $extra.Count -eq 0) "$($gotApp.Count) of $($wantApp.Count) files; missing or changed: $(($differ | Select-Object -First 5) -join ', '); extra: $(($extra | Select-Object -First 5) -join ', ')"
+    $differ = App-Differs $installedApp
+    Expect 'install.app_same' ($differ.Count -eq 0) "$((Files-In $installedApp).Count) of $($wantApp.Count) files; missing, changed or extra: $(($differ | Select-Object -First 5) -join ', ')"
     $top = @(Get-ChildItem -LiteralPath $installDir -Force -ErrorAction SilentlyContinue | ForEach-Object Name | Sort-Object)
     $wantTop = @(@('app', $exeName, 'THIRD-PARTY-NOTICES.txt', 'uninstall.exe') + $licences | Sort-Object)
     Expect 'install.top_files' (($top -join '|') -eq ($wantTop -join '|')) "holds $(Plain $top)"
@@ -230,8 +340,8 @@ try {
     Expect 'install.start_menu' ((Link-Target $menuLink) -eq $installedExe) "$product in the Start menu, to the installed exe"
     Note "desktop shortcut: $(if ((Link-Target $deskLink) -eq $installedExe) { 'made, to the installed exe' } else { 'none' })"
     $arp = Get-ItemProperty -LiteralPath $arpKey -ErrorAction SilentlyContinue
-    $arpOk = $arp -and $arp.DisplayName -eq $product -and $arp.DisplayVersion -eq $Version -and $arp.Publisher -eq 'exvanitas' -and ([string]$arp.UninstallString).Trim('"') -eq $uninstaller
-    Expect 'install.arp' $arpOk "Installed apps: '$($arp.DisplayName)' '$($arp.DisplayVersion)' by '$($arp.Publisher)'"
+    $arpOk = $arp -and $arp.DisplayName -eq $product -and $arp.DisplayVersion -eq $Version -and $arp.Publisher -eq 'exvanitas' -and $arp.UninstallString -eq ('"' + $uninstaller + '" /P') -and $arp.QuietUninstallString -eq ('"' + $uninstaller + '" /S')
+    Expect 'install.arp' $arpOk "Installed apps: '$($arp.DisplayName)' '$($arp.DisplayVersion)' by '$($arp.Publisher)', uninstall '$($arp.UninstallString)', quiet '$($arp.QuietUninstallString)'"
 
     # ---------- run the upgraded install, on what the first run left
     $before = (Read-Log).Length
@@ -244,11 +354,24 @@ try {
     $bad = Errors-In $text2
     Expect 'second.log_no_errors' ($text2.Length -gt 0 -and $bad.Count -eq 0) "$($text2.Length) characters; $(($bad | Select-Object -First 5) -join ' | ')"
     Expect 'second.log_app_folder' ($text2 -match $appLine) 'the upgraded exe found the installed app folder'
+
+    # ---------- the setup as a person runs it, with no switches: its window, the install, then the app
+    $temps = Setup-Temps
+    $ran = Run-Watched '' 'the setup window'
+    Expect 'window.exit' ($ran.code -eq 0) $ran.said
+    Expect 'window.shown' ($ran.windows -gt 0 -and $ran.webviews -gt 0) $ran.seen
+    Expect 'window.app_opened' (Wait-For 'the app to open' { @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $installedExe }).Count -gt 0 } 30) 'the installed exe, opened as the setup closed'
+    Expect 'window.temp_gone' (Wait-For 'its Temp folder to go' { (New-Temps $temps).Count -eq 0 } 20) "left: $((New-Temps $temps) -join ', ')"
+    Expect 'window.exe_same' ((Hash-Of $installedExe) -eq (Hash-Of $Exe)) 'the installed exe is still the one given'
+    # the app it opened, stopped by its PID, and its WebView2 let go before the data is read again
+    foreach ($p in @(Get-CimInstance Win32_Process | Where-Object { Under $_.ExecutablePath $installDir })) { Stop-Process -Id $p.ProcessId -Force; Note 'the app the setup opened was stopped by its PID' }
+    Expect 'window.app_stopped' (Wait-For 'its processes to go' { (Ours).Count -eq 0 } 15) "$((Ours).Count) left"
+    Expect 'window.run_value_kept' ((Run-Value) -eq $runValue) "Start with Windows: $(if ($null -eq (Run-Value)) { 'gone' } else { 'as it was' })"
     $beforeUninstall = Snapshot $userData
 
-    # ---------- uninstall
+    # ---------- uninstall, as winget's silent uninstall runs it
     $t = [Diagnostics.Stopwatch]::StartNew()
-    $code = Run-Silent $uninstaller '/S' 'the uninstall'
+    $code = Run-Line (Get-ItemProperty -LiteralPath $arpKey).QuietUninstallString 'the quiet uninstall line'
     Expect 'uninstall.exit' ($code -eq 0) "code $code"
     Expect 'uninstall.done' (Wait-For 'the uninstall' { Uninstall-Done }) "after $($t.ElapsedMilliseconds) ms"
     $gone = Wait-For 'the program folder to go' { -not (Test-Path -LiteralPath $installDir) } 15
@@ -267,9 +390,11 @@ try {
   Save-Results
 } finally {
   # Only what this run made. A run that stopped at its checks owns nothing, and touches nothing.
+  Tidy 'setup' { if ($owned -and $setupProc -and -not $setupProc.HasExited) { Stop-Process -Id $setupProc.Id -Force; [void]$setupProc.WaitForExit(10000); Note 'the setup was stopped by its PID' } }
   Tidy 'exe' { if ($owned -and $appProc -and -not $appProc.HasExited) { Stop-Process -Id $appProc.Id -Force; [void]$appProc.WaitForExit(10000); Note 'the app was stopped by its PID' } }
-  Tidy 'strays' { if ($owned -and $installDir) { foreach ($s in @(Get-CimInstance Win32_Process | Where-Object { Under $_.ExecutablePath $installDir })) { Stop-Process -Id $s.ProcessId -Force; Note 'a process left in the program folder was stopped by its PID' } } }
-  Tidy 'uninstall' { if ($owned -and $installed -and (Test-Path -LiteralPath $uninstaller)) { [void](Run-Silent $uninstaller '/S' 'the cleanup uninstall'); [void](Wait-For 'the cleanup uninstall' { Uninstall-Done }); Note 'uninstalled in the cleanup' } }
+  Tidy 'strays' { if ($owned -and $installDir) { foreach ($s in @(Get-CimInstance Win32_Process | Where-Object { (Under $_.ExecutablePath $installDir) -or ($customDir -and (Under $_.ExecutablePath $customDir)) })) { Stop-Process -Id $s.ProcessId -Force; Note 'a process left in the program folder was stopped by its PID' } } }
+  Tidy 'uninstall' { if ($owned -and $installed -and (Test-Path -LiteralPath $uninstaller)) { [void](Run-Waited $uninstaller '/S' 'the cleanup uninstall'); [void](Wait-For 'the cleanup uninstall' { Uninstall-Done }); Note 'uninstalled in the cleanup' } }
+  Tidy 'custom' { if ($owned -and $customInstalled -and (Test-Path -LiteralPath $customDir)) { if (Test-Path -LiteralPath $customUninstaller) { [void](Run-Waited $customUninstaller '/S' 'the cleanup uninstall'); [void](Wait-For 'the cleanup uninstall' { Uninstall-Done $customUninstaller }) }; if (Test-Path -LiteralPath $customDir) { Remove-Item -LiteralPath $customDir -Recurse -Force }; Note 'the fresh install was taken away in the cleanup' } }
   Tidy 'log' { if ($owned -and $resultsFile -and (Test-Path -LiteralPath $log)) { Copy-Item -LiteralPath $log -Destination (Join-Path $Out 'installer-check.log') } }
   Tidy 'work' { if ($owned -and $work -and (Test-Path -LiteralPath $work)) { Remove-Item -LiteralPath $work -Recurse -Force } }
   # what a passing run kept, on purpose, for the checks above: gone now, so the runner is as it was

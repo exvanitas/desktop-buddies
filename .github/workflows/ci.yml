@@ -22,6 +22,7 @@ jobs:
       - run: SITE_PYTHON="$RUNNER_TEMP/site-py/bin/python" pnpm test
       - run: pnpm build
       - run: cargo test --locked --manifest-path apps/desktop/shell-core/Cargo.toml
+      - run: cargo test --locked --manifest-path apps/desktop/setup/Cargo.toml
 
   browser:
     runs-on: ubuntu-latest

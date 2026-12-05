@@ -114,6 +114,9 @@ jobs:
       - name: cargo test
         run: cargo test --locked --manifest-path apps/desktop/shell-core/Cargo.toml
 
+      - name: cargo test, the setup window
+        run: cargo test --locked --manifest-path apps/desktop/setup/Cargo.toml
+
       - name: Release build
         working-directory: apps/desktop/src-tauri
         run: cargo build --release --locked
@@ -189,7 +192,9 @@ jobs:
 
       # The per-user installer, built from the zip Pack made: its exe and files go in as they are. Tauri's
       # bundler is told not to patch or sign the exe, and installer.py opens the installer with 7-Zip to
-      # check it holds the zip's files byte for byte.
+      # check it holds the zip's files byte for byte. Then cargo builds the setup window round it, with
+      # its page from the app's build, and installer.py checks the finished setup holds that installer
+      # and nothing else.
       - name: Installer
         shell: bash
         env:

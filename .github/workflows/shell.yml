@@ -21,7 +21,8 @@ on:
       - apps/desktop/packaging/**
       - apps/desktop/scripts/installer.py
       - apps/desktop/shell-check/installer-check.ps1
-      - apps/desktop/shell-check/older-installer.py
+      - apps/desktop/setup/**
+      - apps/desktop/vite.setup.config.ts
       - packaging/winget/**
       - .github/workflows/shell.yml
 
@@ -111,6 +112,14 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+      # the setup window's page, built with the app, for the installer job
+      - uses: actions/upload-artifact@v4
+        with:
+          name: setup-page
+          path: apps/desktop/dist/setup
+          retention-days: 14
+          if-no-files-found: error
+
       - name: Contract check
         shell: pwsh
         run: apps/desktop/shell-check/driver.ps1 -Exe exe/desktop-buddies.exe -App apps/desktop/dist/shell-check -Out results -Soak $env:SOAK
@@ -163,9 +172,12 @@ jobs:
     needs: windows
     if: ${{ !cancelled() }}
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
       TAURI_CLI: 2.12.4
+      # the last release's own setup, which the upgrade check starts from, pinned by its SHA-256
+      OLD_VERSION: 1.0.1
+      OLD_SETUP_SHA256: 162878501480fa030e4aaa5bbd40e06c21020b5c0e030b9ca69db5956919bf3a
     steps:
       - uses: actions/checkout@v4
 
@@ -178,6 +190,33 @@ jobs:
         with:
           name: app-folder
           path: apps/desktop/dist/app
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: setup-page
+          path: apps/desktop/dist/setup
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: setup-cargo-${{ runner.os }}-${{ hashFiles('apps/desktop/setup/Cargo.lock') }}
+
+      # the setup window's own tests, on Windows, where its window code builds
+      - name: Setup window tests
+        run: cargo test --locked --manifest-path apps/desktop/setup/Cargo.toml
+
+      - name: Last release's setup
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $name = "desktop-buddies-$env:OLD_VERSION-setup-x64.exe"
+          gh release download "v$env:OLD_VERSION" --repo $env:GITHUB_REPOSITORY --pattern $name --dir installer-old
+          if ($LASTEXITCODE) { throw "couldn't download $name" }
+          $sha = (Get-FileHash "installer-old/$name" -Algorithm SHA256).Hash
+          if ($sha -ne $env:OLD_SETUP_SHA256) { throw "$name is $sha, not the pinned $env:OLD_SETUP_SHA256" }
 
       # tauri-cli at the release's version, built once and kept by that version.
       - uses: actions/cache@v4
@@ -192,20 +231,18 @@ jobs:
           if ($said -ne "tauri-cli $env:TAURI_CLI") { throw "cargo-tauri says '$said', not tauri-cli $env:TAURI_CLI" }
           $said
 
-      # The zip, then the installer from the zip, with a stand-in for the crates' notices, which only
-      # the release writes. The older build is the same files at a lower version.
+      # The zip, then the setup from the zip, with a stand-in for the crates' notices, which only the
+      # release writes, and Pip in the setup window: her art is the release's alone.
       - name: Installer
         shell: pwsh
         run: |
           $v = (Get-Content -Raw apps/desktop/src-tauri/tauri.conf.json | ConvertFrom-Json).version
-          $old = '0.0.1'
+          $old = $env:OLD_VERSION
           'Third-party notices: a stand-in. The release build writes the real ones.' | Set-Content notices.txt
           python -I apps/desktop/scripts/preview.py --release $v --exe exe/desktop-buddies.exe --notices notices.txt --out-dir installer
           if ($LASTEXITCODE) { throw 'packing the zip failed' }
           python -I apps/desktop/scripts/installer.py --release $v --zip installer/desktop-buddies-$v-windows-x64.zip --out-dir installer
           if ($LASTEXITCODE) { throw 'building the installer failed' }
-          python -I apps/desktop/shell-check/older-installer.py --zip installer/desktop-buddies-$v-windows-x64.zip --old-version $old --out-dir installer-old
-          if ($LASTEXITCODE) { throw 'building the older installer failed' }
           apps/desktop/shell-check/installer-check.ps1 -Setup installer/desktop-buddies-$v-setup-x64.exe -OldSetup installer-old/desktop-buddies-$old-setup-x64.exe -OldVersion $old -Exe exe/desktop-buddies.exe -App apps/desktop/dist/app -Version $v -Out results
 
       # winget's own check of the manifests, written for the installer just built. A runner image with
