@@ -4,7 +4,7 @@ still, cropped to her and scaled to the window's size at 2x, and art.json naming
 
     python -I apps/desktop/setup/setup-art.py --buddy <file.buddy> --credit "<words>" --out <dir>
 
-installer.py runs it on the pinned Rumi.buddy (art-pin.json) for a release; her art isn't in this repo,
+installer.py runs it on the pinned Rumi.buddy (rumi.json) for a release; her art isn't in this repo,
 so neither is what this writes. It needs Pillow with WebP, 11.3 or later for a pose in animated AVIF. Each pose is read as
 the app reads it: a frame with `at` is that picture of the pose's animated AVIF (`anim`), any other
 frame is its own picture, and `fps` is the clock. Every frame is cut to the box that holds all of the

@@ -10,7 +10,7 @@ The installer and the zip aren't signed, so get them only from this project's [R
 `desktop-buddies-X.Y.Z-setup-x64.exe`, from [Releases](https://github.com/exvanitas/desktop-buddies/releases). Run it and it installs straight away, for you alone, with no admin prompt, into `%LOCALAPPDATA%\Desktop Buddies`. A small window shows how far it's got, says "All set", and closes as Desktop Buddies opens. It adds Desktop Buddies to the Start menu and the desktop.
 
 - **Updating:** run the newer setup. If Desktop Buddies is open, it asks "Update Desktop Buddies?" first: Update closes the app, updates it and opens it again, and Not now leaves it as it is. Your buddies, your settings and Start with Windows stay as they are. A winget upgrade does the same with no window. Files the new version no longer has may stay in the program folder, which does no harm.
-- **Removing:** turn Open .buddy files off if you turned it on, then remove it from Installed apps in Windows Settings. Your buddies stay.
+- **Removing:** turn Open .buddy files off if you turned it on, then remove it from Installed apps in Windows Settings. Settings asks first; Control Panel's Programs and Features removes it at once. Either way there's no page of the uninstaller's own, since there's nothing to choose: your buddies and settings always stay. Run by hand from the program folder, the uninstaller still has its box, which says so.
 - **For scripts:** `/S` installs with no window at all, as winget runs it, and `/D=<folder>`, last on the line, installs into another folder. The app isn't opened.
 - **Without WebView2,** the setup shows the classic installer's pages instead, which download WebView2 from Microsoft.
 

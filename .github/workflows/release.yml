@@ -193,16 +193,25 @@ jobs:
       # The per-user installer, built from the zip Pack made: its exe and files go in as they are. Tauri's
       # bundler is told not to patch or sign the exe, and installer.py opens the installer with 7-Zip to
       # check it holds the zip's files byte for byte. Then cargo builds the setup window round it, with
-      # its page from the app's build, and installer.py checks the finished setup holds that installer
-      # and nothing else.
+      # its page from the app's build and Rumi's poses from the Rumi.buddy rumi.json pins, and
+      # installer.py checks the finished setup holds that installer and nothing else. Her file is fetched
+      # here, and installer.py refuses any bytes but the pinned ones; her poses are taken from it with
+      # Pillow, pinned, in a venv of its own.
       - name: Installer
         shell: bash
         env:
           VERSION: ${{ steps.version.outputs.version }}
           TAURI_CLI: 2.12.4
+          PILLOW: 13.0.0
         run: |
           cargo install tauri-cli --version "$TAURI_CLI" --locked
-          python -I apps/desktop/scripts/installer.py --release "$VERSION" --zip "out/desktop-buddies-$VERSION-windows-x64.zip" --out-dir out
+          tmp=$(cygpath -u "$RUNNER_TEMP")
+          python -m venv "$tmp/setup-py"
+          "$tmp/setup-py/Scripts/python" -m pip install --quiet "pillow==$PILLOW"
+          url=$(python -I -c "import json; print(json.load(open('apps/desktop/setup/rumi.json'))['url'])")
+          mkdir -p "$tmp/rumi"
+          curl -fsSL --proto '=https' --tlsv1.2 --max-filesize 16777216 -o "$tmp/rumi/Rumi.buddy" "$url"
+          "$tmp/setup-py/Scripts/python" -I apps/desktop/scripts/installer.py --release "$VERSION" --zip "out/desktop-buddies-$VERSION-windows-x64.zip" --out-dir out --art "$tmp/rumi/Rumi.buddy"
           grep -- "-setup-x64.exe$" out/SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

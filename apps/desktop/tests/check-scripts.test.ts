@@ -428,6 +428,9 @@ test("installer-check.ps1: an upgrade is the new setup run over the old install,
   assert.match(ps, /\$runValue = '"' \+ \$installedExe \+ '"'/);
   /* from the last release, at or below this one */
   assert.match(ps, /if \(\[version\]\$OldVersion -gt \[version\]\$Version\) \{ throw /);
+  /* and the result says which it was */
+  assert.match(ps, /\$upgradeKind = if \(\[version\]\$OldVersion -eq \[version\]\$Version\) \{ "a reinstall over \$OldVersion, the same version" \} else \{ "an upgrade from \$OldVersion to \$Version" \}/);
+  assert.match(ps, /Expect 'install\.exit' \(\$ran\.code -eq 0\) "\$\(\$ran\.said\), \$upgradeKind"/);
   assert.match(ps, /Expect 'old\.arp_version' \(\$oldArp -and \$oldArp\.DisplayVersion -eq \$OldVersion\)/);
   assert.ok(!/OldOnly|old_file_gone|has_its_file/.test(ps), 'no stale-file check');
   assert.match(ps, /Expect 'upgrade\.run_value_kept' \(\(Run-Value\) -eq \$runValue\)/);
@@ -556,6 +559,18 @@ test("shell.yml: the installer job builds as the release does, on the build job'
   assert.match(wv, /if \(\$LASTEXITCODE -and \$said -notmatch 'validation succeeded'\) \{ throw/);
   assert.match(wv, /::warning::winget isn't on this runner/);
   assert.match(job, /name: installer-results\n          path: results\n/);
+});
+
+test("release.yml: the setup takes Rumi from rumi.json's URL, over https, and installer.py checks her bytes", () => {
+  const release = fs.readFileSync(new URL('../../../.github/workflows/release.yml', import.meta.url), 'utf8');
+  const at = release.indexOf('- name: Installer');
+  const step = release.slice(at, release.indexOf('\n\n', at));
+  assert.match(step, /PILLOW: 13\.0\.0\n/);
+  assert.match(step, /"\$tmp\/setup-py\/Scripts\/python" -m pip install --quiet "pillow==\$PILLOW"\n/);
+  assert.match(step, /url=\$\(python -I -c "import json; print\(json\.load\(open\('apps\/desktop\/setup\/rumi\.json'\)\)\['url'\]\)"\)\n/);
+  assert.match(step, /curl -fsSL --proto '=https' --tlsv1\.2 --max-filesize \d+ -o "\$tmp\/rumi\/Rumi\.buddy" "\$url"\n/);
+  /* installer.py with that Python, so setup-art.py has its Pillow, and the pin check is installer.py's */
+  assert.match(step, /"\$tmp\/setup-py\/Scripts\/python" -I apps\/desktop\/scripts\/installer\.py --release "\$VERSION" [^\n]* --art "\$tmp\/rumi\/Rumi\.buddy"\n/);
 });
 
 test('smoke.ps1: five first saves are waited for long enough, and every stall the probe lists is judged from the log', () => {

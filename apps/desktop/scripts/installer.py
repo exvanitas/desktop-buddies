@@ -19,7 +19,9 @@ to check it holds the zip's files, the same bytes, and nothing else but NSIS's o
 
 Its uninstaller never deletes the buddies: apps/desktop/setup/hooks.nsh, Tauri's own hook file, has
 Installed apps run it past its confirm page and its "Delete the application data" box, and has it
-leave %APPDATA% alone even when that box is ticked by hand.
+leave %APPDATA% alone even when that box is ticked by hand. apps/desktop/setup/English.nsh, Tauri's
+customLanguageFiles, words that box for what it now does: "Your buddies and settings are kept either
+way". It's the bundler's own English.nsh but that line, checked against the copy in --tauri itself.
 
 Then the setup window goes round it (apps/desktop/setup): cargo builds it with the NSIS setup's SHA-256
 and length, the release's file list and the window's page (--setup-ui, from vite.setup.config.ts)
@@ -29,7 +31,7 @@ runs it with /S. The finished file is checked again: the setup window as cargo b
 and the NSIS setup that 7-Zip checked, and nothing else. Every crate in the setup window's lock must be
 one the app's lock has, at the same version, so the notices cover them.
 
-With --art, the Rumi.buddy apps/desktop/setup/art-pin.json pins by size and SHA-256, the window shows
+With --art, the Rumi.buddy apps/desktop/setup/rumi.json pins by size and SHA-256, the window shows
 her poses, taken from it by apps/desktop/setup/setup-art.py (which needs Pillow 11.3 or later). Without
 it, the window draws Pip.
 
@@ -56,7 +58,14 @@ DESKTOP = pathlib.Path(__file__).resolve().parent.parent
 TAURI_DIR = DESKTOP / "src-tauri"
 SETUP_DIR = DESKTOP / "setup"
 HOOKS = SETUP_DIR / "hooks.nsh"
-ART_PIN = SETUP_DIR / "art-pin.json"
+RUMI = SETUP_DIR / "rumi.json"
+# The setup's English messages: the bundler's own, but the uninstaller's box, which deletes nothing now.
+# Everything after its comments must be tauri-bundler 2.10.4's English.nsh with that one line put back,
+# and that file must be in the Tauri CLI that builds it (it's built into the CLI as it is).
+ENGLISH = SETUP_DIR / "English.nsh"
+ENGLISH_PIN = {"sha256": "e663ba48d3c4248d77d447766d935d5ad0e9122bb452e2ee75ddf9b59975f141", "bytes": 2901}
+ENGLISH_LINE = b'LangString deleteAppData ${LANG_ENGLISH} "Delete the application data"\n'
+ENGLISH_OURS = b'LangString deleteAppData ${LANG_ENGLISH} "Your buddies and settings are kept either way"\n'
 SETUP_TARGET = "x86_64-pc-windows-msvc"
 # The NSIS setup goes after the setup window behind this: the magic and its length, little-endian.
 MAGIC = b"DBSETUP1"
@@ -163,8 +172,35 @@ def stage_files(want, stage):
         (files / name).parent.mkdir(parents=True, exist_ok=True)
         (files / name).write_bytes(data)
     tops = sorted({name.split("/")[0] for name in want if name != EXE_NAME})
-    nsis = {**BUNDLE["windows"]["nsis"], "installerHooks": rel(HOOKS)}
+    nsis = {**BUNDLE["windows"]["nsis"], "installerHooks": rel(HOOKS), "customLanguageFiles": {"English": rel(ENGLISH)}}
     return {"bundle": {**BUNDLE, "windows": {"nsis": nsis}, "resources": {rel(files / t): t for t in tops}}}
+
+
+def bundler_english(english):
+    """English.nsh as the bundler has it: our file without its leading comments, the one line put back."""
+    lines = english.splitlines(keepends=True)
+    while lines and lines[0].startswith(b";"):
+        lines.pop(0)
+    body = b"".join(lines)
+    if body.count(ENGLISH_OURS) != 1:
+        return None
+    return body.replace(ENGLISH_OURS, ENGLISH_LINE)
+
+
+def check_english(tauri):
+    """English.nsh is the pinned bundler's, but the one line, and this Tauri CLI has that bundler's."""
+    theirs = bundler_english(ENGLISH.read_bytes())
+    if theirs is None:
+        stop("English.nsh has no reworded deleteAppData line, or it twice")
+    if len(theirs) != ENGLISH_PIN["bytes"] or sha256(theirs) != ENGLISH_PIN["sha256"]:
+        stop("English.nsh, but its deleteAppData line, isn't tauri-bundler 2.10.4's English.nsh")
+    path = shutil.which(tauri) or tauri
+    try:
+        cli = pathlib.Path(path).read_bytes()
+    except OSError as e:
+        stop(f"couldn't read the Tauri CLI at {path}: {e}")
+    if theirs not in cli:
+        stop(f"{path} has another bundler's English.nsh: take English.nsh from its bundler, reword deleteAppData again, and pin it here")
 
 
 def build(o, stage, exe, cfg):
@@ -263,15 +299,15 @@ def check_ui(ui):
 
 
 def art(o, stage):
-    """Rumi's poses for the window, from the .buddy art-pin.json pins, or None for Pip."""
+    """Rumi's poses for the window, from the .buddy rumi.json pins, or None for Pip."""
     if o.art is None:
         return None
-    pin = json.loads(ART_PIN.read_text("utf-8"))
+    pin = json.loads(RUMI.read_text("utf-8"))
     if not o.art.is_file():
         stop(f"there's no {o.art}")
     data = o.art.read_bytes()
     if len(data) != pin["bytes"] or sha256(data) != pin["sha256"]:
-        stop(f"{o.art} isn't the Rumi.buddy art-pin.json pins: {len(data)} bytes, sha256 {sha256(data)}")
+        stop(f"{o.art} isn't the Rumi.buddy rumi.json pins: {len(data)} bytes, sha256 {sha256(data)}")
     pinned = stage / "art.buddy"
     pinned.write_bytes(data)
     out = stage / "art"
@@ -352,10 +388,11 @@ def main():
     args.add_argument("--target")
     args.add_argument("--cargo", default="cargo")
     args.add_argument("--setup-ui", type=pathlib.Path, default=DESKTOP / "dist" / "setup", help="the setup window's page, built by vite.setup.config.ts")
-    args.add_argument("--art", type=pathlib.Path, help="the Rumi.buddy art-pin.json pins, whose poses the window shows")
+    args.add_argument("--art", type=pathlib.Path, help="the Rumi.buddy rumi.json pins, whose poses the window shows")
     o = args.parse_args()
 
     want = from_zip(o, packer())
+    check_english(o.tauri)
     # Beside src-tauri, so on its drive: Tauri reads a resource by its path relative to src-tauri.
     stage = pathlib.Path(tempfile.mkdtemp(prefix=".installer-", dir=DESKTOP))
     try:

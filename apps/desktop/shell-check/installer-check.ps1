@@ -320,9 +320,12 @@ public static class OnScreen {
     if (-not (Test-Path -LiteralPath $runKey)) { New-Item -Path $runKey -Force | Out-Null; $runKeyMade = $true }
     New-ItemProperty -LiteralPath $runKey -Name $product -Value $runValue -PropertyType String | Out-Null
     $seededRun = $true
+    # Until this version moves past the last release, the upgrade is a reinstall at the same version.
+    $upgradeKind = if ([version]$OldVersion -eq [version]$Version) { "a reinstall over $OldVersion, the same version" } else { "an upgrade from $OldVersion to $Version" }
+    Note "upgrade: $upgradeKind"
     $temps = Setup-Temps
     $ran = Run-Watched '/S' 'the upgrade'
-    Expect 'install.exit' ($ran.code -eq 0) $ran.said
+    Expect 'install.exit' ($ran.code -eq 0) "$($ran.said), $upgradeKind"
     Expect 'upgrade.silent' ($ran.looks -gt 0 -and $ran.windows -eq 0 -and $ran.webviews -eq 0) $ran.seen
     Expect 'upgrade.temp_gone' (Wait-For 'its Temp folder to go' { (New-Temps $temps).Count -eq 0 } 15) "left: $((New-Temps $temps) -join ', ')"
     Expect 'upgrade.run_value_kept' ((Run-Value) -eq $runValue) "Start with Windows: $(if ($null -eq (Run-Value)) { 'gone' } else { 'as it was' })"

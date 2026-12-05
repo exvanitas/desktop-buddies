@@ -6,7 +6,8 @@
 ;   confirm page, and with it the "Delete the application data" box. Windows Settings asks first.
 ;   QuietUninstallString is /S, for scripts and winget's silent uninstall.
 ; - Run by hand from the program folder, the uninstaller still shows the box, and the hook below sets
-;   it back to unticked before anything is removed, so it removes the app and never the data.
+;   it back to unticked before anything is removed, so it removes the app and never the data. Its words
+;   (English.nsh) say so: "Your buddies and settings are kept either way".
 ; Tauri's template sets $DeleteAppDataCheckboxState on its confirm page. If a Tauri update renames it,
 ; makensis stops the build here rather than build an uninstaller that deletes the buddies.
 
