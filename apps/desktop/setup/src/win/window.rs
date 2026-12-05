@@ -3,9 +3,9 @@
 //! few plain words; Rust tells it what happened by calling its functions.
 use super::inner::{self, Workdir};
 use super::system;
-use crate::{built, cmdline::Args, outcome, progress};
+use crate::{built, cmdline::{Args, Inner}, outcome, progress};
 use std::borrow::Cow;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -140,28 +140,28 @@ fn watch(dir: PathBuf, proxy: EventLoopProxy<Ev>, stop: Arc<AtomicBool>) {
 const OPENS_WITHIN: Duration = Duration::from_secs(5);
 
 /// Places the setup and runs it with /S /R, on a thread of its own. `asked`: whether the person said
-/// Update. If they didn't and Desktop Buddies is running by the time the setup would start, it doesn't
-/// start: the window asks first.
-fn start_install(setup: Option<Arc<Vec<u8>>>, work: Arc<Workdir>, args: &Args, dir: PathBuf, asked: bool, proxy: EventLoopProxy<Ev>) -> std::thread::JoinHandle<()> {
+/// Update. If they didn't and Desktop Buddies is open anywhere the setup would close it, as the registry
+/// says right before it starts, it doesn't start: the window asks first.
+fn start_install(setup: Option<Arc<Vec<u8>>>, work: Arc<Workdir>, args: &Args, asked: bool, proxy: EventLoopProxy<Ev>) -> std::thread::JoinHandle<()> {
     let args = Args { silent: true, dir: args.dir.clone(), rest: args.rest.clone(), ..Args::default() };
     std::thread::spawn(move || {
-        let exe = dir.join(system::EXE);
         let code = match setup {
             None => outcome::BAD_PAYLOAD,
             Some(setup) => match work.place(&setup) {
                 Err(code) => code,
-                Ok(_) if !asked && system::running(&exe) => {
+                Ok(_) if !asked && system::app_open(&system::app_dirs(args.dir.as_deref())) => {
                     let _ = proxy.send_event(Ev::NowRunning);
                     return;
                 }
                 Ok(placed) => {
+                    let dir = system::install_dir(args.dir.as_deref());
                     let stop = Arc::new(AtomicBool::new(false));
                     let watcher = {
                         let (stop, proxy, dir) = (stop.clone(), proxy.clone(), dir.clone());
                         std::thread::spawn(move || watch(dir, proxy, stop))
                     };
                     // /R: the NSIS setup opens the app when it's done, as its own Run would.
-                    let code = placed.run(&["/S", "/R"], &args).unwrap_or_else(|c| c);
+                    let code = placed.run(Inner::Shown, &args).unwrap_or_else(|c| c);
                     stop.store(true, Ordering::Relaxed);
                     let _ = watcher.join();
                     code
@@ -169,10 +169,12 @@ fn start_install(setup: Option<Arc<Vec<u8>>>, work: Arc<Workdir>, args: &Args, d
             },
         };
         // The NSIS setup doesn't say whether the app opened: see for ourselves.
+        // Where it installed, as the registry now says.
+        let installed = [system::install_dir(args.dir.as_deref())];
         let opened = code == outcome::DONE && {
             let t = std::time::Instant::now();
             loop {
-                if system::running(&exe) {
+                if system::running_from(&installed) {
                     break true;
                 }
                 if t.elapsed() >= OPENS_WITHIN {
@@ -185,7 +187,7 @@ fn start_install(setup: Option<Arc<Vec<u8>>>, work: Arc<Workdir>, args: &Args, d
     })
 }
 
-pub fn run(args: &Args, start: Start, install_dir: &Path) -> Ended {
+pub fn run(args: &Args, start: Start) -> Ended {
     // WebView2's data goes in the work folder and nowhere else, whatever the environment says.
     std::env::remove_var("WEBVIEW2_USER_DATA_FOLDER");
     let setup = inner::read();
@@ -335,13 +337,13 @@ pub fn run(args: &Args, start: Start, install_dir: &Path) -> Ended {
                             phase = Phase::Asking;
                         } else {
                             phase = Phase::Installing;
-                            installers.push(start_install(setup.clone(), work.clone(), args, install_dir.to_path_buf(), false, proxy.clone()));
+                            installers.push(start_install(setup.clone(), work.clone(), args, false, proxy.clone()));
                         }
                     }
                 }
                 "update" if phase == Phase::Asking => {
                     phase = Phase::Installing;
-                    installers.push(start_install(setup.clone(), work.clone(), args, install_dir.to_path_buf(), true, proxy.clone()));
+                    installers.push(start_install(setup.clone(), work.clone(), args, true, proxy.clone()));
                 }
                 "not-now" if phase == Phase::Asking => ended = Some(Ended::Code(outcome::CANCELLED)),
                 "close" => close_asked = true,

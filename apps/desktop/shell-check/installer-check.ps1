@@ -20,7 +20,9 @@
 #     still running. Update: the app closes, the setup installs, and the app opens again
 #   by hand: the uninstaller run from the program folder (it reruns itself from %TEMP%), its box ticked
 #     with Win32 messages. Its words say the buddies are kept, and they are: every file in %APPDATA%
-#   by hand and fallback each report a failure of their own and let the next phase run
+#   quoted: a /P inside a quoted argument, over the last release and over itself: passive, with no
+#     wizard page left waiting for a click, and the app not opened
+#   by hand, quoted and fallback each report a failure of their own and let the next phase run
 #   fallback: the last release again, then the setup with WebView2 made unusable to it: no window of its
 #     own, the NSIS setup's progress window (/P) and no page of the old uninstaller's, the app opened
 #     after, the buddies kept, and Start with Windows kept when it's an upgrade
@@ -146,6 +148,10 @@ try {
     Note "WebView2 $(if ($checked) { $checked.webview } else { 'unknown' })"
     $code = Run-Waited $Setup "--check `"$report`" /S" 'the setup check with /S'
     Expect 'check.alone' ($code -eq 14) "--check with anything else is refused: code $code"
+    $code = Run-Waited $Setup "--check`t`"$report`" /S" 'the setup check after a tab, with /S'
+    Expect 'check.tab' ($code -eq 14) "a tab is a space to --check: refused, code $code"
+    $code = Run-Waited $Setup '--check setup-check.json' 'the setup check with a relative file'
+    Expect 'check.absolute' ($code -eq 14) "--check takes a full path only: code $code"
   }
   if ($CheckOnly) {
     Check-Page
@@ -335,15 +341,30 @@ public static class Dialogs {
       do { $grew = $false; foreach ($p in $procs) { if ($ids.Contains([uint32]$p.ParentProcessId) -and $ids.Add([uint32]$p.ProcessId)) { $grew = $true } } } while ($grew)
       return ,$ids
     }
+    # A process and every process it started, stopped by their PIDs.
+    function Stop-Tree($root) {
+      $procs = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name)
+      foreach ($id in (Tree $procs $root)) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }
+    }
+    # A dialog of one of these processes waiting for a click: its wizard's button (id 1: Next, Install,
+    # OK) enabled. A passive or silent setup's progress page keeps it greyed out until it closes.
+    function Waiting-Dialog($tree) {
+      foreach ($top in @([Dialogs]::Tops('#32770') | Where-Object { $tree.Contains([uint32][Dialogs]::Pid($_)) })) {
+        $next = [Dialogs]::Next($top)
+        if ($next -ne [IntPtr]::Zero -and [Dialogs]::Enabled($next)) { return "'$([Dialogs]::Text($top))', its '$([Dialogs]::Text($next) -replace '&', '')' button ready" }
+      }
+      return $null
+    }
     # The setup with its switches, watched every 100 ms until it ends: how often any process of it had
-    # a window on screen, or a WebView2 running. Its exit code comes back with what was seen.
+    # a window on screen, or a WebView2 running, and any dialog of it left waiting for a click for 5 s,
+    # which is stopped there, by its PIDs, and said. Its exit code comes back with what was seen.
     function Run-Watched($flags, $what, $limit = 180, [hashtable]$envs = @{}) {
       $psi = New-Object System.Diagnostics.ProcessStartInfo
       $psi.FileName = $Setup; $psi.Arguments = $flags; $psi.UseShellExecute = $false
       foreach ($k in $envs.Keys) { $psi.EnvironmentVariables[$k] = $envs[$k] }
       $t = [Diagnostics.Stopwatch]::StartNew()
       $script:setupProc = [System.Diagnostics.Process]::Start($psi)
-      $windows = 0; $webviews = 0; $looks = 0; $since = $null; $uninstallerSeen = $false
+      $windows = 0; $webviews = 0; $looks = 0; $since = $null; $uninstallerSeen = $false; $wizard = $null; $waiting = $null
       while (-not $script:setupProc.WaitForExit(100)) {
         if ($t.Elapsed.TotalSeconds -gt $limit) { throw "$what did not finish in $limit seconds" }
         $procs = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name)
@@ -351,6 +372,10 @@ public static class Dialogs {
         $windows += @([OnScreen]::Owners() | Where-Object { $tree.Contains([uint32]$_) }).Count
         $webviews += @($procs | Where-Object { $_.Name -eq 'msedgewebview2.exe' -and $tree.Contains([uint32]$_.ProcessId) }).Count
         $looks++
+        $dialog = Waiting-Dialog $tree
+        if (-not $dialog) { $waiting = $null }
+        elseif (-not $waiting) { $waiting = [Diagnostics.Stopwatch]::StartNew() }
+        elseif ($waiting.Elapsed.TotalSeconds -gt 5) { $wizard = $dialog; Stop-Tree $script:setupProc.Id; break }
         # An uninstaller's window: a passive one shows its progress for a moment and closes by itself; one
         # still there after 20 s is a page waiting for a click that never comes. Said now, not at the limit.
         $asked = @([OnScreen]::Titles() | Where-Object { $_ -like "$product*Uninstall*" })
@@ -362,7 +387,7 @@ public static class Dialogs {
       }
       $script:setupProc.WaitForExit()
       $code = $script:setupProc.ExitCode
-      return @{ code = $code; windows = $windows; webviews = $webviews; looks = $looks; uninstaller = $uninstallerSeen
+      return @{ code = $code; windows = $windows; webviews = $webviews; looks = $looks; uninstaller = $uninstallerSeen; wizard = $wizard
         said = "code $code after $($t.ElapsedMilliseconds) ms"; seen = "windows in $windows and WebView2 in $webviews of $looks looks" }
     }
     # The installed app folder's files that aren't -App's, byte for byte, and any it has besides.
@@ -589,6 +614,31 @@ public static class Dialogs {
       try {
         if (Test-Path -LiteralPath $uninstaller) { [void](Run-Waited $uninstaller '/S' 'the uninstall after the by-hand phase'); [void](Wait-For 'that uninstall' { Uninstall-Done }); Note 'the by-hand phase left it installed: uninstalled with /S' }
       } catch { Expect 'by_hand.reset' $false (Error-Line $_) }
+      $installed = Test-Path -LiteralPath $installDir
+    }
+
+    # ---------- quoted: a /P inside a quoted argument, which the setup sees and the NSIS setup inside
+    # wouldn't count. It's still passive, with a /P of its own: never a wizard page, over the last
+    # release or over itself, and no /R given, so the app isn't opened. In its own try, as by hand is.
+    try {
+      $code = Run-Waited $OldSetup '/S' 'the old install, for the quoted lines'
+      Expect 'quoted.old_exit' ($code -eq 0) "code $code"
+      foreach ($case in @(@{ name = 'over_old'; line = '/ARGS "C:/Pictures"' }, @{ name = 'over_itself'; line = '/ARGS "example /P"' })) {
+        $started = [DateTime]::UtcNow
+        $ran = Run-Watched $case.line "the setup with $($case.line)" 180
+        Expect "quoted.$($case.name)_exit" ($ran.code -eq 0) "$($case.line): $($ran.said)"
+        Expect "quoted.$($case.name)_no_wizard" (-not $ran.wizard) "$($case.line): $(if ($ran.wizard) { "stopped: $($ran.wizard)" } else { "nothing waited for a click; $($ran.seen)" })"
+        Expect "quoted.$($case.name)_installed" ((Test-Path -LiteralPath $installedExe) -and (Hash-Of $installedExe) -eq (Hash-Of $Exe) -and [FileTimes]::Changed($installedExe) -gt $started) 'this build, written by this run'
+        Expect "quoted.$($case.name)_not_opened" (-not (Wait-For 'the app to open (it shouldn''t)' { @(Get-CimInstance Win32_Process | Where-Object { Under $_.ExecutablePath $installDir }).Count -gt 0 } 5)) 'no /R given: the app stays closed'
+      }
+    } catch {
+      Expect 'quoted.error' $false (Error-Line $_)
+    } finally {
+      try {
+        if ($script:setupProc -and -not $script:setupProc.HasExited) { Stop-Tree $script:setupProc.Id; Note 'the setup was stopped by its PIDs' }
+        foreach ($q in @(Get-CimInstance Win32_Process | Where-Object { Under $_.ExecutablePath $installDir })) { Stop-Process -Id $q.ProcessId -Force; Note 'a process in the program folder was stopped by its PID' }
+        if (Test-Path -LiteralPath $uninstaller) { [void](Run-Waited $uninstaller '/S' 'the uninstall after the quoted lines'); [void](Wait-For 'that uninstall' { Uninstall-Done }) }
+      } catch { Expect 'quoted.reset' $false (Error-Line $_) }
       $installed = Test-Path -LiteralPath $installDir
     }
 

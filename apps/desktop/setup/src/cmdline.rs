@@ -7,8 +7,8 @@
 pub struct Args {
     /// `/S`: no window at all, as NSIS takes it.
     pub silent: bool,
-    /// `/P`, as the setup inside takes it: its own progress window and no questions. This setup then
-    /// shows nothing of its own and passes it on as written.
+    /// `/P`, or anything this setup can't tell from it: the setup inside's own progress window and no
+    /// questions. This setup then shows nothing of its own and runs the setup inside with `/P` of its own.
     pub passive: bool,
     /// `/D=`: the install folder, everything after it to the end of the line, as NSIS takes it.
     pub dir: Option<String>,
@@ -16,8 +16,34 @@ pub struct Args {
     pub rest: String,
     /// `--check <file>`: load the window's page, write what it found to the file, install nothing.
     pub check: Option<String>,
-    /// `--check` with anything else on the line, or without its one file: refused, nothing runs.
+    /// `--check` with anything else on the line, or without its one absolute file: refused, nothing runs.
     pub refused: bool,
+}
+
+/// How the setup inside runs. Each way gives it a switch of its own, `/S` or `/P`, ahead of the user's,
+/// so it never decides from the user's words alone and never shows its wizard: a `/P` this setup
+/// found inside a quoted argument, which the setup inside wouldn't count, still makes it passive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Inner {
+    /// `/S`: nothing on screen.
+    Silent,
+    /// `/P`: its own progress window, no questions. `/R`, to open the app after, only if the user gave it.
+    Passive,
+    /// Under this setup's window: `/S /R`, silent, and the app opened after.
+    Shown,
+    /// Without WebView2: `/P /R`, its progress window instead of this setup's, and the app opened after.
+    Fallback,
+}
+
+impl Inner {
+    pub fn own(self) -> &'static [&'static str] {
+        match self {
+            Inner::Silent => &["/S"],
+            Inner::Passive => &["/P"],
+            Inner::Shown => &["/S", "/R"],
+            Inner::Fallback => &["/P", "/R"],
+        }
+    }
 }
 
 /// The command line after the program's own name, skipped as NSIS skips it: up to the closing quote if
@@ -44,26 +70,55 @@ pub fn parse(args: &str) -> Args {
     parse_after(Some(' '), args)
 }
 
-/// `--check` and its one file, or None if the line isn't `--check`'s. A file with spaces is quoted;
-/// anything after the file refuses it all.
+/// Space or tab: what `--check`'s line is split on. (NSIS splits its own switches on spaces only, so
+/// a tab can't hide a switch from it; it can't hide `--check` from this setup either.)
+fn ws(c: char) -> bool {
+    c == ' ' || c == '\t'
+}
+
+/// Whether `--check` is on the line at all: unquoted, after the start, a space or a tab, and before the
+/// end, a space or a tab. A line with it is `--check`'s, or refused.
+fn has_check(args: &str) -> bool {
+    let b = args.as_bytes();
+    args.match_indices("--check").any(|(i, _)| {
+        let before = i == 0 || b[i - 1] == b' ' || b[i - 1] == b'\t';
+        let after = b.get(i + 7).is_none_or(|&c| c == b' ' || c == b'\t');
+        before && after
+    })
+}
+
+/// A full path to the report: a drive's (`C:\` or `C:/`) or a share's (`\\server\share`), never one
+/// that starts with `/`, which reads as a switch, and nothing relative to wherever the setup was started.
+fn absolute(file: &str) -> bool {
+    let b = file.as_bytes();
+    let drive = b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/');
+    let share = b.len() >= 3 && b[0] == b'\\' && b[1] == b'\\' && b[2] != b'?' && b[2] != b'.' && b[2] != b'\\';
+    (drive || share) && !file.chars().any(|c| c.is_control() || c == '"')
+}
+
+/// `--check <file>` as the whole line: `--check`, space or tab, one absolute file (quoted if it has
+/// spaces), and nothing else. None if `--check` isn't on the line; Err if it is, any other way.
 fn check_line(args: &str) -> Option<Result<String, ()>> {
-    let t = args.trim_matches(' ');
-    let after = t.strip_prefix("--check")?;
-    if !(after.is_empty() || after.starts_with(' ')) {
+    if !has_check(args) {
         return None;
     }
-    let after = after.trim_start_matches(' ');
+    let t = args.trim_matches(ws);
+    let Some(after) = t.strip_prefix("--check") else { return Some(Err(())) };
+    if !after.starts_with(ws) {
+        return Some(Err(()));
+    }
+    let after = after.trim_start_matches(ws);
     let (file, left) = match after.strip_prefix('"') {
         Some(q) => match q.find('"') {
             Some(j) => (&q[..j], &q[j + 1..]),
             None => return Some(Err(())),
         },
-        None => match after.find(' ') {
+        None => match after.find(ws) {
             Some(j) => (&after[..j], &after[j..]),
             None => (after, ""),
         },
     };
-    if file.is_empty() || file.contains('"') || !left.trim_matches(' ').is_empty() {
+    if !absolute(file) || !left.trim_matches(ws).is_empty() {
         return Some(Err(()));
     }
     Some(Ok(file.to_string()))
@@ -80,7 +135,8 @@ fn passive_in(rest: &str) -> bool {
 /// to a space or the end; `/S` is silent only as a capital S on its own; `/D=` counts only after a
 /// space, is always the last switch, and takes the rest of the line, spaces and all, with no quotes.
 /// A quoted switch isn't one. A `/D=...` straight after a quoted name isn't one either, and isn't
-/// passed on, where a space would make it one. `--check <file>`, as the whole line, is this setup's own.
+/// passed on, where a space would make it one. `--check <file>`, as the whole line, is this setup's own,
+/// and `--check` anywhere else on it refuses the line, even inside what NSIS would take as the folder.
 fn parse_after(before: Option<char>, args: &str) -> Args {
     match check_line(args) {
         Some(Ok(file)) => return Args { check: Some(file), ..Args::default() },
@@ -110,9 +166,6 @@ fn parse_after(before: Option<char>, args: &str) -> Args {
             seek = b'"';
         }
         let end_of_arg = |at: usize| at >= b.len() || b[at] == b' ';
-        if seek == b' ' && b[i..].starts_with(b"--check") && end_of_arg(i + 7) {
-            out.refused = true;
-        }
         if i < b.len() && b[i] == b'/' {
             let name = i + 1;
             if name < b.len() && b[name] == b'S' && end_of_arg(name + 1) {
@@ -137,19 +190,16 @@ fn parse_after(before: Option<char>, args: &str) -> Args {
             i += 1;
         }
     }
-    if out.refused {
-        return Args { refused: true, ..Args::default() };
-    }
     out.rest = args[from.min(cut)..cut].trim_matches(' ').to_string();
     out.passive = passive_in(&out.rest);
     out
 }
 
-/// The command line the setup inside runs with: its own path, quoted, then this setup's switches,
-/// then the user's, then `/D=` last, as NSIS needs it.
-pub fn inner_line(exe: &str, own: &[&str], args: &Args) -> String {
+/// The command line the setup inside runs with: its own path, quoted, then this setup's switch for the
+/// way it runs, then the user's, then `/D=` last, as NSIS needs it.
+pub fn inner_line(exe: &str, how: Inner, args: &Args) -> String {
     let mut line = format!("\"{exe}\"");
-    for s in own {
+    for s in how.own() {
         line.push(' ');
         line.push_str(s);
     }
@@ -259,6 +309,9 @@ mod tests {
     fn check_is_the_whole_line() {
         assert_eq!(parse(r#"--check "C:\out dir\check.txt""#).check.as_deref(), Some(r"C:\out dir\check.txt"));
         assert_eq!(parse(r"--check C:\o\c.txt").check.as_deref(), Some(r"C:\o\c.txt"));
+        assert_eq!(parse(r"--check C:/o/c.txt").check.as_deref(), Some(r"C:/o/c.txt"));
+        assert_eq!(parse(r"--check \\server\share\c.txt").check.as_deref(), Some(r"\\server\share\c.txt"));
+        assert_eq!(parse("\t--check\tC:\\o\\c.txt\t").check.as_deref(), Some(r"C:\o\c.txt"), "tabs are spaces here");
         assert_eq!(parse_line(r#""setup.exe" --check "C:\o\c.txt" "#).check.as_deref(), Some(r"C:\o\c.txt"));
     }
 
@@ -267,17 +320,29 @@ mod tests {
         for line in [
             r"--check C:\o\c.txt /S",
             r#"--check "C:\o\c.txt" /S"#,
+            "--check\tC:\\o\\c.txt /S",
+            "--check\treport.json /S",
+            "\t--check C:\\o\\c.txt /S",
             r"--check C:\out dir\c.txt",
             r"--check",
             r#"--check """#,
             r#"--check "C:\o\c.txt"#,
             r"/S --check C:\o\c.txt",
+            "/S\t--check C:\\o\\c.txt",
+            r"--check /S",
+            r"--check /S C:\o\c.txt",
+            r"--check report.json",
+            r"--check .\report.json",
+            r"--check \report.json",
+            r"--check C:report.json",
+            r"--check \\?\C:\o\c.txt",
+            r"--check \\.\pipe\x",
+            r"/S /D=C:\x --check",
         ] {
             let a = parse(line);
             assert!(a.refused, "{line}");
-            assert!(!a.silent && a.check.is_none() && a.dir.is_none(), "{line}");
+            assert!(!a.silent && !a.passive && a.check.is_none() && a.dir.is_none() && a.rest.is_empty(), "{line}");
         }
-        assert_eq!(parse(r"/S /D=C:\x --check").dir.as_deref(), Some(r"C:\x --check"), "inside the folder, it's the folder's");
         assert!(!parse(r"/S --checked").refused, "only --check itself");
         assert!(!parse(r#"/S "--check""#).refused, "a quoted argument isn't one");
     }
@@ -285,10 +350,45 @@ mod tests {
     #[test]
     fn the_inner_line_keeps_d_last() {
         let a = parse(r"/NS /D=C:\a b");
-        assert_eq!(inner_line(r"C:\t\setup.exe", &["/S", "/R"], &a), r#""C:\t\setup.exe" /S /R /NS /D=C:\a b"#);
+        assert_eq!(inner_line(r"C:\t\setup.exe", Inner::Shown, &a), r#""C:\t\setup.exe" /S /R /NS /D=C:\a b"#);
         let a = parse("");
-        assert_eq!(inner_line(r"C:\t\setup.exe", &["/S"], &a), r#""C:\t\setup.exe" /S"#);
+        assert_eq!(inner_line(r"C:\t\setup.exe", Inner::Silent, &a), r#""C:\t\setup.exe" /S"#);
         let a = parse("/S");
-        assert_eq!(inner_line(r"C:\t\setup.exe", &[], &a), r#""C:\t\setup.exe" /S"#);
+        assert_eq!(inner_line(r"C:\t\setup.exe", Inner::Silent, &a), r#""C:\t\setup.exe" /S /S"#);
+    }
+
+    /// The setup inside reads `/P` and `/S` as NSIS's GetOptions and its own parser do: unquoted, after a
+    /// space. Its line always has one of them, unquoted, straight after its name, whatever the user's says.
+    #[test]
+    fn the_setup_inside_always_gets_its_own_s_or_p() {
+        for (line, how, want) in [
+            (r#"/ARGS "C:/Pictures""#, Inner::Passive, "/P"),
+            (r#"/ARGS "example /P""#, Inner::Passive, "/P"),
+            (r#""/P""#, Inner::Passive, "/P"),
+            ("/p", Inner::Passive, "/P"),
+            ("/P /R", Inner::Passive, "/P"),
+            ("/S", Inner::Silent, "/S"),
+            (r#""/S" /S"#, Inner::Silent, "/S"),
+            ("", Inner::Shown, "/S /R"),
+            (r"/D=C:\x", Inner::Fallback, "/P /R"),
+        ] {
+            let a = parse(line);
+            assert!(!a.refused, "{line}");
+            let got = inner_line(r"C:\t\setup.exe", how, &a);
+            assert!(got.starts_with(&format!("\"C:\\t\\setup.exe\" {want}")), "{line}: {got}");
+        }
+        // Passive passes /R on only when the user gave it.
+        assert!(!inner_line("x", Inner::Passive, &parse(r#"/ARGS "C:/Pictures""#)).contains("/R"));
+        assert!(inner_line("x", Inner::Passive, &parse("/P /R")).ends_with("/P /P /R"));
+    }
+
+    /// Which way main sends a line, as it decides it: /S silent; any /P this setup can see, passive;
+    /// else the window. A quoted /P the setup inside wouldn't count is still passive, with /P given.
+    #[test]
+    fn quoted_p_is_passive_and_says_so() {
+        for line in [r#"/ARGS "C:/Pictures""#, r#"/ARGS "example /P""#] {
+            let a = parse(line);
+            assert!(a.passive && !a.silent, "{line}");
+        }
     }
 }

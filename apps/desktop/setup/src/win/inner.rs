@@ -3,14 +3,13 @@
 //! copy, with its own Temp in that folder, and taken away again.
 use super::folder;
 use crate::{built, cmdline, outcome, payload};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
 
 const FILE_SHARE_READ: u32 = 0x1;
 const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
@@ -105,50 +104,7 @@ impl Workdir {
 impl Drop for Workdir {
     fn drop(&mut self) {
         self.held = None;
-        // WebView2 and an antivirus scan can hold files a moment after they're done with.
-        for _ in 0..40 {
-            if fs::remove_dir_all(&self.dir).is_ok() || !self.dir.exists() {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(250));
-        }
-        // Still there: what's left goes at the next restart, if Windows lets this user ask, and it's
-        // written down either way.
-        let mut left = Vec::new();
-        leftovers(&self.dir, &mut left);
-        left.push(self.dir.clone());
-        let scheduled = left.iter().filter(|p| folder::remove_at_restart(p)).count();
-        log(&format!(
-            "couldn't remove {} ({} item(s) left); {} of them set to go at the next restart{}",
-            self.dir.display(),
-            left.len(),
-            scheduled,
-            if scheduled < left.len() { ": Windows lets only an administrator ask for that, so delete the rest by hand" } else { "" }
-        ));
-    }
-}
-
-/// Everything under `dir`, files before the folders they're in, deepest first, not following links.
-fn leftovers(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else { return };
-    for e in entries.flatten() {
-        let p = e.path();
-        match e.file_type() {
-            Ok(t) if t.is_dir() => {
-                leftovers(&p, out);
-                out.push(p);
-            }
-            _ => out.push(p),
-        }
-    }
-}
-
-/// One line in %TEMP%\desktop-buddies-setup.log, for what the setup couldn't do quietly. The log is
-/// opened as itself, never through a link of the same name.
-fn log(line: &str) {
-    let path = std::env::temp_dir().join("desktop-buddies-setup.log");
-    if let Ok(mut f) = OpenOptions::new().append(true).create(true).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(path) {
-        let _ = writeln!(f, "{} {line}", super::system::now());
+        folder::take_away(&self.dir);
     }
 }
 
@@ -164,9 +120,10 @@ pub struct Placed {
 }
 
 impl Placed {
-    /// Runs it with this setup's own switches and the user's, waits, and returns its exit code.
-    pub fn run(&self, own: &[&str], args: &cmdline::Args) -> Result<u32, u32> {
-        let line = cmdline::inner_line(&self.exe.display().to_string(), own, args);
+    /// Runs it with this setup's own switch for the way it runs and the user's, waits, and returns its
+    /// exit code.
+    pub fn run(&self, how: cmdline::Inner, args: &cmdline::Args) -> Result<u32, u32> {
+        let line = cmdline::inner_line(&self.exe.display().to_string(), how, args);
         // Command quotes the program itself; the rest goes on exactly as cmdline::inner_line wrote it.
         let rest = line.strip_prefix(&format!("\"{}\"", self.exe.display())).unwrap_or("").trim_start();
         let mut cmd = Command::new(&self.exe);
@@ -197,9 +154,9 @@ fn random() -> u64 {
 }
 
 /// /S, /P, or a setup with no window of its own: check, place, run, clean up, and the setup's exit code.
-/// With `ask`, right before it runs: if Desktop Buddies is running from that folder, ask, and No is
-/// Cancelled.
-pub fn run_plain(own: &[&str], args: &cmdline::Args, ask: Option<(&Path, &dyn Fn() -> bool)>) -> u32 {
+/// With `ask`, right before it runs: if Desktop Buddies is open anywhere the setup inside could close
+/// it, as the registry says now, ask, and No is Cancelled.
+pub fn run_plain(how: cmdline::Inner, args: &cmdline::Args, ask: Option<&dyn Fn() -> bool>) -> u32 {
     let setup = match read() {
         Ok(s) => s,
         Err(code) => return code,
@@ -209,8 +166,8 @@ pub fn run_plain(own: &[&str], args: &cmdline::Args, ask: Option<(&Path, &dyn Fn
         Err(code) => return code,
     };
     let result = work.place(&setup).and_then(|placed| match ask {
-        Some((dir, yes)) if super::system::running(&dir.join(super::system::EXE)) && !yes() => Err(outcome::CANCELLED),
-        _ => placed.run(own, args),
+        Some(yes) if super::system::app_open(&super::system::app_dirs(args.dir.as_deref())) && !yes() => Err(outcome::CANCELLED),
+        _ => placed.run(how, args),
     });
     drop(work);
     result.unwrap_or_else(|code| code)

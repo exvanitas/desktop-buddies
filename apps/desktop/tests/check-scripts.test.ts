@@ -477,7 +477,8 @@ test('installer-check.ps1: the cleanup touches only what this run made, and only
 
 test('installer-check.ps1: every check it promises is made, and none passes by being skipped', () => {
   const ps = body(read('installer-check.ps1'));
-  for (const name of ['check.exit', 'check.page', 'check.art', 'check.payload', 'check.alone', 'window.installed',
+  for (const name of ['check.exit', 'check.page', 'check.art', 'check.payload', 'check.alone', 'check.tab', 'check.absolute', 'window.installed',
+    'quoted.old_exit',
     'asked.app_open', 'asked.not_now_shown', 'asked.not_now_exit', 'asked.not_now_kept', 'asked.update_shown', 'asked.update_exit', 'asked.update_closed',
     'asked.update_installed', 'asked.update_opened', 'asked.app_stopped', 'asked.run_value_kept',
     'by_hand.box_words', 'by_hand.box_ticked', 'by_hand.uninstalled', 'by_hand.files_gone', 'by_hand.data_kept',
@@ -543,6 +544,23 @@ test('installer-check.ps1: by hand, with the box ticked, the uninstaller keeps t
   assert.match(read('installer-check.ps1'), /public static bool Command\(IntPtr top, IntPtr button\) \{ return PostMessageW\(top, 0x0111, \(IntPtr\)GetDlgCtrlID\(button\), button\); \}/);
   assert.match(ps, /\$beforeHand = Snapshot \$userData/);
   assert.match(ps, /Expect 'by_hand\.data_kept' \(\(Snapshot \$userData\) -eq \$beforeHand\)/);
+});
+
+test('installer-check.ps1: a /P inside a quoted argument still runs passively, with no wizard page, over the last release and over itself', () => {
+  const ps = body(read('installer-check.ps1'));
+  /* the two lines the round 2 reviews named, each with its own four checks */
+  assert.ok(ps.includes(`@(@{ name = 'over_old'; line = '/ARGS "C:/Pictures"' }, @{ name = 'over_itself'; line = '/ARGS "example /P"' })`));
+  for (const what of ['exit', 'no_wizard', 'installed', 'not_opened']) assert.ok(ps.includes(`Expect "quoted.$($case.name)_${what}"`), what);
+  assert.match(ps, /\$ran = Run-Watched \$case\.line "the setup with \$\(\$case\.line\)" 180/);
+  assert.match(ps, /Expect "quoted\.\$\(\$case\.name\)_no_wizard" \(-not \$ran\.wizard\)/);
+  /* a dialog of the setup's process tree with its wizard button enabled for 5 s is a page waiting for a click: stopped by PID and said */
+  assert.match(ps, /if \(\$next -ne \[IntPtr\]::Zero -and \[Dialogs\]::Enabled\(\$next\)\)/);
+  assert.match(ps, /elseif \(\$waiting\.Elapsed\.TotalSeconds -gt 5\) \{ \$wizard = \$dialog; Stop-Tree \$script:setupProc\.Id; break \}/);
+  assert.match(ps, /foreach \(\$id in \(Tree \$procs \$root\)\) \{ Stop-Process -Id \$id -Force/);
+  /* in its own try, between by hand and the fallback, and it leaves nothing installed */
+  const quoted = ps.indexOf("$code = Run-Waited $OldSetup '/S' 'the old install, for the quoted lines'");
+  assert.ok(quoted > ps.indexOf("Expect 'by_hand.error'") && quoted < ps.indexOf("$code = Run-Waited $OldSetup '/S' 'the old install, again'"));
+  assert.match(ps.slice(quoted), /^[\s\S]*?\} catch \{\n\s*Expect 'quoted\.error' \$false \(Error-Line \$_\)\n\s*\} finally \{[\s\S]*?Run-Waited \$uninstaller '\/S' 'the uninstall after the quoted lines'/);
 });
 
 test('installer-check.ps1: by hand and the fallback each say their own failure, and the run goes on', () => {

@@ -361,6 +361,54 @@ def check_script(nsi, hooks):
     return out
 
 
+def expanded(nsi, root):
+    """installer.nsi as makensis's own preprocessor leaves it, run as the bundler runs makensis (the
+    toolset's makensis.exe, in the script's folder, UTF-8, no NSISDIR): includes read in, !if and
+    !ifmacrodef worked out, macros put in place, defines filled in. /SAFEPPO runs no !system or
+    !execute. Returns (text, None), or (None, what went wrong)."""
+    exe = root / "makensis.exe"
+    env = {k: v for k, v in os.environ.items() if k.upper() not in ("NSISDIR", "NSISCONFDIR")}
+    try:
+        r = subprocess.run([str(exe), "-INPUTCHARSET", "UTF8", "-OUTPUTCHARSET", "UTF8", "-SAFEPPO", nsi.name],
+                           cwd=nsi.parent, env=env, capture_output=True, timeout=300)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return None, f"couldn't run {exe}: {e}"
+    if r.returncode != 0:
+        return None, f"makensis -SAFEPPO failed ({r.returncode}): {r.stderr.decode('utf-8', 'replace').strip()[-300:]}"
+    return r.stdout.decode("utf-8", "replace"), None
+
+
+# What writes a variable named as its first argument, and SendMessage, which writes its last.
+WRITES = re.compile(r"^(StrCpy|IntOp|IntFmt|Pop|Exch|ReadRegStr|ReadRegDWORD|ReadINIStr|ReadEnvStr|ExpandEnvStrings|FileRead\w*|GetDlgItem)\s+[`\"']?\$DeleteAppDataCheckboxState\b", re.I)
+SENDS = re.compile(r"^SendMessage\b.*\s[`\"']?\$DeleteAppDataCheckboxState[`\"']?$", re.I)
+CLEARS = "StrCpy $DeleteAppDataCheckboxState 0"
+
+
+def check_expanded(text):
+    """What's wrong with the uninstall section as makensis will build it: the hook's own line, clearing
+    the box, must be there, inside Section Uninstall, before the box is read and before anything that
+    deletes app data, and nothing may set the box again after it. This is the script as compiled, so a
+    hooks.nsh included too late for !ifmacrodef, or a hook moved or dropped, shows here as it would run."""
+    section = uninstall_section(text)
+    if section is None:
+        return ["the expanded script has no one Section Uninstall"]
+    box = [i for i, line in enumerate(section) if "$DeleteAppDataCheckboxState" in line]
+    if not box or section[box[0]] != CLEARS:
+        return [f"its uninstall section, expanded, doesn't clear the box first: {section[box[0]] if box else 'the box is never there'}"]
+    at = box[0]
+    out = []
+    deletes = re.compile(r"^(RMDir|Delete)\b.*\$(APPDATA|LOCALAPPDATA)\b", re.I)
+    early = next((line for line in section[:at] if deletes.search(line)), None)
+    if early:
+        out.append(f"its uninstall section, expanded, deletes app data before the box is cleared: {early}")
+    if len(box) < 2:
+        out.append("its uninstall section, expanded, never reads the box after clearing it: the template has changed, look again")
+    again = next((line for line in section[at + 1:] if WRITES.search(line) or SENDS.search(line)), None)
+    if again:
+        out.append(f"its uninstall section, expanded, sets the box again after clearing it: {again}")
+    return out
+
+
 def pe_parts(exe):
     """A 64-bit PE's imports, delay-loaded imports and DependentLoadFlags, as Windows reads them."""
     def u(fmt, at):
@@ -580,6 +628,9 @@ def main():
     try:
         setup, nsi = build(o, stage, want[EXE_NAME], stage_files(want, stage))
         problems = check_script(nsi, HOOKS)
+        if not problems:
+            text, failed = expanded(nsi, nsis_root(o))
+            problems = [failed] if failed else check_expanded(text)
         if problems:
             stop(f"the bundler's script for this build won't keep the buddies: {'; '.join(problems)}")
         # One read: these bytes are checked, and these bytes ship.

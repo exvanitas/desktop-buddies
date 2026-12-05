@@ -1,5 +1,6 @@
 //! Folders and files by handle: a folder only this user can open, held so it can't be renamed or taken
-//! away, the path Windows resolves for an open file, a file's identity, and removal at the next restart.
+//! away, the path Windows resolves for an open file, a file's identity, and a folder taken away again,
+//! at the next restart if it must be, and written down if it can't be.
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
@@ -9,8 +10,9 @@ use windows::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1, SE_FILE_OBJECT,
 };
 use windows::Win32::Security::{
-    EqualSid, GetSecurityDescriptorControl, GetTokenInformation, TokenUser, DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
-    PSID, SECURITY_ATTRIBUTES, SE_DACL_PROTECTED, TOKEN_QUERY, TOKEN_USER,
+    AclSizeInformation, CreateWellKnownSid, EqualSid, GetAce, GetAclInformation, GetSecurityDescriptorControl, GetTokenInformation, TokenUser, WinLocalSystemSid,
+    ACCESS_ALLOWED_ACE, ACL, ACL_SIZE_INFORMATION, DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES,
+    SE_DACL_PROTECTED, TOKEN_QUERY, TOKEN_USER,
 };
 use windows::Win32::Storage::FileSystem::{
     CreateDirectoryW, CreateFileW, FileIdInfo, GetFileInformationByHandle, GetFileInformationByHandleEx, GetFinalPathNameByHandleW, MoveFileExW,
@@ -79,7 +81,9 @@ pub struct Held {
 
 /// Makes `path` new, owned by this user, with only this user (and Windows itself, SYSTEM) let in, and
 /// nothing taken from the folder it's in. Then opens it, not following a link, and checks that what it
-/// opened is that folder: a folder, not a link, owned by this user, with its entries its own.
+/// opened is that folder: a folder, not a link, owned by this user, with exactly the two entries it was
+/// made with. If it was made but fails that (a drive that can't keep the entries, say, or a path that
+/// no longer leads to it), it's taken away again, or written down if it can't be.
 pub fn make_private(path: &Path) -> Made {
     let Some(user) = User::of_this_process() else { return Made::Failed };
     let Some(sid) = user.sid_string() else { return Made::Failed };
@@ -101,12 +105,16 @@ pub fn make_private(path: &Path) -> Made {
     }
     match hold(path, &user) {
         Some(h) => Made::Held(h),
-        None => Made::Failed,
+        None => {
+            take_away(path);
+            Made::Failed
+        }
     }
 }
 
 /// Opens a folder this run made, without letting anyone rename or remove it while it's open, and
-/// checks it's the one: a real folder, owned by `user`, its entries protected from its parent's.
+/// checks it's the one: a real folder, owned by `user`, its entries protected from its parent's and
+/// exactly the two it was made with.
 fn hold(path: &Path, user: &User) -> Option<Held> {
     let wide = wide_path(path);
     let h = unsafe {
@@ -129,8 +137,9 @@ fn hold(path: &Path, user: &User) -> Option<Held> {
     }
     unsafe {
         let mut owner = PSID::default();
+        let mut dacl: *mut ACL = std::ptr::null_mut();
         let mut sd = PSECURITY_DESCRIPTOR::default();
-        let got = GetSecurityInfo(raw(&handle), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, Some(&mut owner), None, None, None, Some(&mut sd));
+        let got = GetSecurityInfo(raw(&handle), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, Some(&mut owner), None, Some(&mut dacl), None, Some(&mut sd));
         if got.is_err() {
             return None;
         }
@@ -138,7 +147,8 @@ fn hold(path: &Path, user: &User) -> Option<Held> {
         let mut revision = 0u32;
         let ours = EqualSid(owner, user.sid()).is_ok()
             && GetSecurityDescriptorControl(sd, &mut control, &mut revision).is_ok()
-            && control & SE_DACL_PROTECTED.0 != 0;
+            && control & SE_DACL_PROTECTED.0 != 0
+            && only_ours(dacl, user.sid());
         let _ = LocalFree(Some(HLOCAL(sd.0)));
         if !ours {
             return None;
@@ -146,6 +156,52 @@ fn hold(path: &Path, user: &User) -> Option<Held> {
     }
     let path = final_path(&handle)?;
     Some(Held { path, _handle: handle })
+}
+
+/// The entries `make_private` gave: two, each letting in one of this user and SYSTEM (once each) to
+/// everything (FILE_ALL_ACCESS), for this folder and all in it (OI|CI), set here rather than inherited.
+/// Anything else, a missing list (which lets everyone in) included, isn't the folder it made.
+unsafe fn only_ours(dacl: *const ACL, user: PSID) -> bool {
+    const ALLOWED: u8 = 0; // ACCESS_ALLOWED_ACE_TYPE
+    const OI_CI: u8 = 0x1 | 0x2; // OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE, and nothing else
+    const FILE_ALL_ACCESS: u32 = 0x001F_01FF;
+    if dacl.is_null() {
+        return false;
+    }
+    let mut system = [0u32; 17]; // SECURITY_MAX_SID_SIZE, 68 bytes, SID-aligned
+    let mut len = std::mem::size_of_val(&system) as u32;
+    let system = PSID(system.as_mut_ptr().cast());
+    unsafe {
+        if CreateWellKnownSid(WinLocalSystemSid, None, Some(system), &mut len).is_err() {
+            return false;
+        }
+        let mut size = ACL_SIZE_INFORMATION::default();
+        if GetAclInformation(dacl, (&mut size as *mut ACL_SIZE_INFORMATION).cast(), std::mem::size_of::<ACL_SIZE_INFORMATION>() as u32, AclSizeInformation).is_err()
+            || size.AceCount != 2
+        {
+            return false;
+        }
+        let (mut saw_user, mut saw_system) = (false, false);
+        for i in 0..2 {
+            let mut ace: *mut core::ffi::c_void = std::ptr::null_mut();
+            if GetAce(dacl, i, &mut ace).is_err() || ace.is_null() {
+                return false;
+            }
+            let a = &*(ace as *const ACCESS_ALLOWED_ACE);
+            if a.Header.AceType != ALLOWED || a.Header.AceFlags != OI_CI || a.Mask != FILE_ALL_ACCESS {
+                return false;
+            }
+            let sid = PSID(std::ptr::addr_of!(a.SidStart) as *mut core::ffi::c_void);
+            if !saw_user && EqualSid(sid, user).is_ok() {
+                saw_user = true;
+            } else if !saw_system && EqualSid(sid, system).is_ok() {
+                saw_system = true;
+            } else {
+                return false;
+            }
+        }
+        saw_user && saw_system
+    }
 }
 
 /// The path Windows resolves for an open file or folder, in its usual C:\ or \\server\ form.
@@ -196,8 +252,57 @@ pub fn file_id(path: &Path) -> Option<FileId> {
     ok.then_some(FileId { volume: info.VolumeSerialNumber, id: info.FileId.Identifier })
 }
 
+/// Takes a folder this run made away, with all in it, not following links. WebView2 and an antivirus
+/// scan can hold files a moment after they're done with, so it tries for ten seconds; what's left then
+/// is set to go at the next restart, if Windows lets this user ask, and written down either way.
+pub fn take_away(dir: &Path) {
+    for _ in 0..40 {
+        if std::fs::remove_dir_all(dir).is_ok() || std::fs::symlink_metadata(dir).is_err() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    let mut left = Vec::new();
+    leftovers(dir, &mut left);
+    left.push(dir.to_path_buf());
+    let scheduled = left.iter().filter(|p| remove_at_restart(p)).count();
+    log(&format!(
+        "couldn't remove {} ({} item(s) left); {} of them set to go at the next restart{}",
+        dir.display(),
+        left.len(),
+        scheduled,
+        if scheduled < left.len() { ": Windows lets only an administrator ask for that, so delete the rest by hand" } else { "" }
+    ));
+}
+
+/// Everything under `dir`, files before the folders they're in, deepest first, not following links.
+fn leftovers(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        let p = e.path();
+        match e.file_type() {
+            Ok(t) if t.is_dir() => {
+                leftovers(&p, out);
+                out.push(p);
+            }
+            _ => out.push(p),
+        }
+    }
+}
+
+/// One line in %TEMP%\desktop-buddies-setup.log, for what the setup couldn't do quietly. The log is
+/// opened as itself, never through a link of the same name.
+fn log(line: &str) {
+    use std::io::Write;
+    use std::os::windows::fs::OpenOptionsExt;
+    let path = std::env::temp_dir().join("desktop-buddies-setup.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0).open(path) {
+        let _ = writeln!(f, "{} {line}", super::system::now());
+    }
+}
+
 /// Asks Windows to delete `path` at the next restart. Windows lets only an administrator ask.
-pub fn remove_at_restart(path: &Path) -> bool {
+fn remove_at_restart(path: &Path) -> bool {
     let wide = wide_path(path);
     unsafe { MoveFileExW(PCWSTR(wide.as_ptr()), PCWSTR::null(), MOVEFILE_DELAY_UNTIL_REBOOT) }.is_ok()
 }

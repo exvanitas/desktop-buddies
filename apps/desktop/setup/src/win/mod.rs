@@ -5,7 +5,7 @@ mod inner;
 mod system;
 mod window;
 
-use crate::{built, cmdline, outcome, progress};
+use crate::{built, cmdline, outcome};
 use std::path::PathBuf;
 
 fn say(text: &str) {
@@ -48,11 +48,13 @@ pub fn main() -> u32 {
     }
     if args.silent || args.passive {
         // /S: nothing on screen at all. /P: the setup inside's own progress window, no questions. Either
-        // way it runs as winget and scripts have always run it, with their switches as they wrote them.
-        return inner::run_plain(&[], &args, None);
+        // way it runs as winget and scripts have always run it, with their switches as they wrote them,
+        // after its own /S or /P, so a switch it wouldn't count never leaves it to show its wizard.
+        let how = if args.silent { cmdline::Inner::Silent } else { cmdline::Inner::Passive };
+        return inner::run_plain(how, &args, None);
     }
     if let Some(file) = &args.check {
-        return match window::run(&args, window::Start::Check(PathBuf::from(file)), &PathBuf::new()) {
+        return match window::run(&args, window::Start::Check(PathBuf::from(file))) {
             window::Ended::Code(code) => code,
             window::Ended::Fallback => {
                 let _ = std::fs::write(file, "{\"ok\":false,\"why\":\"the window couldn't be made\"}\n");
@@ -61,14 +63,13 @@ pub fn main() -> u32 {
         };
     }
 
-    let dir = PathBuf::from(progress::install_dir(args.dir.as_deref(), system::last_install_dir().as_deref(), &system::local_app_data()));
-    let start = if system::running(&dir.join(system::EXE)) { window::Start::Ask } else { window::Start::Install };
-    let ended = if wry::webview_version().is_err() { window::Ended::Fallback } else { window::run(&args, start, &dir) };
+    let start = if system::app_open(&system::app_dirs(args.dir.as_deref())) { window::Start::Ask } else { window::Start::Install };
+    let ended = if wry::webview_version().is_err() { window::Ended::Fallback } else { window::run(&args, start) };
     match ended {
         // No WebView2, or no window: the setup inside's own progress window (/P), so none of its wizard's
         // pages, which offer to run an older version's uninstaller first. It fetches WebView2 if it's
         // missing, into this run's own Temp folder. /R opens the app after, as the window does.
-        window::Ended::Fallback => inner::run_plain(&["/P", "/R"], &args, Some((&dir, &ask_update))),
+        window::Ended::Fallback => inner::run_plain(cmdline::Inner::Fallback, &args, Some(&ask_update)),
         window::Ended::Code(code) => {
             if code == outcome::NO_TEMP {
                 say("The setup couldn't make its folder in your Temp folder, so nothing was installed.");
