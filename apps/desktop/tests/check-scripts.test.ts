@@ -534,12 +534,30 @@ test('installer-check.ps1: by hand, with the box ticked, the uninstaller keeps t
   const ps = body(read('installer-check.ps1'));
   const english = fs.readFileSync(new URL('../setup/English.nsh', import.meta.url), 'utf8');
   const words = /LangString deleteAppData \$\{LANG_ENGLISH\} "([^"]+)"/.exec(english)![1];
-  assert.ok(ps.includes(`Expect 'by_hand.box_words' ($box -and $box.Current.Name -eq '${words}')`), words);
+  assert.ok(ps.includes(`Expect 'by_hand.box_words' ($null -ne $box -and $words -eq '${words}')`), words);
   assert.match(ps, /\[void\]\(Run-Waited \$uninstaller '' 'the uninstaller as it starts'\)/);
-  assert.match(ps, /\$toggle\.Toggle\(\)\n\s*Expect 'by_hand\.box_ticked' \(\$toggle\.Current\.ToggleState -eq \[System\.Windows\.Automation\.ToggleState\]::On\)/);
-  assert.match(ps, /Find-Control \$null \$title 'Uninstall' \$button 10/);
+  /* it reruns itself from %TEMP%: its window is any new process's dialog titled as the uninstaller, not the started PID's */
+  assert.match(ps, /\[Dialogs\]::Tops\('#32770'\) \| Where-Object \{ \$unBefore -notcontains \[Dialogs\]::Pid\(\$_\) -and \[Dialogs\]::Text\(\$_\) -like "\*\$product\*Uninstall\*" \}/);
+  assert.match(ps, /\[Dialogs\]::Tick\(\$box\)\n\s*Expect 'by_hand\.box_ticked' \(\[Dialogs\]::Ticked\(\$box\)\)/);
+  assert.match(ps, /if \(-not \[Dialogs\]::Command\(\$unTop, \$next\)\) \{ throw 'Uninstall could not be pressed' \}/);
+  assert.match(read('installer-check.ps1'), /public static bool Command\(IntPtr top, IntPtr button\) \{ return PostMessageW\(top, 0x0111, \(IntPtr\)GetDlgCtrlID\(button\), button\); \}/);
   assert.match(ps, /\$beforeHand = Snapshot \$userData/);
   assert.match(ps, /Expect 'by_hand\.data_kept' \(\(Snapshot \$userData\) -eq \$beforeHand\)/);
+});
+
+test('installer-check.ps1: by hand and the fallback each say their own failure, and the run goes on', () => {
+  const ps = body(read('installer-check.ps1'));
+  const hand = ps.indexOf("$unBefore = @(Get-Process | ForEach-Object Id)");
+  const fallback = ps.indexOf("$code = Run-Waited $OldSetup '/S' 'the old install, again'");
+  const quiet = ps.indexOf("$beforeUninstall = Snapshot $userData");
+  assert.ok(hand > 0 && hand < fallback && fallback < quiet);
+  const handPart = ps.slice(hand, fallback), fallbackPart = ps.slice(fallback, quiet);
+  assert.match(ps.slice(0, hand), /\n\s*try \{\s*$/);
+  assert.match(ps.slice(0, fallback), /\n\s*try \{\n\s*\$installed = \$true\s*$/);
+  assert.match(handPart, /^[\s\S]*\} catch \{\n\s*Expect 'by_hand\.error' \$false \(Error-Line \$_\)\n\s*\} finally \{/);
+  /* left installed, it's uninstalled so the fallback starts where it would have */
+  assert.match(handPart, /if \(Test-Path -LiteralPath \$uninstaller\) \{ \[void\]\(Run-Waited \$uninstaller '\/S'/);
+  assert.match(fallbackPart, /^[\s\S]*\} catch \{\n\s*Expect 'fallback\.error' \$false \(Error-Line \$_\)/);
 });
 
 test('installer-check.ps1: without WebView2, over the last release, the setup runs the NSIS setup passively and keeps the buddies', () => {

@@ -18,8 +18,9 @@
 #     and its Temp folder goes
 #   asked: with Desktop Buddies open, the window asks first. Not now: code 1, nothing installed, the app
 #     still running. Update: the app closes, the setup installs, and the app opens again
-#   by hand: the uninstaller run from the program folder, its box ticked through UI Automation. Its
-#     words say the buddies are kept, and they are: every data file in %APPDATA%, by its hash
+#   by hand: the uninstaller run from the program folder (it reruns itself from %TEMP%), its box ticked
+#     with Win32 messages. Its words say the buddies are kept, and they are: every file in %APPDATA%
+#   by hand and fallback each report a failure of their own and let the next phase run
 #   fallback: the last release again, then the setup with WebView2 made unusable to it: no window of its
 #     own, the NSIS setup's progress window (/P) and no page of the old uninstaller's, the app opened
 #     after, the buddies kept, and Start with Windows kept when it's an upgrade
@@ -244,6 +245,48 @@ public static class FileTimes {
     } finally { CloseHandle(h); }
   }
 }
+// A classic dialog of another process, by plain Win32 messages, which Windows passes between
+// processes: its windows by title, their controls, a box's text and tick, and a button pressed as its
+// dialog hears a click (WM_COMMAND with the button's id), which needs no focus.
+public static class Dialogs {
+  delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr p, EnumProc f, IntPtr l);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr h);
+  [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr h);
+  [DllImport("user32.dll")] static extern int GetWindowLongW(IntPtr h, int i);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, System.Text.StringBuilder s, int n);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeoutW(IntPtr h, uint m, IntPtr w, System.Text.StringBuilder l, uint f, uint t, out IntPtr r);
+  [DllImport("user32.dll")] static extern IntPtr SendMessageTimeoutW(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint t, out IntPtr r);
+  [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr h, int id);
+  public static string Text(IntPtr h) { var b = new System.Text.StringBuilder(512); IntPtr r; SendMessageTimeoutW(h, 0x000D, (IntPtr)512, b, 2, 2000, out r); return b.ToString(); }
+  public static string ClassOf(IntPtr h) { var b = new System.Text.StringBuilder(256); GetClassNameW(h, b, 256); return b.ToString(); }
+  public static uint Pid(IntPtr h) { uint p; GetWindowThreadProcessId(h, out p); return p; }
+  public static bool Enabled(IntPtr h) { return IsWindowEnabled(h) && IsWindowVisible(h); }
+  public static int Id(IntPtr h) { return GetDlgCtrlID(h); }
+  // the wizard's own Next, Uninstall or Close: id 1 on the outer dialog, not on a page inside it
+  public static IntPtr Next(IntPtr top) { return GetDlgItem(top, 1); }
+  public static IntPtr[] Tops(string cls) {
+    var all = new List<IntPtr>();
+    EnumProc each = (h, l) => { if (IsWindowVisible(h) && ClassOf(h) == cls) all.Add(h); return true; };
+    EnumWindows(each, IntPtr.Zero); GC.KeepAlive(each);
+    return all.ToArray();
+  }
+  public static IntPtr[] Kids(IntPtr top) {
+    var all = new List<IntPtr>();
+    EnumProc each = (h, l) => { all.Add(h); return true; };
+    EnumChildWindows(top, each, IntPtr.Zero); GC.KeepAlive(each);
+    return all.ToArray();
+  }
+  // a check box: the Button class with BS_CHECKBOX or BS_AUTOCHECKBOX
+  public static bool IsBox(IntPtr h) { int t = GetWindowLongW(h, -16) & 0xF; return ClassOf(h) == "Button" && (t == 2 || t == 3) && IsWindowVisible(h); }
+  public static void Tick(IntPtr h) { IntPtr r; SendMessageTimeoutW(h, 0x00F1, (IntPtr)1, IntPtr.Zero, 2, 2000, out r); }
+  public static bool Ticked(IntPtr h) { IntPtr r; SendMessageTimeoutW(h, 0x00F0, IntPtr.Zero, IntPtr.Zero, 2, 2000, out r); return r == (IntPtr)1; }
+  public static bool Command(IntPtr top, IntPtr button) { return PostMessageW(top, 0x0111, (IntPtr)GetDlgCtrlID(button), button); }
+}
 "@
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
     $uia = [System.Windows.Automation.AutomationElement]
@@ -276,7 +319,6 @@ public static class FileTimes {
       return $true
     }
     $button = [System.Windows.Automation.ControlType]::Button
-    $checkBox = [System.Windows.Automation.ControlType]::CheckBox
     # The setup with no switches, not waited for: its window is pressed through UI Automation.
     function Start-Setup([hashtable]$envs = @{}) {
       $psi = New-Object System.Diagnostics.ProcessStartInfo
@@ -505,58 +547,89 @@ public static class FileTimes {
     Expect 'asked.app_stopped' (Wait-For 'its processes to go' { (Ours).Count -eq 0 } 15) "$((Ours).Count) left"
     Expect 'asked.run_value_kept' ((Run-Value) -eq $runValue) "Start with Windows: $(if ($null -eq (Run-Value)) { 'gone' } else { 'as it was' })"
 
-    # ---------- by hand: the uninstaller from the program folder, its box ticked, keeps the buddies
-    $beforeHand = Snapshot $userData
-    $unBefore = @(Get-Process | ForEach-Object Id)
-    [void](Run-Waited $uninstaller '' 'the uninstaller as it starts')
-    $title = "$product Uninstall"
-    $box = Find-Control $null $title $null $checkBox 30
-    Expect 'by_hand.box_words' ($box -and $box.Current.Name -eq 'Your buddies and settings are kept either way') "the box says '$(if ($box) { $box.Current.Name })'"
-    $toggle = $null
-    if (-not $box -or -not $box.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$toggle)) { throw 'the box could not be ticked' }
-    $toggle.Toggle()
-    Expect 'by_hand.box_ticked' ($toggle.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On)
-    if (-not (Press (Find-Control $null $title 'Uninstall' $button 10))) { throw 'Uninstall could not be pressed' }
-    $t = [Diagnostics.Stopwatch]::StartNew()
-    Expect 'by_hand.uninstalled' (Wait-For 'the uninstall' { Uninstall-Done } 60) "after $($t.ElapsedMilliseconds) ms"
-    $close = Find-Control $null $title 'Close' $button 30
-    if ($close) { [void](Press $close) }
-    [void](Wait-For 'the uninstaller to close' { -not @([OnScreen]::Titles() | Where-Object { $_ -eq $title }).Count } 15)
-    foreach ($q in @(Get-Process | Where-Object { $unBefore -notcontains $_.Id -and $_.MainWindowTitle -eq $title })) { Stop-Process -Id $q.Id -Force; Note 'the uninstaller was stopped by its PID' }
-    $installed = -not (Wait-For 'the program folder to go' { -not (Test-Path -LiteralPath $installDir) } 15)
-    Expect 'by_hand.files_gone' (-not $installed) "left: $(Plain (Files-In $installDir))"
-    Expect 'by_hand.data_kept' ((Snapshot $userData) -eq $beforeHand) "every file in %APPDATA%, by its hash, with the box ticked"
-
-    # ---------- the fallback: the last release again, then the setup with WebView2 made unusable to it
-    $installed = $true
-    $code = Run-Waited $OldSetup '/S' 'the old install, again'
-    Expect 'fallback.old_exit' ($code -eq 0) "code $code"
-    if ($null -eq (Run-Value)) { New-ItemProperty -LiteralPath $runKey -Name $product -Value $runValue -PropertyType String | Out-Null }
-    $beforeFallback = Snapshot $userData
-    $noWebView = Join-Path $work 'no-webview2'
-    New-Item -ItemType Directory -Force $noWebView | Out-Null
-    $temps = Setup-Temps
-    $started = [DateTime]::UtcNow
-    $ran = Run-Watched '' 'the setup without WebView2' 180 @{ WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = $noWebView }
-    Expect 'fallback.exit' ($ran.code -eq 0) "$($ran.said), $upgradeKind"
-    Expect 'fallback.no_webview' ($ran.webviews -eq 0 -and $ran.windows -gt 0) "$($ran.seen): the NSIS setup's own progress window, no WebView2"
-    Note "fallback: the setup inside $(if ($ran.uninstaller) { 'ran the installed version''s uninstaller first, passively' } else { 'ran no uninstaller' })"
-    Expect 'fallback.installed' ((Test-Path -LiteralPath $installedExe) -and (Hash-Of $installedExe) -eq (Hash-Of $Exe) -and [FileTimes]::Changed($installedExe) -gt $started -and (App-Differs $installedApp).Count -eq 0) 'this build, written by this run'
-    $arp = Get-ItemProperty -LiteralPath $arpKey -ErrorAction SilentlyContinue
-    Expect 'fallback.arp' ($arp -and $arp.DisplayVersion -eq $Version -and $arp.UninstallString -eq ('"' + $uninstaller + '" /P')) "Installed apps: '$($arp.DisplayVersion)', uninstall '$($arp.UninstallString)'"
-    Expect 'fallback.app_opened' (Wait-For 'the app to open' { @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $installedExe }).Count -gt 0 } 30) '/R: the installed exe, opened after'
-    Expect 'fallback.temp_gone' (Wait-For 'its Temp folder to go' { (New-Temps $temps).Count -eq 0 } 20) "left: $((New-Temps $temps) -join ', ')"
-    foreach ($q in @(Get-CimInstance Win32_Process | Where-Object { Under $_.ExecutablePath $installDir })) { Stop-Process -Id $q.ProcessId -Force; Note 'the app the fallback opened was stopped by its PID' }
-    Expect 'fallback.app_stopped' (Wait-For 'its processes to go' { (Ours).Count -eq 0 } 15) "$((Ours).Count) left"
-    Expect 'fallback.buddies_kept' ((Buddies (Snapshot $userData)) -eq (Buddies $beforeFallback) -and (Buddies $beforeFallback)) 'every file in %APPDATA%\library, by its hash'
-    if ([version]$OldVersion -lt [version]$Version) {
-      Expect 'fallback.run_value_kept' ((Run-Value) -eq $runValue) "Start with Windows: $(if ($null -eq (Run-Value)) { 'gone' } else { 'as it was' })"
-    } else {
-      # Tauri's passive install over the same version runs the installed uninstaller first, which takes
-      # Start with Windows away; an upgrade doesn't. Said, not failed, until the version moves on.
-      Note "fallback, the same version: Start with Windows $(if ($null -eq (Run-Value)) { 'gone, as Tauri''s passive reinstall uninstalls first' } else { 'as it was' })"
-      if ($null -eq (Run-Value)) { New-ItemProperty -LiteralPath $runKey -Name $product -Value $runValue -PropertyType String | Out-Null }
+    # ---------- by hand: the uninstaller from the program folder, its box ticked, keeps the buddies.
+    # It copies itself into %TEMP% and runs the copy, so its window is another process's: found by its
+    # title, and worked by Win32 messages. A failure here is said, and the fallback still runs after.
+    try {
+      $unBefore = @(Get-Process | ForEach-Object Id)
+      $beforeHand = Snapshot $userData
+      [void](Run-Waited $uninstaller '' 'the uninstaller as it starts')
+      # a dialog window of a process this phase started (the copy in %TEMP% included), titled as an uninstaller
+      $unTop = $null
+      [void](Wait-For 'the uninstaller''s window' { $script:unTop = @([Dialogs]::Tops('#32770') | Where-Object { $unBefore -notcontains [Dialogs]::Pid($_) -and [Dialogs]::Text($_) -like "*$product*Uninstall*" }) | Select-Object -First 1; $null -ne $script:unTop } 30)
+      if ($null -eq $unTop) { throw "no uninstaller window; on screen: $(@([OnScreen]::Titles()) -join ' | ')" }
+      $unPid = [Dialogs]::Pid($unTop)
+      $title = [Dialogs]::Text($unTop)
+      Note "the uninstaller's window: '$title', PID $unPid ($((Get-Process -Id $unPid -ErrorAction SilentlyContinue).Path))"
+      $box = $null
+      [void](Wait-For 'its box' { $script:box = @([Dialogs]::Kids($unTop) | Where-Object { [Dialogs]::IsBox($_) }) | Select-Object -First 1; $null -ne $script:box } 15)
+      $seen = @([Dialogs]::Kids($unTop) | ForEach-Object { "$([Dialogs]::ClassOf($_))#$([Dialogs]::Id($_))='$([Dialogs]::Text($_))'" }) -join ', '
+      $words = if ($null -ne $box) { [Dialogs]::Text($box) } else { '' }
+      Expect 'by_hand.box_words' ($null -ne $box -and $words -eq 'Your buddies and settings are kept either way') "the box says '$words'$(if ($null -eq $box) { "; its controls: $seen" })"
+      if ($null -eq $box) { throw 'the uninstaller has no box to tick' }
+      [Dialogs]::Tick($box)
+      Expect 'by_hand.box_ticked' ([Dialogs]::Ticked($box))
+      $next = [Dialogs]::Next($unTop)
+      if ($next -eq [IntPtr]::Zero -or ([Dialogs]::Text($next) -replace '&', '') -ne 'Uninstall') { throw "no Uninstall button; its controls: $seen" }
+      if (-not [Dialogs]::Command($unTop, $next)) { throw 'Uninstall could not be pressed' }
+      $t = [Diagnostics.Stopwatch]::StartNew()
+      Expect 'by_hand.uninstalled' (Wait-For 'the uninstall' { Uninstall-Done } 60) "after $($t.ElapsedMilliseconds) ms"
+      # its last page: Close, once it's enabled
+      if (Wait-For 'its Close button' { [Dialogs]::Enabled($next) -and ([Dialogs]::Text($next) -replace '&', '') -eq 'Close' } 30) { [void][Dialogs]::Command($unTop, $next) }
+      [void](Wait-For 'the uninstaller to close' { -not (Get-Process -Id $unPid -ErrorAction SilentlyContinue) } 15)
+      $installed = -not (Wait-For 'the program folder to go' { -not (Test-Path -LiteralPath $installDir) } 15)
+      Expect 'by_hand.files_gone' (-not $installed) "left: $(Plain (Files-In $installDir))"
+      Expect 'by_hand.data_kept' ((Snapshot $userData) -eq $beforeHand) "every file in %APPDATA%, by its hash, with the box ticked"
+    } catch {
+      Expect 'by_hand.error' $false (Error-Line $_)
+    } finally {
+      # its window, if it's still up, by its PID; then, if the app is still there, the quiet uninstall,
+      # so the fallback starts where it would have
+      foreach ($q in @(Get-Process | Where-Object { $unBefore -notcontains $_.Id -and $_.MainWindowTitle -like "*$product*Uninstall*" })) { Stop-Process -Id $q.Id -Force; Note 'the uninstaller was stopped by its PID' }
+      try {
+        if (Test-Path -LiteralPath $uninstaller) { [void](Run-Waited $uninstaller '/S' 'the uninstall after the by-hand phase'); [void](Wait-For 'that uninstall' { Uninstall-Done }); Note 'the by-hand phase left it installed: uninstalled with /S' }
+      } catch { Expect 'by_hand.reset' $false (Error-Line $_) }
+      $installed = Test-Path -LiteralPath $installDir
     }
+
+    # ---------- the fallback: the last release again, then the setup with WebView2 made unusable to it.
+    # In its own try, as by hand is.
+    try {
+      $installed = $true
+      $code = Run-Waited $OldSetup '/S' 'the old install, again'
+      Expect 'fallback.old_exit' ($code -eq 0) "code $code"
+      if ($null -eq (Run-Value)) { New-ItemProperty -LiteralPath $runKey -Name $product -Value $runValue -PropertyType String | Out-Null }
+      $beforeFallback = Snapshot $userData
+      $noWebView = Join-Path $work 'no-webview2'
+      New-Item -ItemType Directory -Force $noWebView | Out-Null
+      $temps = Setup-Temps
+      $started = [DateTime]::UtcNow
+      $ran = Run-Watched '' 'the setup without WebView2' 180 @{ WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = $noWebView }
+      Expect 'fallback.exit' ($ran.code -eq 0) "$($ran.said), $upgradeKind"
+      Expect 'fallback.no_webview' ($ran.webviews -eq 0 -and $ran.windows -gt 0) "$($ran.seen): the NSIS setup's own progress window, no WebView2"
+      Note "fallback: the setup inside $(if ($ran.uninstaller) { 'ran the installed version''s uninstaller first, passively' } else { 'ran no uninstaller' })"
+      Expect 'fallback.installed' ((Test-Path -LiteralPath $installedExe) -and (Hash-Of $installedExe) -eq (Hash-Of $Exe) -and [FileTimes]::Changed($installedExe) -gt $started -and (App-Differs $installedApp).Count -eq 0) 'this build, written by this run'
+      $arp = Get-ItemProperty -LiteralPath $arpKey -ErrorAction SilentlyContinue
+      Expect 'fallback.arp' ($arp -and $arp.DisplayVersion -eq $Version -and $arp.UninstallString -eq ('"' + $uninstaller + '" /P')) "Installed apps: '$($arp.DisplayVersion)', uninstall '$($arp.UninstallString)'"
+      Expect 'fallback.app_opened' (Wait-For 'the app to open' { @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $installedExe }).Count -gt 0 } 30) '/R: the installed exe, opened after'
+      Expect 'fallback.temp_gone' (Wait-For 'its Temp folder to go' { (New-Temps $temps).Count -eq 0 } 20) "left: $((New-Temps $temps) -join ', ')"
+      foreach ($q in @(Get-CimInstance Win32_Process | Where-Object { Under $_.ExecutablePath $installDir })) { Stop-Process -Id $q.ProcessId -Force; Note 'the app the fallback opened was stopped by its PID' }
+      Expect 'fallback.app_stopped' (Wait-For 'its processes to go' { (Ours).Count -eq 0 } 15) "$((Ours).Count) left"
+      Expect 'fallback.buddies_kept' ((Buddies (Snapshot $userData)) -eq (Buddies $beforeFallback) -and (Buddies $beforeFallback)) 'every file in %APPDATA%\library, by its hash'
+      if ([version]$OldVersion -lt [version]$Version) {
+        Expect 'fallback.run_value_kept' ((Run-Value) -eq $runValue) "Start with Windows: $(if ($null -eq (Run-Value)) { 'gone' } else { 'as it was' })"
+      } else {
+        # Tauri's passive install over the same version runs the installed uninstaller first, which takes
+        # Start with Windows away; an upgrade doesn't. Said, not failed, until the version moves on.
+        Note "fallback, the same version: Start with Windows $(if ($null -eq (Run-Value)) { 'gone, as Tauri''s passive reinstall uninstalls first' } else { 'as it was' })"
+        if ($null -eq (Run-Value)) { New-ItemProperty -LiteralPath $runKey -Name $product -Value $runValue -PropertyType String | Out-Null }
+      }
+    } catch {
+      Expect 'fallback.error' $false (Error-Line $_)
+      foreach ($q in @(Get-CimInstance Win32_Process | Where-Object { Under $_.ExecutablePath $installDir })) { Stop-Process -Id $q.ProcessId -Force; Note 'a process in the program folder was stopped by its PID' }
+      if ($script:setupProc -and -not $script:setupProc.HasExited) { Stop-Process -Id $script:setupProc.Id -Force; Note 'the setup was stopped by its PID' }
+    }
+    if (-not (Test-Path -LiteralPath $arpKey)) { throw 'nothing installed for the quiet uninstall to remove: see the phase before' }
     $beforeUninstall = Snapshot $userData
 
     # ---------- uninstall, as winget's silent uninstall runs it
