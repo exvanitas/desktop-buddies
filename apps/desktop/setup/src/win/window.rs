@@ -247,10 +247,13 @@ impl Without {
         if !self.claim.take() {
             return None;
         }
-        Some(match &self.check {
+        let code = match &self.check {
             Some(file) => check_failed(file, why, &self.payload_note),
             None => fallback(&self.work, self.setup.as_deref().map(Vec::as_slice), &self.args),
-        })
+        };
+        // Whoever ends the run takes the work folder away, the watchdog before its process::exit too.
+        self.work.close();
+        Some(code)
     }
 
     /// The window couldn't be made: end here, or, if the watchdog has started the fallback already,
@@ -271,7 +274,6 @@ impl Without {
         std::thread::spawn(move || {
             std::thread::sleep(READY_WITHIN);
             if let Some(code) = me.end("the page never said it was ready") {
-                me.work.close();
                 std::process::exit(code as i32);
             }
         });
@@ -342,10 +344,19 @@ pub fn run(args: &Args, start: Start) -> u32 {
             };
         }
     };
-    let setup = setup.ok().map(Arc::new);
-    let without = Without { claim: Arc::new(Claim(AtomicBool::new(false))), work: work.clone(), setup: setup.clone(), args: args.clone(), check: check_file.clone(), payload_note: payload_note.clone() };
+    let without = Without { claim: Arc::new(Claim(AtomicBool::new(false))), work, setup: setup.ok().map(Arc::new), args: args.clone(), check: check_file, payload_note };
     // Before the window or WebView2: either can hang, and the watchdog has to be running by then.
     without.watchdog();
+    // Every way the window ends comes back here, and the work folder goes, whichever it was. (The
+    // watchdog's own end takes it away in Without::end, before its process::exit.)
+    let code = with_window(args, &without);
+    without.work.close();
+    code
+}
+
+/// The window, once the work folder is made and the watchdog runs: the setup's exit code.
+fn with_window(args: &Args, without: &Without) -> u32 {
+    let (work, setup, check_file, payload_note) = (without.work.clone(), without.setup.clone(), without.check.clone(), without.payload_note.clone());
     if check_file.is_none() && wry::webview_version().is_err() {
         // No WebView2: the NSIS setup's own progress window (/P /R), which fetches WebView2 first.
         return without.give_up("there's no WebView2");
@@ -535,10 +546,5 @@ pub fn run(args: &Args, start: Start) -> u32 {
     for t in installers {
         let _ = t.join();
     }
-    let code = ended.unwrap_or(outcome::CANCELLED);
-    // Its last use: the work folder is taken away now.
-    without.work.close();
-    drop(without);
-    drop(work);
-    code
+    ended.unwrap_or(outcome::CANCELLED)
 }

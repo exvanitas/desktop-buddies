@@ -25,7 +25,7 @@
 #     waiting. Installed apps' entry made read-only with a deny entry: 26, never 0. /P over the same
 #     version: Start with Windows kept. A second install in another folder (/D=), then the first
 #     folder's uninstaller: the second's Installed apps entry, Start with Windows and shortcuts stay.
-#     /D= at a folder with someone else's LICENSE in it: 29, and the file untouched
+#     /D= at a folder with someone else's LICENSE and uninstall.exe in it: 29, and both untouched
 #   by hand: the uninstaller run from the program folder (it reruns itself from %TEMP%): its page has no
 #     box at all, and every file in %APPDATA% is kept, by its hash
 #   quoted: lines this setup doesn't take (/ARGS with a quoted /P in it, /UPDATE, junk, a lower-case
@@ -699,6 +699,8 @@ public static class Raw {
       $foreign = Join-Path $work 'someone else''s project'
       New-Item -ItemType Directory -Force $foreign | Out-Null
       [IO.File]::WriteAllText((Join-Path $foreign 'LICENSE'), 'Their own licence, not ours')
+      # an uninstall.exe of their own proves nothing: plenty of apps have one
+      [IO.File]::WriteAllText((Join-Path $foreign 'uninstall.exe'), 'Their own uninstaller, not ours')
       $theirs = Snapshot $foreign
       $code = Run-Waited $Setup "/S /D=$foreign" 'the setup into a folder with someone else''s files'
       Expect 'folder.refused' ($code -eq 29 -and (Snapshot $foreign) -eq $theirs) "code $code; the folder holds $(Plain (Files-In $foreign))"

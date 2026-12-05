@@ -19,7 +19,7 @@
 ;   uninstaller 25, the registry 26, WebView2 27, the Start menu entry 28. The desktop shortcut is a
 ;   nicety: the report says whether it was made.
 ; - It installs only into a folder that isn't there, is empty, or is already Desktop Buddies' (its
-;   uninstall.exe in it, or the folder Installed apps has): any other exits with 29, nothing written.
+;   exe in it, or the folder Installed apps has): any other exits with 29, nothing written.
 ; - Its uninstaller has no "delete app data" box and nothing that deletes the buddies, in %APPDATA% or
 ;   %LOCALAPPDATA%: it removes the program folder, and the shortcuts, Installed apps' entry, the folder
 ;   for the next install and the Run value only where they lead into that folder, so an old copy
@@ -182,12 +182,13 @@ RequestExecutionLevel user
   ${EndIf}
 !macroend
 
-; Whether $INSTDIR may take this install: not there, empty, or Desktop Buddies' already (its uninstaller
-; in it, or the folder Installed apps has). Anything else is someone else's folder: 29, nothing written.
+; Whether $INSTDIR may take this install: not there, empty, or Desktop Buddies' already (its exe in
+; it, which an install writes first, or the folder Installed apps has). An uninstall.exe proves
+; nothing: plenty of apps have one. Anything else is someone else's folder: 29, nothing written.
 !macro CheckFolder
   ${DirState} "$INSTDIR" $R7
   ${If} $R7 = 1
-  ${AndIfNot} ${FileExists} "$INSTDIR\uninstall.exe"
+  ${AndIfNot} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
     ReadRegStr $R6 SHCTX "${UNINSTKEY}" "InstallLocation"
     ${If} $R6 != "$\"$INSTDIR$\""
     ${AndIf} $R6 != "$INSTDIR"
@@ -417,20 +418,13 @@ Section Install
 
   !insertmacro CloseApp
 
-  ; The uninstaller first, over any there was (an older one, with its box, goes), so a folder this
-  ; install has written to is Desktop Buddies' from the start, even if a step after fails.
-  ClearErrors
-  WriteUninstaller "$INSTDIR\uninstall.exe"
-  ${If} ${Errors}
-    !insertmacro Fail ${EXIT_UNINSTALLER} ""
-  ${EndIf}
-
   ; Each file is written, or the install stops: "try" skips a file it can't write, with no box to
   ; wait on, and says so in the error flag.
   SetOverwrite try
   ClearErrors
 
-  ; Copy main executable
+  ; The main executable first, so a folder this install has written to is Desktop Buddies' from the
+  ; start (CheckFolder), even if a step after fails
   File "${MAINBINARYSRCPATH}"
 
   ; Copy resources
@@ -450,6 +444,13 @@ Section Install
     !insertmacro Fail ${EXIT_FILES} ""
   ${EndIf}
   SetOverwrite on
+
+  ; The uninstaller, over any there was: an older one, with its box, goes.
+  ClearErrors
+  WriteUninstaller "$INSTDIR\uninstall.exe"
+  ${If} ${Errors}
+    !insertmacro Fail ${EXIT_UNINSTALLER} ""
+  ${EndIf}
 
   ; Create file associations
   {{#each file_associations as |association| ~}}

@@ -605,6 +605,25 @@ class Installer(Base):
         self.refused_setup(self.repo.setup(upstream=FAKE_UPSTREAM.replace("stand-in", "newer stand-in")), "carries another NSIS template than tauri-bundler 2.10.4's")
         self.assertFalse((self.repo.dir / "record.json").exists(), "the bundler never ran")
 
+    def test_every_end_of_the_window_takes_the_work_folder_away(self):
+        """The window's code runs on Windows only, so this reads it: once the work folder is made, every
+        way run() ends goes through its close, and the watchdog's end closes it before process::exit."""
+        src = (REPO / "apps/desktop/setup/src/win/window.rs").read_text()
+        run = src[src.index("pub fn run(args: &Args, start: Start) -> u32 {"):src.index("fn with_window(")]
+        after = run[run.index("let work = match Workdir::new()"):]
+        made = after[after.index("};") + 2:]
+        self.assertNotIn("return", made, "nothing returns between the work folder and its close")
+        self.assertRegex(made, r"let code = with_window\(args, &without\);\n\s*without\.work\.close\(\);\n\s*code\n\}")
+        end = src[src.index("fn end(&self, why: &str) -> Option<u32> {"):]
+        end = end[:end.index("\n    }\n") + 6]
+        self.assertLess(end.index("self.work.close();"), end.index("Some(code)"))
+        self.assertEqual(src.count("std::process::exit("), 1)
+        exit_at = src.index("std::process::exit(")
+        self.assertIn('if let Some(code) = me.end("the page never said it was ready") {', src[exit_at - 200:exit_at])
+        inner = (REPO / "apps/desktop/setup/src/win/inner.rs").read_text()
+        plain = inner[inner.index("pub fn run_plain("):]
+        self.assertRegex(plain[:plain.index("\n}\n")], r"let code = run_in\(&work, &setup, how, args, true\);\n\s*work\.close\(\);\n\s*code")
+
     def test_the_template_checks(self):
         installer = load_installer()
         first = installer.TEMPLATE_FIRST + "\n"
@@ -678,6 +697,13 @@ class Installer(Base):
         # only a folder that isn't there, is empty, or is Desktop Buddies' already, checked in .onInit before anything is written
         self.assertIn('!insertmacro CheckFolder', code[code.index('Function .onInit'):code.index('FunctionEnd', code.index('Function .onInit'))])
         self.assertIn('!insertmacro Fail ${EXIT_FOLDER} ""', code)
+        # ours by its exe, which the install writes first, never by an uninstall.exe, which any app may have
+        check = code[code.index('!macro CheckFolder'):code.index('!macroend', code.index('!macro CheckFolder'))]
+        self.assertIn('${AndIfNot} ${FileExists} "$INSTDIR\\${MAINBINARYNAME}.exe"', check)
+        self.assertNotIn('uninstall.exe', check)
+        install = code[code.index('Section Install'):]
+        self.assertLess(install.index('File "${MAINBINARYSRCPATH}"'), install.index('WriteUninstaller'))
+        self.assertLess(install.index('File "${MAINBINARYSRCPATH}"'), install.index('File /a'))
         # WebView2: a pv of 0.0.0.0 is none, and a bootstrapper that can't start is 27
         self.assertEqual(code.count('${AndIf} $5 != "0.0.0.0"'), 2)
         self.assertIn("ClearErrors\nExecWait '\"$6\" ${WEBVIEW2INSTALLERARGS} /install' $1\n${If} ${Errors}", code)

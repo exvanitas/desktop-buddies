@@ -567,7 +567,8 @@ test('installer-check.ps1: the NSIS setup inside, on its own, gives its own code
   /* /P over itself: a PASS, not a note */
   assert.match(ps, /\$ran = Run-Watched '\/P' 'the setup with \/P over itself' 180\n[\s\S]*?Expect 'same\.run_value_kept' \(\(Run-Value\) -eq \$runValue\)/);
   assert.match(ps, /\} catch \{\n\s*Expect 'inner\.error' \$false \(Error-Line \$_\)\n\s*\} finally \{/);
-  /* someone else's folder: refused, its file untouched by hash */
+  /* someone else's folder, with their own uninstall.exe: refused, its files untouched by hash */
+  assert.match(ps, /\[IO\.File\]::WriteAllText\(\(Join-Path \$foreign 'uninstall\.exe'\), /);
   assert.match(ps, /\$code = Run-Waited \$Setup "\/S \/D=\$foreign" 'the setup into a folder with someone else''s files'\n\s*Expect 'folder\.refused' \(\$code -eq 29 -and \(Snapshot \$foreign\) -eq \$theirs\)/);
   /* two folders: the second installed, the first's uninstaller run, and the second's entries kept */
   const two = ps.indexOf(`$code = Run-Waited $Setup "/S /D=$twoDir" 'the setup into a second folder'`);
