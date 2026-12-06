@@ -69,7 +69,10 @@ jobs:
           package-manager-cache: false
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
-      - run: pnpm test
+      # the site's build remakes a buddy's pictures with Pillow (site/reencode.py); as in ci.yml, its
+      # tests need it here (SITE_PYTHON), pinned
+      - run: python3 -m venv "$RUNNER_TEMP/site-py" && "$RUNNER_TEMP/site-py/bin/pip" install --quiet pillow==13.0.0
+      - run: SITE_PYTHON="$RUNNER_TEMP/site-py/bin/python" pnpm test
 
   build:
     needs: test
