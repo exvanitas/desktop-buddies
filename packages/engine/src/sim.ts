@@ -4,7 +4,7 @@ import type { Rectangle, Terrain } from '@buddies/terrain';
 import { assertBook } from './check';
 import { lively, type Pace } from './pace';
 import { createPet, type Pet } from './create-pet';
-import type { Frame, Input, Particle, ParticleFrame, ParticleKind, ParticleOptions, SyncState, Viewport, WorldState } from './world';
+import type { BuddyData, Frame, Input, Particle, ParticleFrame, ParticleKind, ParticleOptions, SyncState, Viewport, WorldState } from './world';
 
 export interface SimOptions {
   terrain: Terrain; pace?: Pace; random: () => number; now: () => number;
@@ -80,14 +80,26 @@ export function createSim(opt: SimOptions) {
   }
 
   /* With no monitor at all, for a moment as they're unplugged and plugged in, there's nowhere to
-     be: the world waits, as it was, for one to come back. */
-  function step(dt: number) { if (!terrain.screens().length) return; world.tick++; pets.forEach(p => p.tick(dt)); pairs(); fxStep(dt); }
+     be: the world waits, as it was, for one to come back. Ticks do nothing; a buddy added
+     meanwhile arrives when one does, as the last sync had her, and then what she and the others
+     were asked to do or brought to meanwhile is done, in the order asked. */
+  const none = () => !terrain.screens().length;
+  const coming = new Map<string, BuddyData>(), later: (() => void)[] = [];
+  const once = (f: () => void) => { if (none()) later.push(f); else f(); };
+  function step(dt: number) { if (none()) return; world.tick++; pets.forEach(p => p.tick(dt)); pairs(); fxStep(dt); }
   const pet = (id: string, f: (p: Pet) => void) => { const p = pets.get(id); if (p) f(p); };
 
   return {
     world, pets,
-    /* The rectangles changed. Buddies on a screen stay with it; windows carry theirs at the next tick. */
-    setRects(rects: Rectangle[]) { terrain.set(rects); pets.forEach(p => p.fit()); },
+    /* The rectangles changed. Buddies on a screen stay with it; windows carry theirs at the next
+       tick. Where she was is worked out again at once (fit): a monitor gone with her held over it
+       leaves her on the one under the cursor, so a throw let go before the next tick keeps going. */
+    setRects(rects: Rectangle[]) {
+      terrain.set(rects); pets.forEach(p => p.fit());
+      if (none()) return;
+      coming.forEach((d, id) => pets.set(id, createPet(world, d))); coming.clear();
+      for (const f of later.splice(0)) f();
+    },
     /* one display frame */
     advance(t: number) {
       /* A first animation frame can be stamped before the world was made. */
@@ -102,15 +114,16 @@ export function createSim(opt: SimOptions) {
       world.talk = state.talk !== false; world.quiet = new Set(state.quiet);
       const ids = new Set(state.pets.map(p => p.id));
       pets.forEach((p, id) => { if (!ids.has(id)) pets.delete(id); });
-      state.pets.forEach(d => { if (pets.has(d.id)) pets.get(d.id)!.update(d); else pets.set(d.id, createPet(world, d)); });
+      coming.forEach((d, id) => { if (!ids.has(id)) coming.delete(id); });
+      state.pets.forEach(d => { if (pets.has(d.id)) pets.get(d.id)!.update(d); else if (none()) coming.set(d.id, d); else pets.set(d.id, createPet(world, d)); });
     },
     /* One buddy by her id, whatever it is. Everyone is its own call, so no id can mean everyone. */
-    act(id: string, a: string) { pets.get(id)?.act(a); },
-    actAll(a: string) { pets.forEach(p => p.act(a)); },
+    act(id: string, a: string) { once(() => pets.get(id)?.act(a)); },
+    actAll(a: string) { once(() => pets.forEach(p => p.act(a))); },
     /* A line in her bubble, marked as from the app that asked. */
     say(id: string, text: string, from: string) { pets.get(id)?.say(text, from); },
     /* to the screen under a point, dropping in near its top at its x */
-    bring(id: string, at: { x: number; y: number }) { pets.get(id)?.bring(at); },
+    bring(id: string, at: { x: number; y: number }) { const to = { ...at }; once(() => pets.get(id)?.bring(to)); },
     /* a burst of stars where a buddy is (used when it's dismissed) */
     poof(id: string) {
       const p = pets.get(id); if (!p) return; const c = p.center();

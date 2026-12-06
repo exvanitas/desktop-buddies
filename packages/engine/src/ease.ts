@@ -2,7 +2,7 @@
    hand, up to the floor. Only the drawing eases. Where she is changes at once, so physics is the
    same whether a move is drawn eased or not. Time is the world's, counted in 60 Hz frames. */
 import type { Bounds, Point } from '@buddies/terrain';
-import { boxAt, offBy, onAny, ontoNearest } from './shown';
+import { boxAt, offBy } from './shown';
 
 /* A corner she goes round: its point, which way round she goes (1 clockwise, -1 not), the open
    sides of the surface she leaves and the one she comes onto, and whether it's an inner corner. */
@@ -359,14 +359,6 @@ export function eased(e: Easing, now: number, c: Point, rot: number, size: Size)
       }
     }
   }
-  /* Some of her is always on a monitor while her ends are: a way kept to a part of them, where an
-     end reaches onto the next monitor, can pass a gap between them, and a frame wholly in it is
-     moved the shortest way onto the nearest, 1 px onto it. */
-  const shown = (d: { c: Point; rot: number }) => {
-    if (!room.length || !onAny(boxAt(e.c, e.rot, size0), room) || !onAny(boxAt(c, rot, size), room)) return d;
-    const by = ontoNearest(boxAt(d.c, d.rot, size), room, 1);
-    return by ? { c: { x: d.c.x + by.x, y: d.c.y + by.y }, rot: d.rot } : d;
-  };
   const near = () => Math.max(off(e.c, e.rot, size0, room), off(c, rot, size, room)) + 1 - .75;
   /* A window that moves carries her ends with it, and with them where the rest of the way goes:
      whether it would go off the monitors further than her ends is looked at again whenever they've
@@ -393,7 +385,7 @@ export function eased(e: Easing, now: number, c: Point, rot: number, size: Size)
     if (T >= total) return null;
     /* the move lasts till she's there */
     e.n = Math.max(e.n, now - e.from + (total - T) + 1);
-    return shown(tipped(sNow));
+    return tipped(sNow);
   }
   /* The first time round: the way she goes, then how long it takes. Where the swing, drawn in from
      the screen's edge, would take her further into the window than she is at either end, she steps
@@ -460,8 +452,11 @@ export function eased(e: Easing, now: number, c: Point, rot: number, size: Size)
     }
     if (len / (20 * size.k) > e.n) { e.n = len / (20 * size.k); return eased(e, now, c, rot, size); }
   }
-  return shown(along(sNow));
+  return along(sNow);
 }
+
+/* How long a move has left after `now`, in frames: stepping past, till she's there. */
+export const left = (e: Easing, now: number) => e.tip ? tipTime(e.tip.all, e.tip.a) - Math.max(0, now - e.tip.t0) : e.n - (now - e.from);
 
 /* Stepping past: how far along the way she's got this long after starting, getting going at `a`
    frames of it a frame each frame up to one a frame, and slowing to a stop the same; and how long

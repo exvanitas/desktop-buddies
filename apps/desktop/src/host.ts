@@ -54,7 +54,8 @@ interface Overlay { i: number | null; n: number | null; vp: Viewport | null; sen
 
 const HOLD_MS = 500; /* a press the cursor stream never confirms ends here */
 
-const toRect = (a: Area): Rectangle => ({ id: 'monitor' + a.i, kind: 'screen', rect: { x: a.x, y: a.y, w: a.w, h: a.h }, z: 0, terrain: true, scale: a.scale });
+/* `view`: the overlay's own window, which is where it draws her (overlayRect) */
+const toRect = (a: Area): Rectangle => ({ id: 'monitor' + a.i, kind: 'screen', rect: { x: a.x, y: a.y, w: a.w, h: a.h }, z: 0, terrain: true, scale: a.scale, view: overlayRect(a) });
 /* An overlay's own CSS pixels: from its window's origin. */
 export const viewport = (a: Area): Viewport => { const o = overlayRect(a); return { x: o.x, y: o.y, scale: a.scale, w: o.w / a.scale, h: o.h / a.scale }; };
 

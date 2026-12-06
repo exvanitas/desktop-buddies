@@ -70,25 +70,96 @@ export function offBy(pts: Pt[], rs: Rect[]) {
   return hi;
 }
 
-/* The shortest way to move a shape that's wholly off the monitors so `by` px of it is on the
-   nearest, or null when some of it is on one already. Two shapes apart are nearest at a corner of
-   one, against a corner or an edge of the other. */
-export function ontoNearest(pts: Pt[], rs: Rect[], by: number): Pt | null {
-  if (!rs.length || onAny(pts, rs)) return null;
-  const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
-  let best: Pt | null = null, near: Rect = rs[0]!, d = Infinity;
-  const take = (x: number, y: number, r: Rect) => { const l = Math.hypot(x, y); if (l < d) { d = l; best = { x, y }; near = r; } };
-  for (const r of rs) {
-    for (const p of pts) take(clamp(p.x, r.x, r.x + r.w) - p.x, clamp(p.y, r.y, r.y + r.h) - p.y, r);
-    for (const q of [{ x: r.x, y: r.y }, { x: r.x + r.w, y: r.y }, { x: r.x + r.w, y: r.y + r.h }, { x: r.x, y: r.y + r.h }]) pts.forEach((a, i) => {
-      const b = pts[(i + 1) % pts.length]!, ex = b.x - a.x, ey = b.y - a.y, l = ex * ex + ey * ey, t = l ? clamp(((q.x - a.x) * ex + (q.y - a.y) * ey) / l, 0, 1) : 0;
-      take(q.x - (a.x + t * ex), q.y - (a.y + t * ey), r);
-    });
+/* ---------- what an overlay shows of her ---------- */
+
+/* Each monitor has an overlay of its own, and each draws her art the same size in its own CSS
+   pixels, placed at the same point in the world (look.ts, frame): her drawing on an overlay at
+   scale s is her box at her own scale k, grown about that point by s / k, and cut to the overlay's
+   window. However she's moved or eased, it's the drawing each overlay makes that's seen. */
+export interface Overlay { rect: Rect; scale: number }
+/* the least of her an overlay shows for her to be seen there: this many CSS px, or all of her
+   where she's smaller, along each of her own sides */
+export const SHOWS = 8;
+
+/* Her box as an overlay at scale s draws it: middle m, turned rot, her size z at her scale k,
+   placed at `at`. */
+export function drawnOn(at: Pt, m: Pt, rot: number, z: { w: number; h: number }, k: number, s: number): Pt[] {
+  const f = s / k;
+  return boxAt({ x: at.x + (m.x - at.x) * f, y: at.y + (m.y - at.y) * f }, rot, { w: z.w * f, h: z.h * f });
+}
+
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+/* a segment ab and a rectangle meet (touching counts) */
+function meets(a: Pt, b: Pt, r: Rect) {
+  let t0 = 0, t1 = 1;
+  const dx = b.x - a.x, dy = b.y - a.y;
+  for (const [p, q] of [[-dx, a.x - r.x], [dx, r.x + r.w - a.x], [-dy, a.y - r.y], [dy, r.y + r.h - a.y]] as const) {
+    if (p === 0) { if (q < 0) return false; continue; }
+    const t = q / p;
+    if (p < 0) t0 = Math.max(t0, t); else t1 = Math.min(t1, t);
+    if (t0 > t1) return false;
   }
-  const v = best as Pt | null;
-  if (!v) return null;
-  if (d > 0) return { x: v.x * (d + by) / d, y: v.y * (d + by) / d };
-  /* touching it, along an edge or at a corner: toward its middle */
-  const cx = pts.reduce((a, p) => a + p.x, 0) / pts.length, cy = pts.reduce((a, p) => a + p.y, 0) / pts.length, tx = near.x + near.w / 2 - cx, ty = near.y + near.h / 2 - cy, l = Math.hypot(tx, ty) || 1;
-  return { x: tx / l * by, y: ty / l * by };
+  return true;
+}
+/* The shortest way to move a convex shape, its corners in order, so it meets a rectangle: none
+   when it does. Apart, they're nearest at a corner of one against a corner or an edge of the
+   other. */
+function toMeet(pts: Pt[], r: Rect): Pt {
+  if (pts.some((a, i) => meets(a, pts[(i + 1) % pts.length]!, r))) return { x: 0, y: 0 };
+  const rc = [{ x: r.x, y: r.y }, { x: r.x + r.w, y: r.y }, { x: r.x + r.w, y: r.y + r.h }, { x: r.x, y: r.y + r.h }];
+  /* the rectangle inside the shape */
+  const turn = pts.reduce((s, a, i) => { const b = pts[(i + 1) % pts.length]!; return s + a.x * b.y - a.y * b.x; }, 0);
+  if (Math.abs(turn) > 1e-12 && pts.every((a, i) => { const b = pts[(i + 1) % pts.length]!; return Math.sign(turn) * ((b.x - a.x) * (rc[0]!.y - a.y) - (b.y - a.y) * (rc[0]!.x - a.x)) >= 0; })) return { x: 0, y: 0 };
+  let best = { x: 0, y: 0 }, d = Infinity;
+  const take = (x: number, y: number) => { const l = Math.hypot(x, y); if (l < d) { d = l; best = { x, y }; } };
+  for (const p of pts) take(clamp(p.x, r.x, r.x + r.w) - p.x, clamp(p.y, r.y, r.y + r.h) - p.y);
+  for (const q of rc) pts.forEach((a, i) => {
+    const b = pts[(i + 1) % pts.length]!, ex = b.x - a.x, ey = b.y - a.y, l = ex * ex + ey * ey, t = l ? clamp(((q.x - a.x) * ex + (q.y - a.y) * ey) / l, 0, 1) : 0;
+    take(q.x - (a.x + t * ex), q.y - (a.y + t * ey));
+  });
+  return best;
+}
+/* The shortest way to move a turned box, its corners in order, so at least `d` px of it along each
+   of its own sides (all of it, along a side shorter than that) shows inside r: none when it does
+   already, and null when r is too small to show that much at all. That much of her shows where a
+   box of it, turned as she is, fits in both: its middle is then in her box drawn in by half of it,
+   and in r drawn in by half of what it spans across and down. */
+export function toShow(pts: Pt[], r: Rect, d: number): Pt | null {
+  const [p0, p1, , p3] = pts as [Pt, Pt, Pt, Pt], u = { x: p1.x - p0.x, y: p1.y - p0.y }, v = { x: p3.x - p0.x, y: p3.y - p0.y };
+  const W = Math.hypot(u.x, u.y), H = Math.hypot(v.x, v.y), a = Math.min(d, W), b = Math.min(d, H);
+  const fa = W ? a / (2 * W) : .5, fb = H ? b / (2 * H) : .5;
+  const inner = [[fa, fb], [1 - fa, fb], [1 - fa, 1 - fb], [fa, 1 - fb]].map(([i, j]) => ({ x: p0.x + i! * u.x + j! * v.x, y: p0.y + i! * u.y + j! * v.y }));
+  const ex = (W ? a * Math.abs(u.x) / W : 0) / 2 + (H ? b * Math.abs(v.x) / H : 0) / 2, ey = (W ? a * Math.abs(u.y) / W : 0) / 2 + (H ? b * Math.abs(v.y) / H : 0) / 2;
+  if (r.w < 2 * ex || r.h < 2 * ey) return null;
+  return toMeet(inner, { x: r.x + ex, y: r.y + ey, w: r.w - 2 * ex, h: r.h - 2 * ey });
+}
+/* At least that much of a box drawn by an overlay shows on it (a hair's give for rounding). */
+export const shows = (pts: Pt[], r: Rect, d: number) => { const t = toShow(pts, r, d); return !!t && Math.hypot(t.x, t.y) <= 1e-6; };
+
+/* Monitors that make one screen: all at one scale, and together one rectangle (they never overlap,
+   so their areas add up to its). One monitor, or one split in two or three side by side. */
+export function asOne(os: Overlay[]): boolean {
+  if (!os.length || os.some(o => o.scale !== os[0]!.scale)) return os.length < 2;
+  const x0 = Math.min(...os.map(o => o.rect.x)), y0 = Math.min(...os.map(o => o.rect.y)), x1 = Math.max(...os.map(o => o.rect.x + o.rect.w)), y1 = Math.max(...os.map(o => o.rect.y + o.rect.h));
+  return Math.abs(os.reduce((a, o) => a + o.rect.w * o.rect.h, 0) - (x1 - x0) * (y1 - y0)) < .5;
+}
+
+/* The one place she's kept seen, after everything else: the shortest move of her drawing, placed at
+   `at` with her middle m, turned rot, her size z at her scale k, so at least SHOWS CSS px of it
+   along each of her sides shows on one overlay, the nearest; none when it does already. It moves
+   the point she's placed at, so every overlay's drawing moves by as much. Half a CSS px more, so
+   the drawing shows that much however a frame's numbers are rounded (look.ts, frame). */
+export function keptShown(at: Pt, m: Pt, rot: number, z: { w: number; h: number }, k: number, overlays: Overlay[]): Pt {
+  let best: Pt | null = null, d = Infinity, s = 1;
+  for (const o of overlays) {
+    if (!(o.rect.w > 0 && o.rect.h > 0 && o.scale > 0)) continue;
+    const t = toShow(drawnOn(at, m, rot, z, k, o.scale), o.rect, SHOWS * o.scale);
+    if (!t) continue;
+    const l = Math.hypot(t.x, t.y);
+    if (l <= 1e-9) return { x: 0, y: 0 };
+    if (l < d) { d = l; best = t; s = o.scale; }
+  }
+  if (!best) return { x: 0, y: 0 };
+  const t = best as Pt, more = (d + .5 * s) / d;
+  return { x: t.x * more, y: t.y * more };
 }

@@ -3,7 +3,7 @@
    drawn box is worked out from the frame a view gets, turned, as the DOM places it. */
 import type { Rectangle, Surface } from '@buddies/terrain';
 import type { BuddyData, Pet, PetFrame } from '../src/index';
-import { offAll, onAny } from './off';
+import { offAll, shows, SHOWS } from './off';
 import { BUDDY, mulberry32, screen, windowRect, world, type TestWorld } from './support';
 
 type M = [number, number, number, number, number, number];
@@ -74,9 +74,10 @@ const gap = (b: Rect, x: number, y: number) => Math.max(0, b.x - x, x - b.x - b.
 const where = (s: Surface) => s.kind === 'wall' ? (s.normal.x > 0 ? 'left' : 'right') : s.kind;
 
 /* a tick as drawn; `dx`, `dy`: how far her window moved before it; `ends`: how far her ends reached
-   off the screen as that tick's turn was drawn, when `easing.ends` says so; `shown`: whether any of
-   her is on a monitor, and `endsOn`, whether any of each of her ends was, when `easing` says so */
-export interface Seen { frame: number; pts: Pt[]; rot: number; k: number; win: number; off: number; surf: string; dx: number; dy: number; ends: number | null; shown: boolean; endsOn: boolean | null }
+   off the screen as that tick's turn was drawn, when `easing.ends` says so; `shown`: whether some
+   overlay's own drawing of her shows at least SHOWS CSS px of her on its own monitor (shown.ts);
+   `ease`: the move drawing her going round a corner, when `easing.ease` says so */
+export interface Seen { frame: number; pts: Pt[]; rot: number; k: number; win: number; off: number; surf: string; dx: number; dy: number; ends: number | null; shown: boolean; ease: object | null }
 export interface Run {
   corner: Corner; went: boolean; frames: Seen[]; at: number; n: number;
   /* the first tick after the turn that no corner was drawn going round, and whether she stepped
@@ -94,20 +95,25 @@ export interface Run {
   /* over the turn, relative to her window as it moves: the biggest step of any edge and of her middle
      (px); and the furthest she's drawn off the screen past where her ends reach that tick */
   rel: { move: number; mid: number }; past: number;
-  /* ticks drawn going round, whether the turn was cut short before its time was up, ticks her
-     window moved, and ticks drawn going round wholly off the monitors while some of each of her
-     ends was on one */
-  eased: number; cut: boolean; carried: number; wholly: number;
+  /* ticks drawn going round by the move the turn ended with, how many its time asks for, whether
+     it drew fewer (cut short), ticks her window moved, and ticks no overlay shows SHOWS CSS px of
+     her on its monitor */
+  eased: number; want: number; cut: boolean; carried: number; unseen: number;
+  /* On the ticks the overlay under her middle changes scale (the mixed-scale known issue: another
+     overlay draws her another size), the biggest step of any edge and of her middle relative to
+     her window, and how many such ticks there were. Not in `move`, `mid` or `rel`. */
+  scale: { move: number; mid: number; n: number };
 }
 
 /* Stands her by the corner, sends her round it, and watches until the turn is well over. */
 /* `easing.corner`: set when a tick draws her going round a corner, so the turn is watched until it's
    verifiably over, and `easing.tip` when it steps past; `easing.ends`, how far off the screen her
-   ends reach as it's drawn, `easing.endsOn`, whether some of each is on a monitor, and
-   `easing.left`, how many ticks of the turn are left after this one. Without it, a turn is taken to be over a set time after it starts.
+   ends reach as it's drawn, `easing.ease`, the move drawing her, and `easing.due`, how long that
+   move was to take as it started (its time from its first tick, ease.ts left). Without it, a
+   turn is taken to be over a set time after it starts.
    `move`: her window moves `by` a tick for `ticks` ticks, starting `after` ticks into the turn.
    `monitors`: the monitors in place of the scene's one screen, from it and the window. */
-export function run(c: Corner, o: { w?: (rects: Rectangle[]) => TestWorld; easing?: { corner: boolean; tip: boolean; ends?: number | null; endsOn?: boolean | null; left?: number }; move?: { by: Pt; after: number; ticks: number }; monitors?: (screen: Rect, win: Rect) => (Rect & { scale?: number })[] } = {}): Run {
+export function run(c: Corner, o: { w?: (rects: Rectangle[]) => TestWorld; easing?: { corner: boolean; tip: boolean; ends?: number | null; ease?: object | null; due?: number }; move?: { by: Pt; after: number; ticks: number }; monitors?: (screen: Rect, win: Rect) => (Rect & { scale?: number })[] } = {}): Run {
   const S = c.size;
   const { screen: sr, win: wr } = scene(c), { data, bbs } = buddy(c), mons: (Rect & { scale?: number })[] = o.monitors ? o.monitors(sr, wr) : [sr];
   let rects = [...mons.map((m, i) => screen(i ? `s${i}` : 's', m.x, m.y, m.w, m.h, m.scale ?? 1)), windowRect('w', wr.x, wr.y, wr.w, wr.h, 1)];
@@ -124,18 +130,25 @@ export function run(c: Corner, o: { w?: (rects: Rectangle[]) => TestWorld; easin
   else { from = under; t = c.side === 'right' ? len(under) - 1.6 * S : 1.6 * S; go = 'crawl'; dir = sideN; to = where(side); }
   pet.P.on = { surface: from, t }; const p = w.terrain.pointOn(from, t); pet.P.x = p.x; pet.P.y = p.y; pet.P.vx = pet.P.vy = 0;
   pet.go(go, { dir }); w.frame();
-  /* As the overlay of the monitor under her middle draws her, at its scale: every overlay draws her
-     the same size in its own pixels, so on a 150% monitor her box is half as big again. */
+  /* Each overlay draws her from the frame it's given, at its own scale: every overlay draws her the
+     same size in its own pixels, so on a 150% monitor her box is half as big again. Measured as the
+     overlay of the monitor under her middle draws her; seen where some overlay shows enough of her
+     on its own monitor, by its own drawing. */
+  const drawnBy = (m: Rect & { scale?: number }) => {
+    const k = m.scale ?? 1, f = pet.frame({ x: m.x, y: m.y, scale: k }), o = outline(f, bbs.get(f.src!)!);
+    return { pts: o.pts.map(p => ({ x: m.x + p.x * k, y: m.y + p.y * k })), rot: o.rot, k };
+  };
   const look = () => {
-    let f = pet.frame({ x: 0, y: 0, scale: 1 }), d = outline(f, bbs.get(f.src!)!);
-    const mx = d.pts.reduce((a, p) => a + p.x, 0) / 4, my = d.pts.reduce((a, p) => a + p.y, 0) / 4;
-    const m = mons.reduce((a, b) => (gap(b, mx, my) < gap(a, mx, my) ? b : a)), k = m.scale ?? 1;
-    if (k !== 1) { f = pet.frame({ x: m.x, y: m.y, scale: k }); const o = outline(f, bbs.get(f.src!)!); d = { pts: o.pts.map(p => ({ x: m.x + p.x * k, y: m.y + p.y * k })), rot: o.rot }; }
-    return { ...d, k, win: depthInto(d.pts, wr), off: outOfAll(d.pts, mons), shown: onAny(d.pts, mons), surf: pet.P.surf as string };
+    const all = mons.map(drawnBy), one = outline(pet.frame({ x: 0, y: 0, scale: 1 }), bbs.get(pet.frame({ x: 0, y: 0, scale: 1 }).src!)!);
+    const mx = one.pts.reduce((a, p) => a + p.x, 0) / 4, my = one.pts.reduce((a, p) => a + p.y, 0) / 4;
+    const i = mons.reduce((a, b, j) => (gap(b, mx, my) < gap(mons[a]!, mx, my) ? j : a), 0), d = all[i]!;
+    return { pts: d.pts, rot: d.rot, k: d.k, win: depthInto(d.pts, wr), off: outOfAll(d.pts, mons), shown: all.some((a, j) => shows(a.pts, mons[j]!, SHOWS * a.k)), surf: pet.P.surf as string };
   };
   const frames: Seen[] = [];
   let at = -1;
-  let done = -1, tip = false, began = -1, eased = 0, left = 0, cut = false, carried = 0;
+  let done = -1, tip = false, began = -1, carried = 0, ease: object | null = null, eased = 0, want = 0;
+  /* the move each tick going round was drawn by, how many ticks each drew, and how long each was to take */
+  const drew = new Map<object, { n: number; due: number }>();
   for (let i = 0; i < 2000 && (at < 0 || (o.easing ? done < 0 || i < done + 45 : i < at + Math.max(30, Math.ceil(.15 * S) + 20) + 15)); i++) {
     if (pet.P.state === 'climb' || pet.P.state === 'crawl' || pet.P.state === 'climbGo') pet.P.dur = 1e9;
     /* toward the corner till she's round it, so a turn back at the end doesn't keep her off it */
@@ -145,18 +158,24 @@ export function run(c: Corner, o: { w?: (rects: Rectangle[]) => TestWorld; easin
       ({ x: dx, y: dy } = o.move.by); wr.x += dx; wr.y += dy; if (dx || dy) carried++;
       rects = rects.map(r => r.kind === 'window' ? { ...r, rect: { ...wr } } : r); w.sim.setRects(rects);
     }
-    if (o.easing) { o.easing.corner = o.easing.tip = false; o.easing.ends = null; o.easing.endsOn = null; }
+    if (o.easing) { o.easing.corner = o.easing.tip = false; o.easing.ends = null; o.easing.ease = null; }
     w.frame();
-    const now = look(); frames.push({ frame: i, ...now, dx, dy, ends: o.easing?.ends ?? null, endsOn: o.easing?.endsOn ?? null });
+    const now = look(), e = o.easing?.corner ? o.easing.ease ?? null : null;
+    frames.push({ frame: i, ...now, dx, dy, ends: o.easing?.ends ?? null, ease: e });
     if (began < 0 && o.easing?.corner) began = i;
-    if (o.easing?.corner) { eased++; left = o.easing.left ?? 0; }
+    if (e) { const d = drew.get(e) ?? { n: 0, due: o.easing!.due ?? 0 }; d.n++; drew.set(e, d); ease = e; }
     if (at < 0 && now.surf === to) at = frames.length - 1;
-    /* A turn drawn to its end leaves at most a tick or two of its time (stepping past finishes when
-       she's there); one cut short leaves more, and she's drawn at her end at once. */
-    if (o.easing && at >= 0 && done < 0 && frames.length - 1 > at && !o.easing.corner) { done = frames.length - 1; cut = eased > 0 && left > 2; }
+    /* A turn is drawn to its end when the move it ended with drew a tick for every tick of its
+       time: as many as its time from its first tick, rounded up. One cut short draws fewer, and
+       she's drawn at her end at once. */
+    if (o.easing && at >= 0 && done < 0 && frames.length - 1 > at && !o.easing.corner) {
+      done = frames.length - 1;
+      const d = ease && drew.get(ease);
+      if (d) { eased = d.n; want = Math.floor(d.due - 1e-6) + 1; }
+    }
     if (o.easing?.tip) tip = true;
   }
-  const out: Run = { corner: c, went: at >= 0, frames, at, n: 0, overlap: 0, deepest: 0, offFrames: 0, furthest: 0, move: 0, mid: 0, turn: 0, ends: { win: 0, off: 0 }, wins: [], offs: [], done, tip, own: { mid: 0, turn: 0 }, rel: { move: 0, mid: 0 }, past: 0, eased, cut, carried, wholly: 0 };
+  const out: Run = { corner: c, went: at >= 0, frames, at, n: 0, overlap: 0, deepest: 0, offFrames: 0, furthest: 0, move: 0, mid: 0, turn: 0, ends: { win: 0, off: 0 }, wins: [], offs: [], done, tip, own: { mid: 0, turn: 0 }, rel: { move: 0, mid: 0 }, past: 0, eased, want, cut: eased < want, carried, unseen: frames.filter(f => !f.shown).length, scale: { move: 0, mid: 0, n: 0 } };
   if (at < 0) return out;
   /* the turn: from the tick before it starts to well after it's drawn, which takes longer for a bigger buddy */
   const long = o.easing ? done - at + 2 : Math.max(30, Math.ceil(.15 * S) + 20), span = frames.slice(Math.max(0, at - 1), at + long), before = frames[Math.max(0, at - 1)]!, after = frames[Math.min(frames.length - 1, at + long + 10)]!;
@@ -179,10 +198,15 @@ export function run(c: Corner, o: { w?: (rects: Rectangle[]) => TestWorld; easin
     out.deepest = Math.max(out.deepest, f.win); out.furthest = Math.max(out.furthest, f.off);
     if (!i) continue;
     out.turn = Math.max(out.turn, Math.abs(((f.rot - span[i - 1]!.rot + 540) % 360) - 180));
-    /* Drawn by another overlay, at another scale, she's another size: no move of hers (the
-       mixed-scale known issue). */
-    if (f.k !== span[i - 1]!.k) continue;
     const a = aabb(span[i - 1]!), b = aabb(f), m0 = mid(span[i - 1]!), m1 = mid(f);
+    /* Drawn by another overlay, at another scale, she's another size: measured on its own (the
+       mixed-scale known issue). */
+    if (f.k !== span[i - 1]!.k) {
+      out.scale.n++;
+      out.scale.move = Math.max(out.scale.move, Math.abs(b.x0 - a.x0 - f.dx), Math.abs(b.x1 - a.x1 - f.dx), Math.abs(b.y0 - a.y0 - f.dy), Math.abs(b.y1 - a.y1 - f.dy));
+      out.scale.mid = Math.max(out.scale.mid, Math.hypot(m1.x - m0.x - f.dx, m1.y - m0.y - f.dy));
+      continue;
+    }
     out.move = Math.max(out.move, Math.abs(b.x0 - a.x0), Math.abs(b.x1 - a.x1), Math.abs(b.y0 - a.y0), Math.abs(b.y1 - a.y1));
     out.mid = Math.max(out.mid, Math.hypot(m1.x - m0.x, m1.y - m0.y));
     out.rel.move = Math.max(out.rel.move, Math.abs(b.x0 - a.x0 - f.dx), Math.abs(b.x1 - a.x1 - f.dx), Math.abs(b.y0 - a.y0 - f.dy), Math.abs(b.y1 - a.y1 - f.dy));
@@ -191,7 +215,6 @@ export function run(c: Corner, o: { w?: (rects: Rectangle[]) => TestWorld; easin
   /* Each tick against how far her ends reach off the screen that same tick. A tick not drawn going
      round a corner is drawn where she is, which is its own end. */
   out.past = Math.max(...span.map(f => f.ends === null ? 0 : f.off - Math.max(0, f.ends)));
-  out.wholly = span.filter(f => f.endsOn && !f.shown).length;
   return out;
 }
 

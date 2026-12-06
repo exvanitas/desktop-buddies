@@ -3,6 +3,7 @@ import { POSE, hasArt, type ContentBox, type Frame as ImageFrame, type Lift, typ
 import type { SurfaceKind } from '@buddies/terrain';
 import { ANIMS, createHandOn, type Anim } from './anims';
 import { eased, norm, swingOf, type Away, type Corner, type Easing, type Size } from './ease';
+import { asOne, keptShown } from './shown';
 import type { Body } from './body';
 import type { Character, PetState } from './state';
 import { BUBBLE, bubbleSize, type Voice } from './voice';
@@ -105,7 +106,19 @@ export function createLook(world: WorldState, me: Character, P: PetState, { bubb
        included, from where she was last drawn. Each has its own part, so a turn isn't counted twice. */
     const flip = face === me.natural ? 1 : -1;
     handOn(A, `${entry} ${anim || ''}`, `${r.key} ${P.state === 'held'} ${cxU} ${oy} ${rot} ${k} ${P.placed}`, flip, dt);
-    ({ ox, oyS, rot } = moving(ox, oyS, rot, A, { x: (bb.x0 + bb.x1) / 2 * Sz - cxU, y: (bb.y0 + bb.y1) / 2 * Sz - oy }, flip, { w: cw * Math.abs(A.sx) * k, h: ch * A.sy * k, k }));
+    const mid = { x: (bb.x0 + bb.x1) / 2 * Sz - cxU, y: (bb.y0 + bb.y1) / 2 * Sz - oy }, size = { w: cw * Math.abs(A.sx) * k, h: ch * Math.abs(A.sy) * k, k };
+    ({ ox, oyS, rot } = moving(ox, oyS, rot, A, mid, flip, { ...size, h: ch * A.sy * k }));
+    /* Last of all, after every move and ease: what each overlay draws of her, at its own scale and
+       cut to its own window, shows at least a little on one of them (shown.ts, keptShown). Where it
+       wouldn't, her drawing moves the shortest way onto the nearest, and an eased move starting
+       next starts from there, where she was drawn. Only where the monitors aren't one screen, and
+       only on a surface, where a window or a corner takes her: on one monitor, or one split side
+       by side at one scale, she's drawn as she always was; held, she's under the cursor, which is
+       always on a monitor; in the air she drops in from above one as she arrives or is brought,
+       and leaps and throws come down onto one. */
+    const over = world.terrain.screens().map(s => ({ rect: s.view || s.rect, scale: s.scale }));
+    const seen = !P.on || asOne(over) ? { x: 0, y: 0 } : keptShown({ x: ox, y: oyS }, middle(ox, oyS, rot, A, mid, flip), rot + A.rot, size, k, over);
+    if (seen.x || seen.y) { ox += seen.x; oyS += seen.y; if (drew) drew = { x: drew.x + seen.x, y: drew.y + seen.y }; }
     drawn.px = Sz; drawn.size = Sz + 'px'; drawn.ox = ox; drawn.oy = oyS; drawn.cx = cxU; drawn.ay = oy;
     drawn.origin = `${cxU.toFixed(1)}px ${oy.toFixed(1)}px`;
     drawn.parts = { turn: rot, dx: A.dx, dy: A.dy, pivot: A.pivot, rot: A.rot, sx: A.sx * flip, sy: A.sy };

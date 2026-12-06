@@ -337,6 +337,12 @@ export function createBody(world: WorldState, me: Character, P: PetState, { betw
     mine = null;
     /* What was being drawn was worked out on the old monitors: she's drawn where she is. */
     const now = monitors(); if (now !== seen) { seen = now; P.ease = { n: 0 }; }
+    /* Her monitor, worked out again at once, not at the next tick: held, the one under the cursor
+       (let go before the next tick, she's thrown from there); her own gone, back above the
+       nearest. With none at all, it waits for one. */
+    if (!terrain.screens().length) return;
+    if (P.state === 'held') { const h = terrain.home({ x: P.hx, y: P.hy }); P.home = h.id; P.k = h.scale; }
+    else if (!terrain.rectById(P.home)) return recover();
     if (!P.on) return;
     const s = terrain.surfaceById(P.on.surface.id), rect = s && terrain.rectById(s.owner);
     if (!s || rect!.kind !== 'screen') return;
