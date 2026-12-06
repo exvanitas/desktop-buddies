@@ -71,9 +71,28 @@ test('limits: per app grows with its buddies, per buddy, and lines a minute', ()
 
 test('limits: made-up names at the door never shut out an app the person allowed', () => {
   const clock = { t: 0 }, lim = createLimits(() => clock.t);
-  for (let i = 0; i < LIMITS.all; i++) assert.strictEqual(lim.door(), true);
+  for (let i = 0; i < LIMITS.door; i++) assert.strictEqual(lim.door(), true);
   assert.strictEqual(lim.door(), false);
   assert.strictEqual(lim.enter('Allowed', 0), true);
+});
+
+/* Round 3 (Sol): after 180 from allowed apps the door let in 180 more, and free renewals drew from
+   nothing. Rule 8: one bucket for every request, whoever sends it. */
+test('rule 8: the door and free renewals draw from everyone\'s one bucket: together, never more than it', () => {
+  const clock = { t: 0 }, lim = createLimits(() => clock.t);
+  let all = 0;
+  for (let i = 0; i < 400; i++) if (lim.enter(`App ${i % 6}`, 12)) all++;
+  for (let i = 0; i < 400; i++) if (lim.door()) all++;
+  for (let i = 0; i < 400; i++) if (lim.renew()) all++;
+  assert.strictEqual(all, LIMITS.all);
+  /* the door first: it takes only its part, and the rest is still there for allowed apps */
+  clock.t = 60_000;
+  let door = 0, apps = 0;
+  for (let i = 0; i < 400; i++) if (lim.door()) door++;
+  for (let i = 0; i < 400; i++) if (lim.enter(`App ${i % 6}`, 12)) apps++;
+  assert.strictEqual(door, LIMITS.door);
+  assert.strictEqual(apps, LIMITS.all - LIMITS.door);
+  assert.strictEqual(lim.renew(), false, 'a renewal too, once the bucket is empty');
 });
 
 test('limits: the whole screen\'s lines, and the door for everyone', () => {
@@ -82,7 +101,7 @@ test('limits: the whole screen\'s lines, and the door for everyone', () => {
   for (let app = 0; n < LIMITS.screen; app++) for (const b of ['a', 'b', 'c']) if (n < LIMITS.screen && lim.take({ app: `App ${app}`, bound: 0, line: b }) === null) n++;
   assert.strictEqual(lim.take({ app: 'Fresh', bound: 0, line: 'z' }), 'rate-limited', 'the screen has had its lines');
   assert.strictEqual(lim.take({ app: 'Fresh', bound: 0 }), null);
-  for (let i = 0; i < LIMITS.all; i++) assert.strictEqual(lim.door(), true);
+  for (let i = 0; i < LIMITS.door; i++) assert.strictEqual(lim.door(), true);
   assert.strictEqual(lim.door(), false);
   clock.t = 60_000;
   assert.strictEqual(lim.door(), true);
@@ -394,11 +413,14 @@ test('rule 7, the one events writer says whether what was asked for happened: a 
   const latest = createLatest({ shell: shell as never, note() {}, stopped: () => false });
   const first = latest.write('p', 'one');
   for (let i = 0; i < 5; i++) await Promise.resolve();
-  const older = latest.write('p', 'two'), newer = latest.write('p', 'three'), gone = latest.remove('q');
+  const older = latest.write('p', 'two');
+  const newer = latest.write('p', 'three'), gone = latest.remove('q');
+  assert.strictEqual(await older, null, 'replaced before it started: told so at once, while the first is still out');
   release();
   for (let i = 0; i < 5; i++) await Promise.resolve();
   release();
-  assert.deepStrictEqual(await Promise.all([first, older, newer, gone]), [true, true, true, true]);
+  assert.deepStrictEqual(await Promise.all([first, newer, gone]), [true, true, true]);
+  assert.deepStrictEqual(calls, ['write one', 'delete', 'write three']);
   const busy = latest.write('p', 'four');
   for (let i = 0; i < 5; i++) await Promise.resolve();
   const w = latest.write('p', 'five'), d = latest.remove('p');
@@ -406,6 +428,54 @@ test('rule 7, the one events writer says whether what was asked for happened: a 
   assert.strictEqual(await busy, true);
   assert.strictEqual(await w, false, 'a write a delete replaced never happened');
   assert.strictEqual(await d, true);
+});
+
+/* Round 3 (Sol, Astra): with one write stalled, every snapshot after it kept its caller waiting, so
+   clicks and hellos grew a list without end. Rule 5: only the newest is held. */
+test('rule 5, the one events writer: with a write stalled, only the newest waiting is held, however many come', async () => {
+  const shell = { dataWrite: () => new Promise<void>(() => {}), dataDelete: async () => {} };
+  const latest = createLatest({ shell: shell as never, note() {}, stopped: () => false });
+  void latest.write('p', 'stalled');
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+  let answered = 0;
+  for (let i = 0; i < 1000; i++) void latest.write('p', `n${i}`).then(r => { if (r === null) answered++; });
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+  assert.strictEqual(answered, 999, 'every one replaced heard so at once');
+  assert.strictEqual(latest.waiting, 1);
+});
+
+/* Round 3 (Sol): the API off and on, and the new generation's write replaced the old file's delete;
+   when that write failed, the old file stayed. Rule 7: a write that replaces a delete still clears. */
+test('rule 7, the one events writer: a write that replaced a delete and fails deletes the file instead, and a delete that fails is tried again', async () => {
+  const calls: string[] = [], timers: { ms: number; f: () => void }[] = [];
+  let release = () => {}, failWrite = true, failDelete = 1;
+  const shell = {
+    dataWrite: (_: string, b: string) => { calls.push(`write ${b}`); if (b === 'held') return new Promise<void>(r => { release = r; }); return failWrite ? Promise.reject(new Error('disk full')) : Promise.resolve(); },
+    dataDelete: async () => { calls.push('delete'); if (failDelete-- > 0) throw new Error('locked'); }
+  };
+  const notes: string[] = [];
+  const latest = createLatest({ shell: shell as never, note: l => notes.push(l), stopped: () => false, after: (ms, f) => { timers.push({ ms, f }); } });
+  void latest.write('p', 'held');
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+  void latest.remove('p');
+  const fresh = latest.write('p', 'new generation');
+  release();
+  assert.strictEqual(await fresh, false);
+  await latest.settled;
+  assert.deepStrictEqual(calls, ['write held', 'write new generation', 'delete'], 'the write failed, so the file goes');
+  assert.ok(notes.some(l => /couldn't delete events, trying again/.test(l)), 'the delete failed too, and says so');
+  assert.strictEqual(timers.length, 1);
+  timers.shift()!.f();
+  await latest.settled;
+  assert.deepStrictEqual(calls.slice(3), ['delete'], 'tried again');
+  /* a retry never deletes what was written since */
+  failDelete = 1; failWrite = false;
+  await latest.remove('q');
+  await latest.write('q', 'newer');
+  timers.shift()!.f();
+  await latest.settled;
+  assert.deepStrictEqual(calls.slice(-2), ['delete', 'write newer']);
+  assert.strictEqual(timers.length, 0);
 });
 
 test('rule 7, events by generation: a log is written only once a file of its own is on disk, and open tries again until it is', async () => {
@@ -422,4 +492,35 @@ test('rule 7, events by generation: a log is written only once a file of its own
   assert.deepStrictEqual(ev.keys, []);
   assert.strictEqual(await ev.open('Familiar'), false);
   assert.notStrictEqual(ev.file('Familiar')!.run, 'r.1');
+});
+
+/* Round 3 (Sol, Astra): while settings writes failed, every bind and unbind added a change to a list
+   only a write that worked trimmed. Rule 5: what's pending is each buddy's latest, never a list. */
+test('rule 5, bindings: however many changes wait for a write that keeps failing, what\'s pending is only what differs', () => {
+  const b = createBindings([], true);
+  for (let i = 0; i < 1000; i++) {
+    b.bind('Familiar', 'Antares', 'olive');
+    b.unbind('olive');
+    b.bind('Familiar', 'Pip', i % 2 ? 'pip' : 'olive');
+    b.begin(); /* a write starts, and fails: no commit */
+  }
+  assert.ok(b.pending <= 2, `${b.pending} pending`);
+  b.begin().commit();
+  assert.strictEqual(b.pending, 0);
+  assert.deepStrictEqual(b.saved.bound.map(x => [x.label, x.buddy]), [['Pip', 'pip']]);
+});
+
+/* Rule 2's gate, on the saver: before start-up is complete it writes nothing, and keeps every change. */
+test('rule 2, the saver: nothing is written before it may be, every wait ends, and the changes go in the first write that can', async () => {
+  let open = false, writes = 0;
+  const saver = createSaver(async () => { writes++; }, () => open);
+  const g = saver.change();
+  await assert.rejects(saver.save());
+  assert.strictEqual(writes, 0);
+  assert.strictEqual(await saver.settled(g), false, 'the wait ends, with no');
+  assert.strictEqual(saver.due, true);
+  open = true;
+  await saver.save();
+  assert.strictEqual(writes, 1);
+  assert.strictEqual(await saver.settled(g), true);
 });

@@ -174,9 +174,11 @@ test('a look the file has is the look as soon as who\'s out is restored, and a c
   const s = await run(exe, { pageTheme: () => null });
   assert.deepStrictEqual(s.state().look, { palette: 'warm', mode: 'system' }, 'restored though the recovery waits');
   assert.ok((await s.client.setWalk(false)).ok);
-  assert.deepStrictEqual(s.settings(), { out: [], walk: false, look: { palette: 'warm', mode: 'system' } });
+  /* Local API round 3, rule 2: written once start-up is complete, not before */
+  assert.deepStrictEqual(s.settings(), { out: [], look: { palette: 'warm', mode: 'system' } });
   stuck = false;
   await s.retry();
+  assert.deepStrictEqual(s.settings(), { out: [], walk: false, look: { palette: 'warm', mode: 'system' } });
   assert.deepStrictEqual(s.state().look, { palette: 'warm', mode: 'system' });
 });
 

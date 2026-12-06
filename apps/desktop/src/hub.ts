@@ -9,15 +9,8 @@ import { savedTheme } from '@buddies/peel/theme';
 
 (async () => {
   const shell = createShell(window.__TAURI__);
-  addEventListener('error', e => { void shell.log(`error ${errorSeen(e)}`); });
-  addEventListener('unhandledrejection', e => { void shell.log(`rejected ${rejectionSeen(e)}`); });
-  addEventListener('securitypolicyviolation', e => { void shell.log(`error csp ${cspSeen(e)}`); });
   const worker = new SharedWorker('world.js', { name: 'world' }), world = worker.port;
-  worker.onerror = e => { void shell.log(`error world ${errorSeen(e as ErrorEvent)}`); };
-  let hub: ReturnType<typeof createHub> | null = null;
-  world.onmessage = (e: MessageEvent<FromWorld>) => { if (e.data.k === 'note') void shell.log(e.data.text); else hub?.world(e.data); };
-  world.start();
-  hub = createHub({
+  const hub = createHub({
     shell, send: (m: Message) => world.postMessage(m), wire: broadcastWire(), menuWire: broadcastWire(MENU_CHANNEL),
     /* No seed.json in the app folder: this build seeds no one. */
     seed: async () => { const r = await fetch('seed.json').catch(() => null); return r?.ok ? r.text() : null; },
@@ -26,5 +19,12 @@ import { savedTheme } from '@buddies/peel/theme';
        before the hub kept the look. */
     pageTheme: () => savedTheme(() => localStorage)
   });
+  /* Every line this page logs, the world's among them, goes through the hub's one log gate. */
+  addEventListener('error', e => { hub.note(`error ${errorSeen(e)}`); });
+  addEventListener('unhandledrejection', e => { hub.note(`rejected ${rejectionSeen(e)}`); });
+  addEventListener('securitypolicyviolation', e => { hub.note(`error csp ${cspSeen(e)}`); });
+  worker.onerror = e => { hub.note(`error world ${errorSeen(e as ErrorEvent)}`); };
+  world.onmessage = (e: MessageEvent<FromWorld>) => { hub.world(e.data); };
+  world.start();
   await hub.start();
 })();

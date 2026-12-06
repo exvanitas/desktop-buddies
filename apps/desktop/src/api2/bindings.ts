@@ -45,16 +45,20 @@ export const sameBinding = (a: Binding, b: Binding) => a.buddy === b.buddy && sa
    - in effect (`list`, `on` and the lookups): what's saved and still wanted, so a grant (a bind, the
      switch on) waits for the disk, and taking one away (unbind, Remove, the switch off) holds at once.
    A write that fails leaves the changes pending, for the next write: they're never dropped, so one
-   the person asked for, or a binding to a deleted buddy going, happens once the disk takes it. */
+   the person asked for, or a binding to a deleted buddy going, happens once the disk takes it.
+   What's pending is kept as what's wanted, whole, never as a list of changes: each buddy's latest
+   wins, so however many writes fail, it's never more than the bindings themselves. */
 export function createBindings(start: Binding[] = [], on = false) {
-  let saved: Kept = { on, bound: start.slice() }, pending: ((k: Kept) => Kept)[] = [];
-  let wanted = saved, now = saved;
+  let saved: Kept = { on, bound: start.slice() }, wanted = saved, now = saved;
   let asks: BindAsk[] = [];
   function settle() {
-    wanted = pending.reduce((k, f) => f(k), saved);
     now = { on: saved.on && wanted.on, bound: saved.bound.filter(b => wanted.bound.some(x => sameBinding(x, b))) };
   }
-  function change(f: (k: Kept) => Kept) { pending = [...pending, f]; settle(); }
+  function change(f: (k: Kept) => Kept) { wanted = f(wanted); settle(); }
+  /* How far what's wanted is from what's saved: the switch, and each binding on one side only. */
+  const differs = () => (saved.on !== wanted.on ? 1 : 0)
+    + wanted.bound.filter(b => !saved.bound.some(x => sameBinding(x, b) && x.badge === b.badge)).length
+    + saved.bound.filter(b => !wanted.bound.some(x => sameBinding(x, b) && x.badge === b.badge)).length;
   const of = (app: string) => now.bound.filter(b => same(b.app, app));
   /* Worked out on what's wanted, so it holds whatever comes before it is saved. */
   function bindIn(k: Kept, app: string, label: string, buddy: string): { k: Kept; added: Binding; lost: Binding[] } | null {
@@ -72,8 +76,8 @@ export function createBindings(start: Binding[] = [], on = false) {
     get on() { return now.on; },
     /* On disk: what the Manager shows. */
     get saved() { return saved; },
-    /* Changes not on disk yet. */
-    get pending() { return pending.length; },
+    /* How much isn't on disk yet: never more than the bindings and the switch, however many changes. */
+    get pending() { return differs(); },
     get asks() { return asks; },
     of,
     owner: (buddy: string) => now.bound.find(b => b.buddy === buddy),
@@ -139,10 +143,10 @@ export function createBindings(start: Binding[] = [], on = false) {
     /* A settings write starts: what it holds. Once it has finished, `commit` makes that the saved
        state, and says what was saved before. Only one write at a time: the hub's saver says so. */
     begin() {
-      const n = pending.length, k = wanted;
+      const k = wanted;
       return {
         kept: k,
-        commit() { const was = saved; saved = k; pending = pending.slice(n); settle(); return { was, now: k }; }
+        commit() { const was = saved; saved = k; settle(); return { was, now: k }; }
       };
     }
   };

@@ -17,7 +17,8 @@ export const LIMITS = {
   perBuddy: 30, /* requests a minute naming one bound buddy */
   lines: 4, /* new lines a minute through one buddy, from one app */
   perApp: 30, /* requests a minute from one app, times its bound buddies plus one */
-  all: 180, /* requests a minute from every version 2 app together */
+  all: 180, /* requests a minute from every version 2 app together, and anyone else */
+  door: 60, /* of those, requests a minute from anyone the person hasn't allowed, together */
   screen: 24, /* new lines a minute on the whole screen */
   freeEvery: 10_000, /* a lease renewal is free once in this long, per lease */
   events: 256, /* events kept per app */
@@ -147,7 +148,7 @@ export interface Buddy2 { id: string; name: string; out: boolean; copies: number
 export interface Binding2 { buddy: string; label: string }
 /* What hello says: the version, phase A or B, what this app may ask for now, its bindings, and where
    its events are. */
-export interface Hello { api: 2; phase: 'a'; can: Action[]; bindings: Binding2[]; events: string; poses: readonly ApiPose[] }
+export interface Hello { api: 2; phase: 'a'; can: Action[]; bindings: Binding2[]; events?: string; poses: readonly ApiPose[] }
 export type Reply2 =
   | ({ v: 2; id: string; ok: true } & Partial<Hello> & { buddies?: Buddy2[]; bound?: Binding2; asked?: true; lease?: number; cleared?: boolean })
   | { v: 2; id: string; ok: false; error: Error2; message: string };

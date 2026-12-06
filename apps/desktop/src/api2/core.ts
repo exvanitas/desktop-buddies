@@ -75,7 +75,8 @@ export const copyOf = (id: string) => { const i = id.indexOf('~'); return i < 0 
 /* What the hub saw last, to tell apps what changed. */
 export interface Seen { paused: boolean; hidden: boolean; out: Map<string, number>; names: Map<string, string> }
 
-export function createCore(host: CoreHost, bindings: Bindings, events: Events) {
+/* `closing`: made while Desktop Buddies is already quitting (settings read late), so it starts closed. */
+export function createCore(host: CoreHost, bindings: Bindings, events: Events, closing = false) {
   const leases = createLeases(host.now), limits = createLimits(host.now);
   /* Apps that spoke version 2 this run, by key: with the bound ones, they hear what's said to every
      app. Only allowed apps get here, and Remove takes one off, so it's never more than they are. */
@@ -94,7 +95,6 @@ export function createCore(host: CoreHost, bindings: Bindings, events: Events) {
   }
   let seen: Seen | null = null;
   /* Quitting: nothing more is written, so nothing can hold up a save of the Maker's. */
-  let closing = false;
 
   const allowed = (app: string) => host.consent(app) === 'allow';
   /* On: the person's switch, in effect, outside stress mode. */
@@ -165,6 +165,8 @@ export function createCore(host: CoreHost, bindings: Bindings, events: Events) {
   function endHold(buddy: string, why: HoldEnd) {
     const l = leases.end(buddy);
     if (!l) return;
+    /* Logged before the world hears, so what's drawn after it is drawn after the hold ended. */
+    host.note(`api 2: a hold ended: ${why}`);
     host.hold(buddy, null);
     tell(l.app, { e: 'hold-ended', buddy, why });
   }
@@ -255,9 +257,11 @@ export function createCore(host: CoreHost, bindings: Bindings, events: Events) {
   function act(req: Request2, app: string, scopes: { talk: boolean; bind: boolean }, count: number, bound: Binding | undefined, line: ReturnType<typeof sayLine> | undefined): Reply2 | Promise<Reply2> {
     const { id } = req;
     const no = (e: Error2) => refused(id, e);
-    /* Only once this run's file is on disk in place of any old one, and as things are then. */
+    /* Only once this run's file is on disk in place of any old one, and as things are then. Where its
+       events are is said only to an app that hears them: with its events off, whatever file of its
+       may still be on disk isn't one to read. */
     if (req.do === 'hello') return opened(app).then(ok => !ok ? no('not-saved') : !on() ? no('off') : !allowed(app) ? no('not-allowed')
-      : done(id, { api: 2, phase: 'a', can: can(app), bindings: bindingsOf(app), events: eventsPath(app), poses: API_POSES }));
+      : done(id, { api: 2, phase: 'a', can: can(app), bindings: bindingsOf(app), ...(hears(app) ? { events: eventsPath(app) } : {}), poses: API_POSES }));
     if (req.do === 'list') return list(id, app);
     if (req.do === 'bind') {
       if (!scopes.bind) return no('bind-off');
@@ -368,7 +372,8 @@ export function createCore(host: CoreHost, bindings: Bindings, events: Events) {
     const p = parseRead2(read), id = p.ok ? p.req.id : p.id;
     const app = p.ok && host.consent(p.req.app) === 'allow' ? host.name(p.req.app) : null;
     const free = p.ok && app !== null && freeRenewal(p.req, app);
-    const through = free || (app !== null ? limits.enter(app, bindings.of(app).length) : limits.door());
+    /* Every request draws from everyone's one bucket, a free renewal too: free only of its app's part. */
+    const through = free ? limits.renew() : app !== null ? limits.enter(app, bindings.of(app).length) : limits.door();
     if (!through) { limited(); return id ? refused(id, 'rate-limited') : null; }
     if (hushed) unhush();
     if (!p.ok) { host.note(`api 2: refused ${p.error}${p.id ? '' : ', no reply'}`); return p.id ? refused(p.id, p.error) : null; }
@@ -383,6 +388,9 @@ export function createCore(host: CoreHost, bindings: Bindings, events: Events) {
   return {
     leases,
     armedAt,
+    /* Her generation now: what version 1's wave carries, so it's dropped like any pose an app asked
+       for once she has a new one (the API off, say). */
+    gen: genOf,
     get limits() { return limits; },
     handleRead,
     /* The same, from raw JSON: tests, and nothing else. */

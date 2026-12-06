@@ -38,11 +38,18 @@ export function createLimits(now: () => number) {
     /* The fair share of everyone's limit an app gets while others are busy too. */
     share: shareOf,
     /* A request from anyone the person hasn't allowed, or that doesn't read: names are free and each is
-       a launch of the exe, so they're all counted together, whatever name they give. False past it.
-       Allowed apps don't count here, so a flood under made-up names can't shut them out. */
+       a launch of the exe, so they're all counted together, whatever name they give. It draws from
+       everyone's one bucket like any request, and only ever LIMITS.door of it, so a flood under
+       made-up names can't shut out the apps the person allowed. False past either. */
     door() {
-      if (w.count('door') >= LIMITS.all) return false;
-      w.add('door');
+      if (w.count('all') >= LIMITS.all || w.count('door') >= LIMITS.door) return false;
+      w.add('door'); w.add('all');
+      return true;
+    },
+    /* A lease renewal that's free of its app's part (core.ts): still a request, from the same bucket. */
+    renew() {
+      if (w.count('all') >= LIMITS.all) return false;
+      w.add('all');
       return true;
     },
     /* A request from an app the person allowed, before anything is done with it. Everyone's limit is

@@ -16,7 +16,7 @@ import { SAMPLE, SAMPLE_ID, allowed, errorOf, lasting, manifest, managerOpens, m
 
 test('off by default: a request is refused, and no Manager opens', async () => {
   const s = await setup();
-  assert.deepStrictEqual(s.state.api, { on: false, apps: [], asking: [], bindings: [], binds: [] });
+  assert.deepStrictEqual(s.state.api, { on: false, apps: [], asking: [], bindings: [], binds: [], live: true });
   const r = await s.ask({ do: 'list' });
   assert.deepStrictEqual(r, { v: 1, id: 'request-1', ok: false, error: 'off', message: MESSAGES.off });
   assert.strictEqual(managerOpens(s.exe), 0);
@@ -89,7 +89,7 @@ test('answers survive a restart, and a damaged list costs only itself', async ()
     await e.shell.dataWrite('library/pip/buddy.json', manifest('pip', 'Pip'));
     await e.shell.dataWrite('settings.json', JSON.stringify({ out: ['pip'], api: true, apiApps: [{ name: 'Good', allow: true }, { name: 'bad/name', allow: true }, { name: 'Two', allow: 'yes' }, 7, { name: 'good', allow: false }] }));
   });
-  assert.deepStrictEqual(s.state.api, { on: true, apps: [{ name: 'Good', allow: true }], asking: [], bindings: [], binds: [] });
+  assert.deepStrictEqual(s.state.api, { on: true, apps: [{ name: 'Good', allow: true }], asking: [], bindings: [], binds: [], live: true });
   assert.deepStrictEqual(s.state.buddies.map(b => b.status), ['out']);
 });
 
@@ -131,16 +131,19 @@ test('a reply holds only allowed fields: no paths, settings, or other apps', asy
   }
 });
 
-test('act: wave goes to every copy of her through the act route, and nothing else does', async () => {
+/* Round 3: version 1's wave carries her generation, as version 2's poses do, so one waiting for her
+   to land never plays once she has a new one (the API off, say). The world plays it on every copy. */
+test('act: wave goes to every copy of her as an app\'s pose, under her generation, and nothing else does', async () => {
   const s = await allowed();
   await s.command({ k: 'another', id: SAMPLE_ID });
   s.sent.length = 0;
   assert.strictEqual(errorOf(await s.ask({ do: 'act', buddy: SAMPLE_ID, action: 'wave' })), 'ok');
-  assert.deepStrictEqual(s.sent, [{ k: 'act', id: SAMPLE_ID, a: 'wave' }, { k: 'act', id: `${SAMPLE_ID}~1`, a: 'wave' }]);
+  assert.deepStrictEqual(s.sent, [{ k: 'pose', id: SAMPLE_ID, a: 'wave', gen: (s.sent[0] as { gen: number }).gen }]);
+  assert.ok(typeof (s.sent[0] as { gen: unknown }).gen === 'number');
   for (const action of ['dance', 'eat', 'chase', 'delete', 'WAVE', '__proto__', 'constructor']) {
     assert.strictEqual(errorOf(await s.ask({ do: 'act', buddy: SAMPLE_ID, action })), 'unknown-action', action);
   }
-  assert.strictEqual(s.sent.length, 2);
+  assert.strictEqual(s.sent.length, 1);
 });
 
 test('say: one clean line in her bubble, marked with the app', async () => {

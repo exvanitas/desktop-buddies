@@ -33,16 +33,18 @@ export const eventsPath = (app: string) => `${EVENTS}/${eventsName(app)}.json`;
 export interface EventsIO {
   wall(): number;
   run: string;
-  /* The app's events changed: whoever carries them takes the newest, and says whether a file holding
-     this or newer was written. */
-  changed(app: string, file: EventsFile): Promise<boolean>;
+  /* The app's events changed: whoever carries them takes the newest, and says whether this file was
+     written (true), wasn't (false), or was replaced by a newer one before it started (null), whose own
+     answer tells. */
+  changed(app: string, file: EventsFile): Promise<boolean | null>;
   cap?: number;
 }
 
 /* Each app's log is one generation of its file: it begins under a new `run`, and goes when the app's
    events are cleared. A log is `written` once a file of its own generation is on disk, in place of
-   whatever was there; until then nothing claims it is. */
-interface Log { run: string; last: number; events: Event[]; written: boolean }
+   whatever was there; until then nothing claims it is. `opening`: an open() is waiting for its write,
+   so another doesn't wait too: however long the disk takes, at most one open waits per app. */
+interface Log { run: string; last: number; events: Event[]; written: boolean; opening: boolean }
 
 export function createEvents(io: EventsIO) {
   const cap = io.cap ?? 256;
@@ -51,11 +53,11 @@ export function createEvents(io: EventsIO) {
   const logs = new Map<string, Log>();
   let made = 0;
   const fileOf = (l: Log): EventsFile => ({ v: 2, run: l.run, first: l.events[0]?.n ?? l.last + 1, last: l.last, events: l.events });
-  const begun = (key: string) => { const l: Log = { run: `${io.run}.${++made}`, last: 0, events: [], written: false }; logs.set(key, l); return l; };
-  /* The file, as the log is now: true once it, or a newer one of this generation, is written. */
+  const begun = (key: string) => { const l: Log = { run: `${io.run}.${++made}`, last: 0, events: [], written: false, opening: false }; logs.set(key, l); return l; };
+  /* The file, as the log is now: true once it is written, and the log still this generation. */
   function send(app: string, l: Log) {
     return io.changed(app, fileOf(l)).then(ok => {
-      const mine = ok && logs.get(app.toLowerCase()) === l;
+      const mine = ok === true && logs.get(app.toLowerCase()) === l;
       if (mine) l.written = true;
       return mine;
     }, () => false);
@@ -69,11 +71,14 @@ export function createEvents(io: EventsIO) {
       return e;
     },
     /* The app's log for this run, begun if it has none, and its file written if it isn't yet: true
-       once a file of this generation is on disk, false if that write failed, which the next open
-       tries again. */
+       once a file of this generation is on disk; false if that write failed or a newer one replaced it
+       before it started, or another open is still waiting for one. The next open tries again. */
     open(app: string): Promise<boolean> {
       const key = app.toLowerCase(), l = logs.get(key) ?? begun(key);
-      return l.written ? Promise.resolve(true) : send(app, l);
+      if (l.written) return Promise.resolve(true);
+      if (l.opening) return Promise.resolve(false);
+      l.opening = true;
+      return send(app, l).finally(() => { l.opening = false; });
     },
     file: (app: string) => { const l = logs.get(app.toLowerCase()); return l ? fileOf(l) : null; },
     /* This app's log goes. If it hears anything again, it starts again at 1, under a new run. */

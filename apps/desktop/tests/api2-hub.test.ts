@@ -379,7 +379,7 @@ test('limits: per app, growing with its buddies, and everyone together at the do
   assert.strictEqual(errorOf(await ask(s, { do: 'hello' }) as never), 'rate-limited');
   /* made-up names share the door, and filling it never shuts out an app the person allowed */
   s.clock.t += 60_000;
-  for (let i = 0; i < LIMITS.all; i++) await s.launch(JSON.stringify({ v: 2, id: `door-${i}-xxxx`, app: `Made up ${i % 50}`, do: 'hello' }));
+  for (let i = 0; i < LIMITS.door; i++) await s.launch(JSON.stringify({ v: 2, id: `door-${i}-xxxx`, app: `Made up ${i % 50}`, do: 'hello' }));
   assert.strictEqual(errorOf(await ask(s, { do: 'hello' }, 'Made up 51') as never), 'rate-limited', 'past everyone\'s');
   assert.strictEqual(errorOf(await ask(s, { do: 'hello' }) as never), 'ok', 'an allowed app still gets through');
 });
@@ -387,7 +387,7 @@ test('limits: per app, growing with its buddies, and everyone together at the do
 test('a flood past the limits is counted, not logged a line each', async () => {
   const s = await on();
   const logged = () => s.exe.calls.filter(c => c.cmd === 'log_line').length;
-  for (let i = 0; i < LIMITS.all; i++) await s.launch(JSON.stringify({ v: 2, id: `door-${i}-xxxx`, app: 'Made up', do: 'hello' }));
+  for (let i = 0; i < LIMITS.door; i++) await s.launch(JSON.stringify({ v: 2, id: `door-${i}-xxxx`, app: 'Made up', do: 'hello' }));
   const before = logged();
   for (let i = 0; i < 60; i++) await s.launch(JSON.stringify({ v: 2, id: `flood-${i}-xxxx`, app: 'Made up', do: 'hello' }));
   assert.ok(logged() - before <= 1, `${logged() - before} log lines for 60 refused`);
@@ -1014,4 +1014,182 @@ test('rule 3: every bind, unbind and switch change gives her a new generation, a
   const off = gens().at(-1)!;
   await s.command({ k: 'api', on: true });
   assert.ok(gens().at(-1)! > off, 'and on');
+});
+
+/* Round 4: every path through the rule's one place. */
+
+const settingsWrites = (s: Run) => s.exe.calls.filter(c => c.cmd === 'data_write' && c.path === 'settings.json').length;
+const retryAll = async (s: Run) => { for (const t of s.timers.splice(0)) t.f(); await s.done(); await wait(2); await s.done(); };
+
+/* Round 3 (Sol, Astra): settings read, then the recovery and the listing failed; a file opened then
+   came in under a deleted buddy's id, its unbind stayed pending, and the retry read the binding back
+   from disk with her now in the recovery, so pruning kept it. Rule 2: imports wait for the gate. */
+test('rule 2: a file opened while the recovery and listing fail waits for both, so it never inherits a deleted buddy\'s binding', async () => {
+  const GONE = 'cgone0seed';
+  const file = write({ ...read(SAMPLE), character: GONE, name: 'Newcomer' });
+  let lists = 0;
+  const s = await setup({}, async e => {
+    await library(e);
+    await e.shell.dataWrite('settings.json', JSON.stringify({ out: [OLIVE], api: true, apiApps: [{ name: 'Familiar', allow: true }], apiBound: [{ app: 'Familiar', label: 'Old', buddy: GONE }] }));
+    e.failUntil('data_list', 'disk busy', ((a: { dir?: string }) => a.dir === 'library' && ++lists <= 2) as never);
+  });
+  s.exe.emit('open-file', { name: 'newcomer.buddy', content: file });
+  await wait(5); await s.done();
+  assert.ok(!s.exe.files.has(`library/${GONE}/buddy.json`), 'not in before start-up is complete');
+  for (let i = 0; i < 5 && !s.state.buddies.some(b => b.id === GONE); i++) await retryAll(s);
+  assert.ok(s.state.buddies.some(b => b.id === GONE), 'then she came in');
+  assert.deepStrictEqual(s.state.api.bindings, [], 'with no binding');
+  const h = await ask(s, { do: 'hello' }) as { ok: boolean; bindings?: unknown[] };
+  assert.deepStrictEqual(h.ok && h.bindings, []);
+  assert.strictEqual(settingsNow(s).apiBound, undefined);
+});
+
+/* Round 3 (Astra): a buddy who's out couldn't be read for a moment; who's out lost her, and pruning
+   an unrelated binding saved that. Rule 2: a listing that can't read a folder never shortens who's out. */
+test('rule 2: a folder that can\'t be read for a moment at start-up keeps her copies in who\'s out, whatever is saved', async () => {
+  let reads = 0;
+  const s = await setup({}, async e => {
+    await library(e);
+    await e.shell.dataWrite('settings.json', JSON.stringify({ out: [OLIVE, 'pip', 'pip'], api: true, apiApps: [{ name: 'Familiar', allow: true }], apiBound: [{ app: 'Familiar', label: 'Old', buddy: 'cgone0seed' }] }));
+    e.failUntil('data_read', 'sharing violation', ((a: { path?: string }) => a.path === 'library/pip/buddy.json' && ++reads <= 1) as never);
+  });
+  await wait(5); await s.done();
+  assert.ok(settingsWrites(s) > 0, 'the pruning was saved');
+  assert.deepStrictEqual(settingsNow(s).out, [OLIVE, 'pip', 'pip'], 'with Pip still out');
+  assert.strictEqual(settingsNow(s).apiBound, undefined);
+});
+
+/* Round 3 (Sol, Astra): the recovery failed but the listing worked, so who's out was restored, and a
+   dismiss wrote settings before the recovery had. Rule 2: the saver writes nothing before the gate. */
+test('rule 2: nothing is written to settings until start-up is complete, a person\'s change included, which waits', async () => {
+  let moves = 0;
+  const s = await setup({}, async e => {
+    await library(e);
+    await e.shell.dataWrite('library/.outgoing/pip/buddy.json', manifest('pip', 'Pip'));
+    await e.shell.dataDelete('library/pip/buddy.json');
+    await e.shell.dataWrite('settings.json', JSON.stringify({ out: [OLIVE, 'pip'] }));
+    e.failUntil('data_move', 'locked', (() => ++moves <= 1) as never);
+  });
+  const before = settingsWrites(s);
+  assert.ok((await s.command({ k: 'dismiss', id: OLIVE })).ok);
+  assert.strictEqual(settingsWrites(s), before, 'nothing written yet');
+  for (let i = 0; i < 5 && settingsWrites(s) === before; i++) await retryAll(s);
+  assert.deepStrictEqual(settingsNow(s).out, ['pip'], 'written once it was complete');
+});
+
+/* Round 3 (Astra): the first settings read failed, so start-up never tidied events files: one from a
+   removed app stayed. Rule 7: the tidy runs once start-up is complete, whenever that is. */
+test('rule 7: old events files go once start-up is complete, even when that\'s on a retry', async () => {
+  const old = eventsPath('Removed App');
+  let reads = 0;
+  const s = await setup({}, async e => {
+    await library(e);
+    await e.shell.dataWrite(old, '{"v":2}');
+    e.failUntil('data_read', 'sharing violation', ((a: { path?: string }) => a.path === 'settings.json' && ++reads <= 1) as never);
+  });
+  await wait(5); await s.done();
+  assert.ok(s.exe.files.has(old), 'not before');
+  for (let i = 0; i < 5 && s.exe.files.has(old); i++) await retryAll(s);
+  assert.ok(!s.exe.files.has(old));
+});
+
+/* Round 3 (Sol, Astra): the quit listener came after start-up, so a quit during it was missed and
+   app-started was written during the quit. Rule 4: the listener comes first. */
+test('rule 4: a quit while starting up is heard: no events file is written', async () => {
+  const s = await setup({}, async e => {
+    await library(e);
+    await e.shell.dataWrite('settings.json', JSON.stringify({ out: [OLIVE], api: true, apiApps: [{ name: 'Familiar', allow: true }], apiBound: [{ app: 'Familiar', label: 'Antares', buddy: OLIVE }] }));
+    const readNow = e.shell.dataRead.bind(e.shell);
+    let quit = false;
+    e.shell.dataRead = async (p: string) => { if (p === 'settings.json' && !quit) { quit = true; e.emit('quitting', null); } return readNow(p); };
+  });
+  await wait(5); await s.done();
+  assert.ok(!s.exe.calls.some(c => c.cmd === 'data_write' && (c.path ?? '').includes('api/events')), 'nothing written after the quit');
+});
+
+/* Round 3 (Sol, Astra): version 1's wave queued in the air carried no generation, so the API off
+   didn't stop it. Rule 3: it carries hers, and the API off gives her a new one. */
+test('rule 3: version 1\'s wave carries her generation, and the API off moves it on', async () => {
+  const s = await on(['Claude Code']);
+  s.sent.length = 0;
+  assert.strictEqual(errorOf(await s.ask({ do: 'act', buddy: OLIVE, action: 'wave' })), 'ok');
+  const wave = s.sent.find((m): m is Extract<Message, { k: 'pose' }> => m.k === 'pose' && m.id === OLIVE);
+  assert.ok(wave && typeof wave.gen === 'number', JSON.stringify(s.sent));
+  await s.command({ k: 'api', on: false });
+  const drop = s.sent.filter((m): m is Extract<Message, { k: 'drop' }> => m.k === 'drop' && m.id === OLIVE).at(-1);
+  assert.ok(drop && drop.gen > wave.gen);
+});
+
+/* Round 3 (Sol, Astra): readRequest took `v` before it looked for keys given twice, so the last `v`
+   chose the handler and its bucket, and a cold start answered not-running. Rule 6. */
+test('rule 6: a request with a key twice is version 1\'s to refuse, whatever its `v`s say, and a cold start refuses it too', async () => {
+  const s = await on();
+  for (const raw of ['{"v":1,"id":"dup-one-xxxx","app":"Familiar","do":"hello","v":2}', '{"v":2,"id":"dup-two-xxxx","app":"Familiar","do":"hello","v":1}']) {
+    await s.launch(raw);
+    const id = /"id":"([^"]+)"/.exec(raw)![1]!;
+    const r = reply(s, id) as unknown as { v: number; error: string };
+    assert.deepStrictEqual([r.v, r.error], [1, 'bad-request'], raw);
+  }
+  const cold = await setup({ args: ['--api', '{"v":2,"id":"dup-cold-xxx","app":"Familiar","do":"hello","v":2}'] }, library);
+  const r = JSON.parse(text(cold.exe.files.get(replyPath('dup-cold-xxx'))!)) as { v: number; error: string };
+  assert.deepStrictEqual([r.v, r.error], [1, 'bad-request']);
+});
+
+/* Round 3 (Sol, Astra): with its events off, hello still said where its file was, which could still be
+   on disk if its delete failed. Rule 7: a path only to an app that hears. */
+test('rule 7: hello names the events file only while the app hears its events', async () => {
+  const s = await on();
+  const first = await ask(s, { do: 'hello' }) as { events?: string };
+  assert.strictEqual(first.events, eventsPath('Familiar'));
+  s.exe.failNext('data_delete', 'locked');
+  await s.command({ k: 'api-scope', app: 'Familiar', scope: 'events', on: false });
+  const h = await ask(s, { do: 'hello' }) as { ok: boolean; events?: string };
+  assert.ok(h.ok);
+  assert.ok(!('events' in h), JSON.stringify(h));
+});
+
+/* Round 3 (Sol, Astra): with the log stalled, the world's own lines went to the exe outside the gate.
+   Rule 5: they go through it, like the hub's. */
+test('rule 5: the world\'s lines go through the hub\'s one log gate', async () => {
+  const s = await on();
+  const go = s.exe.hold('log_line');
+  const before = s.exe.calls.filter(c => c.cmd === 'log_line').length;
+  for (let i = 0; i < 300; i++) s.hub.world({ k: 'note', text: `rate ticks=${i}` });
+  await s.done();
+  assert.ok(s.exe.calls.filter(c => c.cmd === 'log_line').length - before <= LOG_OUT, 'never more out than the gate lets');
+  go();
+  await wait(5); await s.done();
+  assert.ok(s.exe.logs.some(l => /rate ticks=/.test(l)), 'and they are logged');
+});
+
+/* Round 3 (Astra): Remove took the app off the Manager before it was saved, so a write that failed
+   brought it back at the next start. Rule 1: it's refused at once, and shown gone once saved. */
+test('rule 1: Remove revokes the app at once, and the Manager shows it gone only once that\'s saved', async () => {
+  const s = await on();
+  await bind(s);
+  const go = s.exe.hold('data_write', ((b: Uint8Array) => text(b).includes('"out"')) as never);
+  const removed = s.command({ k: 'api-forget', app: 'Familiar' });
+  await wait(5);
+  assert.deepStrictEqual(s.state.api.apps.map(a => a.name), ['Familiar'], 'still shown while the write is out');
+  assert.strictEqual(s.state.api.bindings.length, 1, 'and its buddy');
+  assert.notStrictEqual(errorOf(await within(ask(s, { do: 'pose', buddy: OLIVE, pose: 'think' })) as never), 'ok', 'but it can\'t drive her');
+  go();
+  assert.ok((await removed).ok);
+  assert.deepStrictEqual(s.state.api.apps, []);
+  assert.deepStrictEqual(s.state.api.bindings, []);
+});
+
+/* Round 3 (Sol, Astra): with --buddies, the Manager still offered Unbind, which changed the saved
+   binding. Rule 9: the API section isn't shown, and nothing of it changes settings. */
+test('rule 9: with --buddies the Manager shows nothing of the API, and nothing it could send changes it', async () => {
+  const s = await setup({ args: ['--buddies', '3'] }, async e => {
+    await library(e);
+    await e.shell.dataWrite('settings.json', JSON.stringify({ out: [OLIVE], api: true, apiApps: [{ name: 'Familiar', allow: true }], apiBound: [{ app: 'Familiar', label: 'Antares', buddy: OLIVE }] }));
+  });
+  await wait(5); await s.done();
+  assert.strictEqual(s.state.api.live, false);
+  for (const c of [{ k: 'api-unbind', buddy: OLIVE }, { k: 'api-forget', app: 'Familiar' }, { k: 'api', on: false }, { k: 'api-badge', buddy: OLIVE, on: false }] as Command[]) await s.command(c);
+  await s.command({ k: 'walk', on: false });
+  const kept = JSON.parse(text(s.exe.files.get('settings.json')!)) as { api?: boolean; apiApps?: unknown[]; apiBound?: { buddy: string; badge?: boolean }[] };
+  assert.deepStrictEqual([kept.api, kept.apiApps?.length, kept.apiBound], [true, 1, [{ app: 'Familiar', label: 'Antares', buddy: OLIVE }]]);
 });

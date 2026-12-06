@@ -494,16 +494,19 @@ try {
           $shownRecord = 'PROBE SHOWN "' + $pose + '"'
           Expect 'v2.hold_drawn' (Wait-For 'the held pose drawn' { $t = Read-Log $log; $t.Length -gt $mark -and $t.Substring($mark).Contains($shownRecord) } 6) "want $shownRecord$(if ((Read-Log $log).Substring($mark) -match 'PROBE SHOWN [^\r\n]*') { '; last: ' + $Matches[0] })"
           Expect 'v2.lease_ends_it' (Wait-For 'the lease' { (Said-Events $evPath) -contains 'hold-ended:lease' } 15) ((Said-Events $evPath) -join ' ')
-          # And what's drawn says so too: after the last time the overlay drew her held pose, it draws her
-          # in another one, not only the hub saying the hold ended while that image stays up.
-          $afterHold = {
+          # And what's drawn says so too: after the hub logged that the lease ran out (it logs that before
+          # the world hears), the overlay draws her in another pose. Only a draw logged after that line
+          # counts, so one from before the expiry, or the held pose staying up, can't pass.
+          $endedRecord = 'api 2: a hold ended: lease'
+          $afterExpiry = {
             $t = (Read-Log $log).Substring($mark)
-            $at = $t.LastIndexOf($shownRecord)
+            $at = $t.IndexOf($endedRecord)
             if ($at -lt 0) { return $false }
-            $later = [regex]::Matches($t.Substring($at + $shownRecord.Length), 'PROBE SHOWN "([^"]*)"')
+            $later = [regex]::Matches($t.Substring($at + $endedRecord.Length), 'PROBE SHOWN "([^"]*)"')
             return @($later | Where-Object { $_.Groups[1].Value -ne $pose }).Count -gt 0
           }
-          Expect 'v2.lease_ends_drawn' (Wait-For 'her own pose drawn again' $afterHold 10) "held $pose; shown since:$(([regex]::Matches((Read-Log $log).Substring($mark), 'PROBE SHOWN "[^"]*"') | ForEach-Object { ' ' + $_.Value }) -join '')"
+          $story = 'PROBE SHOWN "[^"]*"|api 2: a hold ended: [a-z]+'
+          Expect 'v2.lease_ends_drawn' (Wait-For 'her own pose drawn after the expiry' $afterExpiry 10) "held $pose; since the hold:$(([regex]::Matches((Read-Log $log).Substring($mark), $story) | ForEach-Object { ' ' + $_.Value }) -join '')"
 
           $r = Send $asker 'act' ($bj + ',"action":"wave"')
           Expect 'v2.v1_wave_still_works' ((Err $r) -eq 'ok') (Err $r)

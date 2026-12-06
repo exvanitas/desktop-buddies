@@ -15,7 +15,7 @@ import { createBuddyMenu } from './buddy-menu';
 import { createLibrary, type Prepared, type Shelved } from './library';
 import { API_ACTIONS, LIMITS, apiArg, createLocalApi, notRunning, readRequest, validApp, type ApiAction } from './local-api';
 import { createLogGate } from './log-gate';
-import { createSaver } from './saver';
+import { NotOpen, createSaver } from './saver';
 import { PLAYS, type Answer, type ApiApp, type Scope, type BuddyRow, type Command, type Exported, type HubState, type Imported, type MakerOpened, type MakerSaved, type Said } from './manager-api';
 import { createMakerWindows } from './maker-window';
 import { createManagerWindow } from './manager-window';
@@ -194,8 +194,9 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
   /* Wanted and not done yet, tried with everything else until it is. */
   let wantManager = false, trayStale = false;
   /* settings.json: one write at a time, changes made meanwhile in the next, and every wait for one
-     ended, true or false (saver.ts). Nothing is written until who's out is restored: stock(). */
-  const saver = createSaver(() => saveSettings());
+     ended, true or false (saver.ts). It writes nothing until start-up is complete (stock()): before
+     then a save fails as a failed write does, and the changes wait for the first that can. */
+  const saver = createSaver(() => saveSettings(), () => complete);
   /* The tray icon goes by the newest monitor list, numbered as each one arrived, so one the exe sent
      before its answer at start-up can't replay after it. Its last try is kept apart from the menu:
      a menu retry never sends it again, and one that failed is tried again only at another scale. */
@@ -204,9 +205,11 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
   const unread = new Map<string, string | null>(); /* imported and not read back yet, with the failure that says so */
   /* Who's out has been restored. Until then nothing changes it, so nothing can be saved over it. */
   let restored = false, waitFailure: string | null = null;
-  /* Settings have been read (with version 2's bindings), who was in the library at the first recovery,
-     whether bindings to anyone else have been pruned, and imports waiting for settings: stock(). */
-  let bindingsRead = false, atStart: Set<string> | null = null, pruned = false, importsOpen = false;
+  /* Start-up is one gate (stock()): `complete` once settings, the library's recovery and its listing
+     have all been read in the same attempt. Until then nothing is written to settings (the saver),
+     nothing is pruned, and every file opened waits (`parked`). Then, once: bindings to anyone who
+     wasn't there are pruned, files come in, the apps hear the app started, and old events files go. */
+  let complete = false;
   const parked: (() => void)[] = [];
   let noSeed = false, failures: Failure[] = [], failed = 0, saving = false;
   let walk = true, exclude: string[] = [], apps: string[] = [], seen: WindowEntry[] = [], lastSeq = 0;
@@ -216,6 +219,10 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
   /* The local API: what the person said about each app, and the apps waiting on them. The switch is
      kept with version 2's bindings, and shown as saved (api2/bindings.ts). */
   let apiApps: ApiApp[] = [], asking: string[] = [];
+  /* The apps as settings.json has them: what the Manager shows, so Remove, Allow and an app's switches
+     show once they're saved, as bindings do. What's in effect is apiApps: taking access away holds at
+     once. */
+  let appsSaved: ApiApp[] = [];
   /* The look, once settings.json is read and, on a first run of a version with palettes, chosen. A
      window that asks before then hears it when it's known. */
   let look: Look | null = null;
@@ -278,7 +285,7 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     return { id: b.id, name: b.name, image: b.buddy.base.src, status: n ? 'out' : 'home', copies: n, can: PLAYS.filter(a => canDo(b.buddy, a)), rev: revisions.of(b.id), talks: !quiet.includes(b.id) };
   });
   const replacing = () => waiting.map(q => ({ ask: q.ask, id: q.id, name: shelf.find(b => b.id === q.id)?.name ?? q.was ?? q.called, called: q.called, file: q.file.name }));
-  const state = (): HubState => ({ ready: stocked, buddies: rows(), hidden, paused, autostart, packaged, files, walk, exclude, apps, names, talk, maker: true, failures, api: { on: bindings.saved.on, apps: apiApps, asking, bindings: bindings.saved.bound, binds: bindings.asks }, replacing: replacing(), look });
+  const state = (): HubState => ({ ready: stocked, buddies: rows(), hidden, paused, autostart, packaged, files, walk, exclude, apps, names, talk, maker: true, failures, api: { on: bindings.saved.on, apps: appsSaved, asking, bindings: bindings.saved.bound, binds: bindings.asks, live: copies === null }, replacing: replacing(), look });
   /* Everyone hears, and version 2's apps hear what the person changed. */
   const publish = () => {
     wire.post({ k: 'state', state: state() });
@@ -314,8 +321,9 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
   /* Only ever through the saver. Version 2's switch and bindings are what's wanted as the write
      starts, saved once it has finished: nothing of them is shown or told before. */
   async function saveSettings() {
-    const api = core.begin(), { on, bound } = api.kept;
+    const api = core.begin(), { on, bound } = api.kept, apps = apiApps;
     await shell.dataWrite(SETTINGS, JSON.stringify({ out: roster.list(), ...(noSeed ? { noSeed } : {}), ...(walk ? {} : { walk }), ...(exclude.length ? { exclude } : {}), ...(on ? { api: true } : {}), ...(apiApps.length ? { apiApps } : {}), ...(bound.length ? { apiBound: bindingsOut(bound) as Binding[] } : {}), ...(names ? {} : { names }), ...(talk ? {} : { talk }), ...(quiet.length ? { quiet } : {}), ...(look ? { look } : {}) } satisfies Settings));
+    appsSaved = apps;
     api.commit();
   }
   /* No file is a first run, and nothing else is. A read says nothing structured about why it failed,
@@ -417,9 +425,9 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     /* After anything above that can change who's out. */
     const want = wantWindows();
     if (want !== watching) await attempt(watchWindows(want));
-    /* Nothing is written before who's out is restored, so a start that hasn't read everything yet
-       can't save over what it hasn't read. */
-    if (restored && saver.due) await attempt(saver.save());
+    /* The saver writes nothing before start-up is complete, so a start that hasn't read everything
+       yet can't save over what it hasn't read: until then the changes wait, and that's no error. */
+    if (restored && saver.due) await attempt(saver.save().catch(e => { if (!(e instanceof NotOpen)) throw e; }));
     if (trayStale) await attempt(tray());
     else { const icon = iconDue(); if (icon) await trayIcon(icon); }
     return ok;
@@ -438,19 +446,17 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     let settings: Settings | null = null, recovered = false;
     if (!restored) await attempt(loadSettings().then(r => {
       const s = r.s;
-      settings = s; if (look === null) lookFrom = r.look; noSeed ||= !!s.noSeed || r.damaged; walk = s.walk !== false; exclude = s.exclude ?? []; apiApps = s.apiApps ?? [];
-      bindings = createBindings(s.apiBound ?? [], !!s.api); core = makeCore(); bindingsRead = true;
+      settings = s; if (look === null) lookFrom = r.look; noSeed ||= !!s.noSeed || r.damaged; walk = s.walk !== false; exclude = s.exclude ?? []; apiApps = s.apiApps ?? []; appsSaved = apiApps;
+      bindings = createBindings(s.apiBound ?? [], !!s.api); core = makeCore();
       names = s.names !== false; talk = s.talk !== false; quiet = s.quiet ?? []; sendLook();
     }));
-    /* Files opened before settings were read wait until now: an import drops any binding saved to
-       her id (core.arrived), which it can only do once the bindings it would drop have been read. So
-       a buddy deleted just before a stop can't hand her app one imported under her id. */
-    if (bindingsRead && !importsOpen) { importsOpen = true; for (const go of parked.splice(0)) go(); }
+    /* Who was here at this attempt's recovery, before anything is seeded: what pruning goes by, if
+       this attempt completes. Nothing can come in meanwhile: files wait for the gate. */
+    let here: Set<string> | null = null;
     await attempt((async () => {
       const there = await library.recover();
       found ??= there.filter(id => !addedHere.has(id));
-      /* Who was here at the first recovery, before anything is seeded: what pruning goes by. */
-      atStart ??= new Set(there);
+      here = new Set(there);
       recovered = true;
       if ((restored || settings) && !noSeed && await library.empty()) {
         /* A build may ship no first buddy: then the Manager's empty state is the first run. */
@@ -466,15 +472,24 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
       roster.load(out ?? shelf.slice(0, 1).map(b => b.id));
       if (out || recovered) { restored = true; forget(waitFailure); }
     })());
-    if (ok) { const was = roster.list().length; roster.keep(new Set([...shelf.map(b => b.id), ...unread.keys()])); partial ||= roster.list().length < was; }
-    /* Only once settings, the recovery and the listing have all been read, and never in stress mode,
-       which leaves bindings alone: a binding to a buddy who wasn't here at the first recovery,
-       deleted just before a stop, goes, so a buddy seeded or imported later under her id comes free.
-       Until then nothing is pruned, and nothing is written (reconcile), so a start that can't read
-       the library can't save an empty roster or drop a binding. */
-    if (ok && !pruned && bindingsRead && atStart && copies === null) { core.prune(atStart); pruned = true; }
+    /* Who's out keeps only buddies with a folder: one whose folder couldn't be read this time stays in
+       it, so no write can leave her out because her manifest couldn't be read for a moment. */
+    if (ok) { const was = roster.list().length; roster.keep(new Set([...shelf.map(b => b.id), ...unread.keys(), ...skipped])); partial ||= roster.list().length < was; }
+    if (ok && !complete) gateOpens(here ?? new Set());
     chooseLook();
     return ok;
+  }
+  /* The gate opens, once (stock()): settings, the recovery and the listing all read in one attempt. */
+  function gateOpens(here: Set<string>) {
+    complete = true;
+    /* A binding to a buddy who wasn't here, deleted just before a stop, goes, so a buddy seeded or
+       imported later under her id comes free. Never in stress mode, which leaves bindings alone. */
+    if (copies === null) core.prune(here);
+    /* Files opened before now come in, after the pruning: an import drops any binding to her id
+       (core.arrived), which only holds once it can't be pruned back or read back from disk. */
+    for (const go of parked.splice(0)) go();
+    core.started();
+    void later(tidyEvents, 'tidying events');
   }
 
   /* Everything that's still to do, tried until it's done. The library is only tried again on the
@@ -504,7 +519,13 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     await catchUp();
   }
 
-  async function reload() { shelf = (await library.list(() => { partial = true; })).sort(byName); }
+  /* Folders the last listing couldn't read: who's out keeps them (stock()). */
+  let skipped = new Set<string>();
+  async function reload() {
+    const missed = new Set<string>();
+    shelf = (await library.list(id => { partial = true; missed.add(id); })).sort(byName);
+    skipped = missed;
+  }
   const forget = (failure?: string | null) => { failures = failures.filter(f => f.id !== failure); };
   /* One buddy changed. Reading all of them for that is slow with 200, and `list` skips what it
      can't read, so only this can say a buddy really was read. */
@@ -643,9 +664,9 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     const chars = f.content?.length ?? 0;
     if (!room(chars)) return importFailed(f, tooManyWaiting(f.name), 'too many waiting');
     inbound++; inboundChars += chars;
-    /* Every import waits for settings to be read (stock). Outside the queue, which stock's retries
-       need. */
-    const stockedNow = importsOpen ? Promise.resolve() : new Promise<void>(r => parked.push(r));
+    /* Every import waits for start-up to be complete (stock). Outside the queue, which stock's
+       retries need. */
+    const stockedNow = complete ? Promise.resolve() : new Promise<void>(r => parked.push(r));
     return stockedNow.then(() => queued(() => { inbound--; inboundChars -= chars; return job(); }, 'an import'));
   }
   /* One sent from outside that's refused at the door shows the Manager, as any failure of one does. */
@@ -857,7 +878,9 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     /* Nothing kept is ever dropped to make room: at capacity, nobody new is asked. */
     ask: app => askApp(app),
     buddies: () => shelf.map(b => ({ id: b.id, name: b.name, out: roster.count(b.id) > 0, copies: roster.count(b.id), can: API_ACTIONS.filter(a => canDo(b.buddy, a)) })),
-    act: (id: string, a: ApiAction) => actOn(id, a),
+    /* Under her generation now, as any pose an app asks for: one that waits for her to land is
+       dropped if she has a new one by then (the API off, say). */
+    act: (id: string, a: ApiAction) => send({ k: 'pose', id, a, gen: core.gen(id) }),
     say: (id, text, app) => { if (roster.count(id)) { core.said(id); send({ k: 'say', id: copyId(id, 0), text, from: app }); } }
   });
   /* Version 2: bindings the person confirmed, poses, holds, lines with a bubble id, and events back.
@@ -887,7 +910,7 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
   }
   /* Quitting: no reply or events file starts being written from then on (road-a.ts). */
   let quitting = false;
-  const road = createRoadA({ shell, note, stopped: () => quitting, v1: read => api.handleRead(read), v2: read => core.handleRead(read) });
+  const road = createRoadA({ shell, note, after, stopped: () => quitting, v1: read => api.handleRead(read), v2: read => core.handleRead(read) });
   const events = createEvents({ wall, run: randomStart().toString(36), changed: (app, file) => road.events(app, file) });
   let bindings = createBindings();
   /* Bind question ids count on from a random start, as import questions do. */
@@ -920,12 +943,14 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     asked: () => { publish(); void later(showManager, 'showing the Manager'); },
     saved: () => { const gen = saver.change(); void later(catchUp, 'saving the bindings'); return saver.settled(gen); },
     shown: publish
-  }, bindings, events);
+  }, bindings, events, quitting);
   let core = makeCore();
   /* What the world tells the hub. */
   function fromWorld(m: FromWorld) {
     if (m.k === 'heard') { if (copies === null) core.heard(m.id, m.what, m.where && { copy: copyOf(m.id).copy, ...m.where }); }
     else if (m.k === 'where') whereWaiting.get(m.n)?.(m.list);
+    /* The world's own lines, its tick reports among them: through the one log gate, like the hub's. */
+    else if (m.k === 'note') note(m.text);
   }
   /* Never throws, and never opens the Manager unless there's an app or a bind to ask about. */
   const apiLaunch = (raw: string) => road.launch(raw);
@@ -1089,7 +1114,12 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     clear: async ({ id }) => { failures = id ? failures.filter(f => f.id !== id) : []; publish(); return OK; }
   };
   /* async, so a command nobody knows is answered as broken, not left hanging */
-  const run = async (c: Command) => commands[c.k](c as never);
+  /* Stress mode (--buddies) has the API off entirely: the Manager shows none of it, and nothing it
+     could still be sent changes the switch, an app or a binding. */
+  const run = async (c: Command) => {
+    if (copies !== null && c.k.startsWith('api')) { note(`manager ${c.k}: the API is off with --buddies`); return OK; }
+    return commands[c.k](c as never);
+  };
 
   /* Only reading the buddy holds the queue. The dialog stays open for as long as someone leaves it,
      and the tray, monitors and imports can't wait for that. */
@@ -1233,6 +1263,8 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     /* Listening starts inside the queue's first job, so nothing an event queues can run ahead of
        it. It has to start before take_opened, or a file sent as an event would be missed. */
     await later(async () => {
+      /* First, so nothing this run starts writing can miss the quit. */
+      await shell.on('quitting', quit);
       wire.listen(heard);
       menuWire?.listen(m => { if (m.k.startsWith('menu-')) buddyMenu.heard(m); else if (m.k === 'look-ask') tellLook(); else avifHeard(m); });
       await shell.on('cursor', c => send({ k: 'cursor', ...c }));
@@ -1251,8 +1283,6 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
       });
 
       stocked = await stock();
-      if (restored) { core.started(); void later(tidyEvents, 'tidying events'); }
-      await shell.on('quitting', quit);
       autostart = await shell.autostart();
       await readFiles();
       system(await shell.system());
@@ -1262,7 +1292,7 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
       const opened = await shell.takeOpened();
       /* Read settings or not, a file at launch takes the way it always has: at once if it can, else
          it waits like any other. */
-      for (const f of opened) { if (importsOpen) await launched(f); else arrived(f); }
+      for (const f of opened) { if (complete) await launched(f); else arrived(f); }
       /* The Manager opens with the app. Not at sign-in, which is the only way Start with Windows runs
          it, since its Run entry carries no flag. A file at launch has its own way. */
       if (o.manager && !autostart && !opened.length && !info.args.some(isBuddyFile)) await showManager();
@@ -1271,5 +1301,5 @@ export function createHub({ shell, send, seed, after, wire, menuWire, windows = 
     });
   }
 
-  return { start, world: fromWorld, get settled() { return queue; } };
+  return { start, world: fromWorld, note, get settled() { return queue; } };
 }

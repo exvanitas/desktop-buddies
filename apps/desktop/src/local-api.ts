@@ -135,10 +135,12 @@ export function readRequest(raw: unknown): Read {
   let o: unknown;
   try { o = JSON.parse(raw); } catch { return { ok: false, v: 1, error: 'bad-request' }; }
   if (o === null || typeof o !== 'object' || Array.isArray(o)) return { ok: false, v: 1, error: 'bad-request' };
-  const r = o as Record<string, unknown>, v = r.v === 2 ? 2 : 1;
+  const r = o as Record<string, unknown>;
   const id = has(r, 'id') && typeof r.id === 'string' && ID.test(r.id) ? { id: r.id } : {};
-  if (twiceKeyed(raw)) return { ok: false, v, error: 'bad-request', ...id };
-  return { ok: true, v, o: r, ...id };
+  /* Before `v` is looked at: a request with a key twice says nothing about its version, so it's
+     version 1's to refuse, at version 1's door, whatever either `v` said. */
+  if (twiceKeyed(raw)) return { ok: false, v: 1, error: 'bad-request', ...id };
+  return { ok: true, v: r.v === 2 ? 2 : 1, o: r, ...id };
 }
 
 /* Strict: version 1, with exactly the keys its action takes. From what readRequest read. */
@@ -274,8 +276,11 @@ export function createLocalApi(host: ApiHost) {
   };
 }
 
-/* The reply for a launch that started the app, which then quits. */
+/* The reply for a launch that started the app, which then quits: what readRequest refused is refused
+   as it would be with the app running, and anything else wasn't run. */
 export function notRunning(read: Read): Reply | null {
   const id = read.id;
-  return id ? { v: 1, id, ok: false, error: 'not-running', message: MESSAGES['not-running'] } : null;
+  if (!id) return null;
+  const error = read.ok ? 'not-running' : read.error;
+  return { v: 1, id, ok: false, error, message: MESSAGES[error] };
 }

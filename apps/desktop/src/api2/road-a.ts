@@ -9,16 +9,34 @@ import type { Shell } from '../shell';
 import { EVENTS, eventsPath, type EventsFile } from './events';
 import { refused, type Reply2 } from './schema';
 
+/* How long a delete that failed waits before it's tried again, doubling to the most. */
+export const CLEAR_RETRY_MS = 2000, CLEAR_RETRY_MAX_MS = 60_000;
+
 /* The one writer for events files. Whole files, newest wins: each path has at most one write or delete
-   in flight, and a newer one for it replaces one waiting, so there are never more waiting than there
-   are paths, and a delete can never land after a later write. `stopped` is asked as each write is
-   about to start, never when it's queued: once it says yes, nothing more starts, whatever was
-   waiting. Each put says whether what it asked for happened: true once a write of its body or a newer
-   one for that path finished, or its delete did. */
-export function createLatest(io: { shell: Pick<Shell, 'dataWrite' | 'dataDelete'>; note(line: string): void; stopped(): boolean }) {
-  /* a body to write, or null to delete, and who's waiting to hear how it went */
-  interface Wait { body: string | null; done: ((ok: boolean) => void)[] }
+   in flight and one waiting, and a newer one for it replaces the one waiting, whose caller hears at
+   once that it was replaced (null), so nothing is held for it however long the disk takes. A write
+   that replaces a delete still clears: if the write fails, the delete is done instead, so a file from
+   an earlier generation never stays because a newer one couldn't be written. A delete that fails is
+   logged and tried again, unless something newer for that path has come since. `stopped` is asked as
+   each write is about to start, never when it's queued: once it says yes, nothing more starts,
+   whatever was waiting. Each put says what happened: true once done, false if it failed or never
+   started, null if it was replaced before it started. */
+export function createLatest(io: { shell: Pick<Shell, 'dataWrite' | 'dataDelete'>; note(line: string): void; stopped(): boolean; after?(ms: number, f: () => void): void }) {
+  /* a body to write, or null to delete; whether the file must go if the write fails; who's waiting */
+  interface Wait { body: string | null; clear: boolean; done: (r: boolean | null) => void }
   const waiting = new Map<string, Wait>(), flying = new Map<string, Promise<void>>();
+  /* How many puts each path has had, so a retry can tell if anything came since; and each path's wait. */
+  const puts = new Map<string, number>(), backoff = new Map<string, number>();
+  async function clear(path: string) {
+    try { await io.shell.dataDelete(path); backoff.delete(path); return true; }
+    catch (e) {
+      const wait = backoff.get(path) ?? CLEAR_RETRY_MS, at = puts.get(path);
+      backoff.set(path, Math.min(wait * 2, CLEAR_RETRY_MAX_MS));
+      io.note(`api 2: couldn't delete events, trying again in ${wait / 1000} s: ${e}`);
+      io.after?.(wait, () => { if (puts.get(path) === at && !io.stopped()) void put(path, null); });
+      return false;
+    }
+  }
   function fly(path: string) {
     const p = (async () => {
       for (;;) {
@@ -27,25 +45,26 @@ export function createLatest(io: { shell: Pick<Shell, 'dataWrite' | 'dataDelete'
         waiting.delete(path);
         let ok = false;
         if (!io.stopped()) {
-          try { if (w.body !== null) await io.shell.dataWrite(path, w.body); else await io.shell.dataDelete(path); ok = true; }
-          /* A delete that fails is tried again when Desktop Buddies next starts (tidyEvents). */
-          catch (e) { io.note(`api 2: couldn't ${w.body !== null ? 'write' : 'delete'} events: ${e}`); }
+          if (w.body === null) ok = await clear(path);
+          else {
+            try { await io.shell.dataWrite(path, w.body); ok = true; backoff.delete(path); }
+            catch (e) { io.note(`api 2: couldn't write events: ${e}`); if (w.clear) await clear(path); }
+          }
         }
-        for (const d of w.done) d(ok);
+        w.done(ok);
       }
     })();
     flying.set(path, p);
     return p;
   }
   function put(path: string, body: string | null) {
-    return new Promise<boolean>(done => {
+    return new Promise<boolean | null>(done => {
       const was = waiting.get(path);
-      /* One waiting hears how a newer one of the same kind went: a write replaced by a delete, or a
-         delete by a write, hears no. */
-      const carry = !!was && (was.body === null) === (body === null);
-      if (was && !carry) for (const d of was.done) d(false);
-      const carried = carry ? was!.done : [];
-      waiting.set(path, { body, done: [...carried, done] });
+      puts.set(path, (puts.get(path) ?? 0) + 1);
+      /* The one waiting is replaced, and hears so now: null, for the newer one's answer to tell, but
+         false for a write a delete replaced, since what it asked for won't be on disk. */
+      if (was) was.done(was.body !== null && body === null ? false : null);
+      waiting.set(path, { body, clear: body === null || !!was?.clear || was?.body === null, done });
       if (!flying.has(path)) void fly(path);
     });
   }
@@ -62,6 +81,8 @@ export interface RoadIO {
   note(line: string): void;
   /* Quitting: no reply or events file is written from then on. */
   stopped(): boolean;
+  /* A timer, for a delete that failed to be tried again. */
+  after?(ms: number, f: () => void): void;
   v1(read: Read): Reply | null;
   v2(read: Read): Promise<Reply2 | null>;
 }

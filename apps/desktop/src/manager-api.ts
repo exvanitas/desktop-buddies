@@ -51,7 +51,8 @@ export interface ApiApp { name: string; allow: boolean; talk?: false; events?: f
 export type Scope = 'talk' | 'events' | 'bind';
 /* `bindings`: which buddy each app drives, and the label it gave her; `binds`: apps asking for one,
    waiting on the person, oldest first. */
-export interface ApiState { on: boolean; apps: ApiApp[]; asking: string[]; bindings: Binding[]; binds: BindAsk[] }
+/* `live`: false in stress mode (--buddies), which has the API off entirely: nothing of it shows. */
+export interface ApiState { on: boolean; apps: ApiApp[]; asking: string[]; bindings: Binding[]; binds: BindAsk[]; live?: boolean }
 
 export type Command =
 | { k: 'call'; id: string }

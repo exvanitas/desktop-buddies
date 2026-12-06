@@ -2,7 +2,7 @@
 /* The Manager's bind questions: the buddy picked in each is kept only as long as the question. */
 import assert from 'node:assert';
 import { test } from 'vitest';
-import { createAsking, type ApiView } from '../src/manager/asking';
+import { createApiSetting, createAsking, type ApiView } from '../src/manager/asking';
 
 const base: ApiView = { on: true, apps: [], asking: [], bindings: [], binds: [], ready: true, buddies: [{ id: 'olive', name: 'Olive' }, { id: 'pip', name: 'Pip' }] };
 const pickIn = (el: HTMLElement) => el.querySelector('select.bind-pick') as HTMLSelectElement;
@@ -30,4 +30,16 @@ test('rule 5: while its question waits, a pick survives every redraw', () => {
   a.update({ ...base, binds: [q], buddies: [...base.buddies, { id: 'zed', name: 'Zed' }] });
   assert.strictEqual(pickIn(a.el).value, 'pip');
   assert.strictEqual(a.picks, 1);
+});
+
+/* Round 3 (Sol, Astra): with --buddies the Manager still offered Unbind. Rule 9: nothing of the API shows. */
+test('rule 9: in stress mode the API setting and its questions are hidden', () => {
+  const s = createApiSetting({ setOn() {}, forget() {}, scope() {}, unbind() {}, badge() {} });
+  const a = createAsking({ answer() {}, bind() {} });
+  const v = { ...base, apps: [{ name: 'Familiar', allow: true }], bindings: [{ app: 'Familiar', label: 'Antares', buddy: 'olive', badge: true }], binds: [{ ask: 'b1', app: 'Familiar', label: 'Pip' }] };
+  s.update(v); a.update(v);
+  assert.ok(!s.el.hidden && !a.el.hidden);
+  s.update({ ...v, live: false }); a.update({ ...v, live: false });
+  assert.ok(s.el.hidden, 'the setting, Unbind with it');
+  assert.ok(a.el.hidden, 'and the questions');
 });

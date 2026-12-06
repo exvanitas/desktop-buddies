@@ -45,7 +45,7 @@ export function createState({ between }: Tools): PetState {
   const P: PetState = {
     x: 0, y: 0, on: null, k: 1, home: '', pierce: false, bound: null, aim: null, spot: null, vx: 0, vy: 0, dir: 1, state: 'air', t: 0, dur: 0, arg: null,
     thrown: false, catches: false, hard: false, sp: between(.9, 1.12), chatT: between(300, 900), awake: 0,
-    swing: 0, swv: 0, hx: 0, hy: 0, roll: 0, rollBy: NaN, cool: 0, shyDone: false, hover: false, lastSay: 0, crumbT: 0, clicks: [], impact: 0, still: 0, shaken: false, hold: null, ease: null, placed: 0, clip: null,
+    swing: 0, swv: 0, hx: 0, hy: 0, roll: 0, rollBy: NaN, cool: 0, shyDone: false, hover: false, lastSay: 0, crumbT: 0, clicks: [], impact: 0, still: 0, shaken: false, hold: null, ease: null, placed: 0, clip: null, gen: null,
     /* What she does once she's free, and whose it is (runner.ts Playing). Writing `next` makes it her
        own; only the runner's queue says it's another app's, after. */
     get next() { return next; },

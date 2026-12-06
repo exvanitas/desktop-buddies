@@ -3,8 +3,12 @@
    made meanwhile. Whoever needs a change on disk waits for it (`settled`), and every wait ends: true
    once a write holding it has finished, false when the write that would have held it failed, at
    once if that write has failed already. A failed change isn't forgotten: it's still due, and the
-   next write holds it. */
-export function createSaver(write: () => Promise<void>) {
+   next write holds it.
+   `open`: whether anything may be written yet. Until it says so (start-up hasn't read everything it
+   would write over), a save writes nothing and fails as a failed write does: the changes stay due,
+   and whoever waits hears no, until a save once it's open writes them. */
+export class NotOpen extends Error { constructor() { super('settings not written: still starting'); } }
+export function createSaver(write: () => Promise<void>, open: () => boolean = () => true) {
   let dirty = 0, clean = 0, out: Promise<void> | null = null;
   /* how far the last write tried to get, and whether it failed */
   let tried = 0, failed = false;
@@ -26,6 +30,7 @@ export function createSaver(write: () => Promise<void>) {
     const upTo = dirty;
     if (clean >= upTo) return;
     tried = upTo;
+    if (!open()) { failed = true; end(upTo, false); throw new NotOpen(); }
     const p = write();
     out = p;
     try { await p; clean = Math.max(clean, upTo); failed = false; end(upTo, true); }

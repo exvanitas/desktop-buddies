@@ -803,7 +803,7 @@ test('an act for a buddy whose id is all is hers alone; everyone has its own mes
    whoever started it what the person did, with where she came down after a throw. */
 /* A world with one buddy who has her own Think, standing on the floor, and what it tells the hub.
    Each step lets what was told after it go, as a worker's tick does. */
-async function v2desk() {
+async function v2desk(poses?: BuddyData['poses']) {
   const clock = { t: 0 }, told: { k: string; [k: string]: unknown }[] = [], timers: { at: number; f: () => void }[] = [];
   const host = createHost({
     random: mulberry32(5), now: () => clock.t, note: () => {}, tell: m => told.push(JSON.parse(JSON.stringify(m))),
@@ -811,7 +811,7 @@ async function v2desk() {
   });
   const hub: Port = { postMessage() {} };
   host.connect(hub);
-  const olive = { ...BUDDY('b0'), poses: { think: { frames: [{ src: 'data:image/png;base64,T', bb: { x0: 0, y0: 0, x1: 1, y1: 1 } }] } } };
+  const olive = { ...BUDDY('b0'), poses: poses ?? { think: { frames: [{ src: 'data:image/png;base64,T', bb: { x0: 0, y0: 0, x1: 1, y1: 1 } }] } } };
   host.message(hub, { k: 'start', all: AREAS, pets: [olive] });
   const run = async (n: number) => {
     for (let i = 0; i < n; i++) {
@@ -824,6 +824,28 @@ async function v2desk() {
   const send = (m: Message) => host.message(hub, m);
   return { host, hub, told, run, send, olive, pet: () => host.sim!.pets.get('b0') };
 }
+
+/* Round 3 (Sol): an app asked for sleep, and was unbound while she fell asleep: the entry clip's
+   continuation started her sleep anyway. Rule 3: the generation is checked wherever what an app asked
+   for goes on, every frame, so nothing of it outlives a new generation. */
+test('version 2: what an app asked for stops when she has a new generation, even halfway into it', async () => {
+  const frames = (c: string) => ({ frames: Array.from({ length: 24 }, () => ({ src: `data:image/png;base64,${c}`, bb: { x0: 0, y0: 0, x1: 1, y1: 1 } })) });
+  const { run, send, pet } = await v2desk({ sleep: frames('S'), fall_asleep: frames('F') });
+  const p = pet()!;
+  const before = p.P.state;
+  send({ k: 'pose', id: 'b0', a: 'sleep', gen: 1 });
+  assert.strictEqual(p.P.state, 'sleep');
+  assert.strictEqual(p.P.clip?.pose, 'fall_asleep', `falling asleep first: ${before} -> ${p.P.state} ${JSON.stringify(p.P.clip)}`);
+  await run(3);
+  send({ k: 'drop', id: 'b0', gen: 2 });
+  let slept = false;
+  for (let i = 0; i < 400; i++) { await run(1); if (p.P.state === 'sleep' && !p.P.clip) slept = true; }
+  assert.ok(!slept, 'never went on into her sleep');
+  /* her own sleep, or one asked for under the generation now, goes on as ever */
+  send({ k: 'pose', id: 'b0', a: 'sleep', gen: 2 });
+  for (let i = 0; i < 400 && !(p.P.state === 'sleep' && !p.P.clip); i++) await run(1);
+  assert.ok(p.P.state === 'sleep' && !p.P.clip);
+});
 
 /* Round 2 (Sol, Astra): a pose queued while she was in the air, then a wave that cut her landing
    short, left the first in P.next with nothing to say it was the app's; after unbind she played it at

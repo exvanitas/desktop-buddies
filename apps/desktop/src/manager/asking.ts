@@ -7,7 +7,8 @@ import { button, h } from '@buddies/peel/dom';
 
 export interface AskingIO { answer(app: string, allow: boolean): void; bind(ask: string, buddy: string | null): void }
 export interface ApiSettingIO { setOn(on: boolean): void; forget(app: string): void; scope(app: string, scope: Scope, on: boolean): void; unbind(buddy: string): void; badge(buddy: string, on: boolean): void }
-export interface ApiView { on: boolean; apps: ApiApp[]; asking: string[]; bindings: Binding[]; binds: BindAsk[]; ready: boolean; buddies: { id: string; name: string }[] }
+/* `live`: false in stress mode, where the API is off entirely and nothing of it shows. */
+export interface ApiView { on: boolean; apps: ApiApp[]; asking: string[]; bindings: Binding[]; binds: BindAsk[]; ready: boolean; buddies: { id: string; name: string }[]; live?: boolean }
 
 export const askWords = (app: string) => `${app} wants your buddies to wave and talk`;
 export const bindWords = (app: string, label: string) => `${app} asks for a buddy to drive, as ${label}`;
@@ -31,7 +32,7 @@ export function createAsking(io: AskingIO) {
     /* For tests: how many picks are kept. */
     get picks() { return picked.size; },
     update(v: ApiView) {
-      const now = v.on ? v.asking : [], binds = v.on ? v.binds : [];
+      const asks = v.on && v.live !== false, now = asks ? v.asking : [], binds = asks ? v.binds : [];
       for (const k of [...picked.keys()]) if (!binds.some(a => a.ask === k)) picked.delete(k);
       el.hidden = !now.length && !binds.length;
       const key = JSON.stringify([now, binds, v.bindings, v.buddies, v.ready]);
@@ -78,6 +79,7 @@ export function createApiSetting(io: ApiSettingIO) {
     el,
     update(v: ApiView) {
       now = v;
+      el.hidden = v.live === false;
       master.setAttribute('aria-checked', String(v.on));
       master.disabled = !v.ready;
       const key = JSON.stringify([v.apps, v.bindings, v.buddies, v.ready]);

@@ -82,8 +82,9 @@ export interface Motion<A> {
 }
 /* what the runner keeps on the buddy */
 /* `next`: what she does once she's free. `nextGen`: whose it is, a pose another app asked for under
-   that generation of hers, or null for her own; any plain write of `next` is her own (state.ts). */
-export interface Playing { state: string; t: number; dur: number; arg: Arg | null; next: string | null; nextGen?: number | null; clip: { pose: string; then: () => void } | null }
+   that generation of hers, or null for her own; any plain write of `next` is her own (state.ts).
+   `gen`: the same for what she's doing now, its clips and its main step alike. */
+export interface Playing { state: string; t: number; dur: number; arg: Arg | null; next: string | null; nextGen?: number | null; gen?: number | null; clip: { pose: string; then: () => void } | null }
 
 export interface Actor {
   P: Playing;
@@ -158,12 +159,16 @@ export function createRunner<A extends Actor>(book: Book, parts: Parts<A>, actor
   }
   /* the pose a clip that just ended showed, while it hands on */
   let leaving: string | null = null;
+  /* Whose is what starts now: the generation of the app that asked, while act() runs, or null for her
+     own. Whatever starts takes it (go, clip), so what an app asked for stays the app's through its
+     clips and main step, and tick() checks it before each frame. */
+  let asking: number | null = null;
   function go(name: string, arg?: Arg) {
     if (name === 'idle' && actor.holding?.() && has(book.behaviours, HOLD)) name = HOLD;
     const b = book.behaviours[name]!, step = b.main;
     /* what she showed until now, standing or not */
     const from = b.enter ? leaving ?? (has(book.behaviours, P.state) ? pose() : null) : null;
-    P.state = name; P.t = 0; P.dur = 0; P.arg = arg || null; P.clip = null; entered++;
+    P.state = name; P.t = 0; P.dur = 0; P.arg = arg || null; P.clip = null; P.gen = asking; entered++;
     const enter = from !== null && !actor.down(from) ? drawn(b.enter, step.pose) : null;
     /* she says it as she starts, and the rest begins once she's down */
     if (enter) { speak(step, arg); return clip(enter, () => { P.t = 0; begin(step, arg, false); }); }
@@ -183,8 +188,16 @@ export function createRunner<A extends Actor>(book: Book, parts: Parts<A>, actor
   };
   /* Queued for when she's free, with whose it is. */
   function queue(name: string, gen: number | null) { P.next = name; P.nextGen = gen; }
-  /* Another app's pose plays only under her generation now: checked each time it would play. */
-  const stale = (gen: number | null) => gen !== null && actor.current?.(gen) === false;
+  /* Another app's pose plays only under her generation now. The one check, wherever it would start
+     or go on: act() as it starts, the queue as it plays, and tick() for whatever is under way, so an
+     entry clip's continuation, the main step and anything it hands on to never outlive it. */
+  const stale = (gen: number | null | undefined) => gen != null && actor.current?.(gen) === false;
+  /* What an app asked for that's no longer its to ask for stops where it is: she's free again. */
+  function stop() {
+    P.gen = null; P.clip = null;
+    const place = actor.place();
+    if (place === 'floor') go('idle'); else pick(place);
+  }
   /* Do what's named, if she's somewhere it can be done. If not, she comes down first. */
   function request(name: string, arg?: Arg, gen: number | null = null) {
     const action = has(book.actions, name) ? book.actions[name]! : null, b = has(book.behaviours, name) ? book.behaviours[name]! : null;
@@ -207,6 +220,11 @@ export function createRunner<A extends Actor>(book: Book, parts: Parts<A>, actor
   /* The public way in. `gen`: another app asked for it, under that generation of hers. */
   function act(a: string, gen: number | null = null) {
     if (P.state === 'held' || stale(gen)) return;
+    const was = asking;
+    asking = gen;
+    try { start(a, gen); } finally { asking = was; }
+  }
+  function start(a: string, gen: number | null) {
     if (has(book.direct, a)) {
       const name = book.direct[a]!;
       /* Only falling brings her down, and only `air` falls. */
@@ -254,6 +272,8 @@ export function createRunner<A extends Actor>(book: Book, parts: Parts<A>, actor
   }
   /* A pose played once, ending on its last frame. Any transition cuts it. */
   function clip(pose: string, then: () => void) {
+    /* Whose is now: an entry clip's is the behaviour's, as go() just set it from the same act(). */
+    P.gen = asking;
     P.clip = { pose, then }; P.t = 0; P.dur = actor.clipLength(pose); entered++;
   }
   function finish(b: Behaviour) {
@@ -296,6 +316,7 @@ export function createRunner<A extends Actor>(book: Book, parts: Parts<A>, actor
       if (typeof e === 'string') to(e, arg); else follow(e);
     },
     tick(dt: number) {
+      if (stale(P.gen)) return stop();
       if (P.clip) {
         /* the art can change or go while it plays */
         const gone = !actor.hasArt(P.clip.pose);
