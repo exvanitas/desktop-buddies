@@ -213,19 +213,17 @@ export function createBody(world: WorldState, me: Character, P: PetState, { betw
     emit('lost');
   }
   /* Never lost for good, checked every tick at the sim's edge (sim.ts): a place that isn't a
-     number, or her body over no monitor's area for LOST frames on end, and she's back above the
-     nearest. Two seconds is longer than any honest trip off them: an arrival or a bring drops in
-     from at most 200 px and her height above a monitor, under 50 frames at any size and scale,
-     a screen's ceiling stops a throw going up, and a window dragged past a step took her off them
-     for at most 49 frames in the corner sweep. Held, she's where the cursor is. */
+     number, or no footing (not on a surface, not held) while no overlay that draws draws any of
+     her (`seen`: shown.ts drawnBy, as frame() culls) for LOST frames on end, and she's back above
+     the nearest monitor. A buddy on a surface the terrain gave her (a seam over a gap, a window
+     off the monitors) is never taken off it. Two seconds is longer than any honest fall out of
+     sight: an arrival or a bring drops in from at most 200 px and her height above a monitor,
+     under 50 frames at any size and scale, and a screen's ceiling stops a throw going up. */
   let away = 0;
-  function kept(dt: number) {
+  function kept(dt: number, seen: () => boolean) {
     if (P.state === 'held' || !terrain.screens().length) { away = 0; return; }
     if (![P.x, P.y, P.vx, P.vy].every(Number.isFinite)) { away = 0; return recover(); }
-    /* her body round the point she stands at, whichever way she's turned */
-    const d = Math.max(bw(), bh());
-    const over = terrain.screens().some(({ rect: r }) => P.x + d > r.x && P.x - d < r.x + r.w && P.y + d > r.y && P.y - d < r.y + r.h);
-    away = over ? 0 : away + dt;
+    away = P.on || seen() ? 0 : away + dt;
     if (away >= LOST) { away = 0; recover(); }
   }
   /* A carried buddy keeps its grip only so far. These are per 40 ms tick, in px. */
@@ -366,8 +364,14 @@ export function createBody(world: WorldState, me: Character, P: PetState, { betw
     if (P.state === 'held') { const h = terrain.home({ x: P.hx, y: P.hy }); P.home = h.id; P.k = h.scale; }
     else if (!terrain.rectById(P.home)) return recover();
     if (!P.on) return;
+    /* Her footing, against the terrain as it is now: a surface that's gone (its window closed,
+       or gone while there was no monitor) leaves her in the air, so nothing reads it after. With
+       no monitor at all nothing runs (sim.ts: ticks idle, and she does nothing she's asked), and
+       it's worked out here once one is back. */
     const s = terrain.surfaceById(P.on.surface.id), rect = s && terrain.rectById(s.owner);
-    if (!s || rect!.kind !== 'screen') return;
+    if (!s) return fall();
+    P.on.surface = s;
+    if (rect!.kind !== 'screen') return;
     const m = s.kind === 'floor' ? bw() / 2 : wallExt();
     const x = P.x, y = P.y;
     P.on = { surface: s, t: clamp(P.on.t, m, len(s) - m) }; settle();

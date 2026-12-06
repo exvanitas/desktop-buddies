@@ -460,18 +460,20 @@ test('whatever moves her, some overlay shows her: on a window dragged over a gap
   });
   /* the window dragged 8 px a tick, so she's carried, its top to each place in turn: her feet in
      the gap, past it, far below, far to each side; checked every tick */
-  let at = { x: 600, y: 500 }, left = -1;
+  let at = { x: 600, y: 500 };
   for (const [x, y] of [[600, 905], [600, 930], [600, 950], [600, 975], [600, 1100], [600, 2400], [-1200, 2400], [-1200, -800], [2600, -800]]) {
     while (at.x !== x || at.y !== y) {
       at = { x: at.x + Math.max(-8, Math.min(8, x! - at.x)), y: at.y + Math.max(-8, Math.min(8, y! - at.y)) };
       w.sim.setRects([...mons, win(at.x, at.y)]); w.frame();
-      if (pet.P.on?.surface.owner !== 'w') { if (left < 0) left = w.sim.world.tick; continue; }
+      if (pet.P.on?.surface.owner !== 'w') { out.push(`${at.x}, ${at.y}: not on the window`); break; }
       if (!seen()) out.push(`${at.x}, ${at.y}: shown on no overlay`);
     }
   }
+  /* left there, far off every monitor: she stays on the window she's on, shown (body.ts, kept) */
+  for (let i = 0; i < 240; i++) {
+    w.frame();
+    if (pet.P.on?.surface.owner !== 'w') { out.push(`left there, tick ${i}: not on the window`); break; }
+    if (!seen()) { out.push(`left there, tick ${i}: shown on no overlay`); break; }
+  }
   assert.deepStrictEqual(out, []);
-  /* Two seconds over no monitor's area (body.ts, kept), she's put back above the nearest */
-  assert.ok(left > 0, 'kept on the window all the way');
-  w.run(240);
-  assert.ok(pet.P.on && w.terrain.rectById(pet.P.on.surface.owner)!.kind === 'screen', `on ${pet.P.on?.surface.id}, at ${pet.P.x}, ${pet.P.y}`);
 });

@@ -3,7 +3,7 @@ import { POSE, hasArt, type ContentBox, type Frame as ImageFrame, type Lift, typ
 import type { SurfaceKind } from '@buddies/terrain';
 import { ANIMS, createHandOn, type Anim } from './anims';
 import { eased, norm, swingOf, type Away, type Corner, type Easing, type Size } from './ease';
-import { asOne, drawnBy, keptShown, type Art } from './shown';
+import { asOne, drawnBy, keptShown, type Art, type Overlay } from './shown';
 import type { Body } from './body';
 import type { Character, PetState } from './state';
 import { BUBBLE, bubbleSize, type Voice } from './voice';
@@ -119,9 +119,8 @@ export function createLook(world: WorldState, me: Character, P: PetState, { bubb
        and throws come down onto one. */
     const fb = f.bb || bb, fmid = { x: (fb.x0 + fb.x1) / 2 * Sz - cxU, y: (fb.y0 + fb.y1) / 2 * Sz - oy };
     const art = (): Art => ({ at: { x: ox, y: oyS }, m: middle(ox, oyS, rot, A, fmid, flip), rot: rot + A.rot, z: { w: (fb.x1 - fb.x0) * Sz * Math.abs(A.sx) * k, h: (fb.y1 - fb.y0) * Sz * Math.abs(A.sy) * k }, k });
-    const screens = world.terrain.screens(), all = screens.map(s => ({ rect: s.view || s.rect, scale: s.scale }));
-    if (P.on && !asOne(all)) {
-      const a = art(), seen = keptShown(a.at, a.m, a.rot, a.z, a.k, screens.flatMap(s => s.view === null ? [] : [{ rect: s.view || s.rect, scale: s.scale }]));
+    if (P.on && !oneScreen()) {
+      const a = art(), seen = keptShown(a.at, a.m, a.rot, a.z, a.k, drawing());
       if (seen.x || seen.y) { ox += seen.x; oyS += seen.y; if (drew) drew = { x: drew.x + seen.x, y: drew.y + seen.y }; }
     }
     drawn.art = art();
@@ -199,6 +198,14 @@ export function createLook(world: WorldState, me: Character, P: PetState, { bubb
 
   /* Project this buddy into a viewport. The strings are the ones render() has always written. */
   const px = (v: number, o: number, s: number) => (v - o) / s;
+  /* The overlays that draw: those that have joined (`view` null till then), each its own window. */
+  const drawing = (): Overlay[] => world.terrain.screens().flatMap(s => s.view === null ? [] : [{ rect: s.view || s.rect, scale: s.scale }]);
+  /* One screen, as drawn: every monitor's overlay open, and together one rectangle at one scale.
+     A monitor whose overlay isn't open yet can't draw her, so it's never one screen with it. */
+  const oneScreen = () => world.terrain.screens().every(s => s.view !== null) && asOne(drawing());
+  /* Whether some overlay that draws draws any of her, as last rendered (drawnBy, as frame() culls) */
+  const seen = () => !drawn.art || drawing().some(o => drawnBy(o, drawn.art!));
+
   function frame(vp: Viewport): PetFrame {
     const s = vp.scale, l = px(drawn.ox, vp.x, s) - drawn.cx, t = px(drawn.oy, vp.y, s) - drawn.ay;
     /* A viewport with a size draws her only where this frame's art shares some area with it
@@ -217,7 +224,7 @@ export function createLook(world: WorldState, me: Character, P: PetState, { bubb
 
 
   return {
-    geo, head, fx, fxSize, render, frame,
+    geo, head, fx, fxSize, render, frame, seen,
     /* the character changed: art and name start again */
     refresh() { cache.clear(); tag.text = me.data.name || ''; },
     center: () => ({ x: geo.cx, y: geo.cy, s: me.size, k: P.k }),

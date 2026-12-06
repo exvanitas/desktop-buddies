@@ -61,9 +61,15 @@ export function createPet(world: WorldState, data: BuddyData) {
     look.render(runner.pose(), runner.anim(), runner.once(), dt, runner.entry(), runner.end());
   }
 
+  /* What she's asked to do, by anyone (the sim, the host, an app, a test): with no monitor there's
+     nowhere to do it, so nothing is done. The one door every request comes through. */
+  const none = () => !terrain.screens().length;
+  const act = (a: string) => { if (!none()) runner.act(a); };
+  const go = (name: string, arg?: Parameters<typeof runner.go>[1]) => { if (!none()) runner.go(name, arg); };
+
   runner.go('air');
   return {
-    id: data.id, P, update, tick, act: runner.act, say: voice.say, go: runner.go, fit: body.fit, kept: body.kept, frame: look.frame, line: voice.line, here: body.here,
+    id: data.id, P, update, tick, act, say: voice.say, go, fit: body.fit, kept: (dt: number) => body.kept(dt, look.seen), frame: look.frame, line: voice.line, here: body.here,
     pressed: hands.pressed, moved: hands.moved, released: hands.released, entered: hands.entered, left: hands.left,
     bw: body.bw, calm: runner.calm, center: look.center,
     faceTo(x: number) { P.dir = x < P.x ? -1 : 1; },

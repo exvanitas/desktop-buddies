@@ -116,3 +116,67 @@ test('paused, a monitor that moves takes her drawing with her', () => {
   const f = pet.frame({ x: 3000, y: 500, scale: 1, w: 1600, h: 900 }), d = outline(f, BUDDY().base.bb), mx = d.pts.reduce((s, q) => s + q.x, 0) / 4 + 3000;
   assert.ok(!f.off && Math.abs(mx - pet.P.x) < 2, `drawn at ${mx}, she's at ${pet.P.x}`);
 });
+
+/* ---------- round 4's reviews ---------- */
+
+/* Both: a floor the terrain gives her outside every work area (a seam bridging a gap between two
+   monitors, here 160 px, as a side taskbar leaves) is footing. Sitting on it, she stays. */
+test('sitting on a seam between two monitors\' work areas, she\'s never taken off it', () => {
+  const w = world([screen('a', 0, 0, 1600, 900), screen('b', 1760, 0, 1600, 900)]), pet = w.add(BUDDY('a', { size: 64 }));
+  w.run(2);
+  const seam = w.terrain.surfaces().find(s => s.kind === 'floor' && w.terrain.pointOn(s, 0).x <= 1680 && w.terrain.pointOn(s, s.to - s.from).x >= 1680 && Math.abs(w.terrain.pointOn(s, 0).y - 900) < 1)!;
+  assert.ok(seam, 'a floor over the gap');
+  const t = 1680 - w.terrain.pointOn(seam, 0).x;
+  pet.P.on = { surface: seam, t }; const p = w.terrain.pointOn(seam, t); pet.P.x = p.x; pet.P.y = p.y;
+  pet.go('sit'); pet.P.dur = 1e9; pet.P.chatT = 1e9; w.frame();
+  const placed = pet.P.placed;
+  w.run(400);
+  assert.deepStrictEqual({ on: pet.P.on?.surface.id, state: pet.P.state, placed: pet.P.placed }, { on: seam.id, state: 'sit', placed });
+});
+
+/* Both: paused on a window, every monitor unplugged, the window closed, the same monitor back, and
+   a leap off asked while still paused: her footing was the closed window's, read as it was. */
+test('her window closed while there was no monitor: when one is back she\'s in the air, and a leap off does nothing', () => {
+  const a = screen('a', 0, 0, 1600, 900), w = world([a, windowRect('w', 400, 500, 600, 300, 1)]), pet = w.add(BUDDY());
+  w.run(2);
+  put(w, pet, 'w', 'floor', 300); pet.go('walk'); pet.P.dur = 1e9; w.frame();
+  w.sim.world.paused = true;
+  w.sim.setRects([]);
+  w.sim.setRects([a]);
+  assert.strictEqual(pet.P.on, null, 'her window gone, she\'s in the air');
+  w.sim.act(pet.id, 'leapOff');
+  w.sim.world.paused = false;
+  assert.ok(w.until(() => !!pet.P.on && pet.P.on.surface.owner === 'a', 600));
+});
+
+/* Astra's: monitor b's overlay hasn't joined; its work area lines up with a's, so all the monitors
+   made one rectangle and the correction was skipped as for one screen, while only a could draw her.
+   Carried wholly onto b, she's kept on a. */
+test('a monitor whose overlay isn\'t open never makes one screen with the others', () => {
+  const a = screen('a', 0, 0, 1600, 900), b: Rectangle = { ...screen('b', 1600, 0, 1600, 900), view: null };
+  const win = (x: number) => windowRect('w', x, 500, 300, 200, 1);
+  const w = world([a, b, win(1000)]), pet = w.add(BUDDY());
+  w.run(2);
+  put(w, pet, 'w', 'floor', 150); pet.go('sit'); pet.P.dur = 1e9; pet.P.chatT = 1e9; w.frame();
+  const out: string[] = [];
+  for (let x = 1000; x <= 2400; x += 8) {
+    w.sim.setRects([a, b, win(x)]); w.frame();
+    if (pet.P.on?.surface.owner !== 'w') { out.push(`${x}: not on the window`); break; }
+    if (!seen(pet, [a, b], () => BUDDY().base.bb)) { out.push(`${x}: shown on no open overlay`); break; }
+  }
+  assert.deepStrictEqual(out, []);
+});
+
+/* Astra's: asked straight, not through the sim, with no monitor. */
+test('with no monitor, a buddy asked herself does nothing', () => {
+  const w = world([screen('a', 0, 0, 1600, 900)]), pet = w.add(BUDDY());
+  assert.ok(w.until(() => landed(w, pet, 'a') && pet.P.state !== 'land', 2000));
+  pet.go('sit'); pet.P.dur = 1e9; pet.P.chatT = 1e9; w.frame();
+  w.sim.setRects([]);
+  for (const a of ['drop', 'walk', 'climb', 'hop', 'leapOff', 'hang']) pet.act(a);
+  pet.go('walk');
+  assert.strictEqual(pet.P.state, 'sit');
+  w.sim.setRects([screen('a', 0, 0, 1600, 900)]);
+  w.run(60);
+  assert.ok(Number.isFinite(pet.P.x) && Number.isFinite(pet.P.y));
+});
