@@ -257,12 +257,12 @@ describe('the landing page\'s Rumi download', () => {
     const index = read(out, 'index.html');
     expect(index).toContain(`<a class="btn" href="/gallery/rumi/${sha(RUMI)}/Rumi.buddy" download>Download Rumi</a>`);
     expect(index).toMatch(/Rumi\.buddy, [\d.]+ [KM]B, for Desktop Buddies 1\.0\.0 or later/);
-    expect(index).not.toContain('releases/download/v1.0.1/Rumi.buddy');
+    expect(index).not.toContain('releases/download/v1.1.0/Rumi.buddy');
   });
   it('is the release\'s file when the build has no art', async () => {
     const out = path.join(tmp, 'out-dl-none');
     await build('dl-none', null);
-    expect(read(out, 'index.html')).toContain('releases/download/v1.0.1/Rumi.buddy');
+    expect(read(out, 'index.html')).toContain('releases/download/v1.1.0/Rumi.buddy');
   });
 });
 

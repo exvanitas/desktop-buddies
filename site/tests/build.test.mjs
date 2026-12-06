@@ -217,7 +217,7 @@ describe('Rumi on the page, or not', () => {
     const index = read(out, 'index.html');
     expect(index).not.toMatch(/\/gallery\/rumi\/|class="pose"|stage\.js|landing\.js|the one on this page/);
     expect(index).toContain('data-buddy=""');
-    expect(index).toContain('releases/download/v1.0.1/Rumi.buddy');
+    expect(index).toContain('releases/download/v1.1.0/Rumi.buddy');
   });
 });
 

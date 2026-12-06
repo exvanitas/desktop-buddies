@@ -4,7 +4,7 @@
 const REPO = 'https://github.com/exvanitas/desktop-buddies';
 export const DISCORD = 'https://discord.gg/HNhFu4bDNj';
 /* Rumi is a download on the release she came with. */
-export const RUMI_TAG = 'v1.0.1';
+export const RUMI_TAG = 'v1.1.0';
 /* winget's listing waits on Microsoft's review; true once `winget install` finds it. */
 export const WINGET = false;
 
