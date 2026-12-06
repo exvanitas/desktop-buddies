@@ -529,3 +529,22 @@ test('a stop while a new format 3 buddy is written: nothing of her reaches the l
     if (landed) assert.strictEqual(all.length, 1);
   }
 });
+
+/* A broken folder is logged once, and again only when why it can't be read changes, however often
+   the library is listed; one that reads again and breaks again is said again. */
+test('a broken folder is said once, not at every listing', async () => {
+  const { lib, exe, notes } = setup();
+  await exe.shell.dataWrite('library/broken/buddy.json', 'not json');
+  const said = () => notes.filter(n => /skipped broken/.test(n)).length;
+  for (let i = 0; i < 5; i++) await lib.list();
+  assert.strictEqual(said(), 1);
+  const stop = exe.failUntil('data_read', 'busy', ((a: { path: string }) => a.path === 'library/broken/buddy.json') as never);
+  await lib.list(); await lib.list();
+  assert.strictEqual(said(), 2, 'a new why is said');
+  stop();
+  await exe.shell.dataWrite('library/broken/buddy.json', write(small('broken')));
+  await lib.list();
+  await exe.shell.dataWrite('library/broken/buddy.json', 'not json');
+  await lib.list();
+  assert.strictEqual(said(), 3, 'broken again after reading is said again');
+});

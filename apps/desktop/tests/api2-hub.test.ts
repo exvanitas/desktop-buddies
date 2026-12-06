@@ -1193,3 +1193,18 @@ test('rule 9: with --buddies the Manager shows nothing of the API, and nothing i
   const kept = JSON.parse(text(s.exe.files.get('settings.json')!)) as { api?: boolean; apiApps?: unknown[]; apiBound?: { buddy: string; badge?: boolean }[] };
   assert.deepStrictEqual([kept.api, kept.apiApps?.length, kept.apiBound], [true, 1, [{ app: 'Familiar', label: 'Antares', buddy: OLIVE }]]);
 });
+
+/* The lead's condition on rule 2's gate: a folder the listing can't read counts as there for pruning,
+   so a binding goes only for a buddy who really has no folder, never for a read that failed. */
+test('rule 2: a binding to a buddy whose folder can\'t be read at start-up is kept; one to a buddy with no folder goes', async () => {
+  const s = await setup({}, async e => {
+    await library(e);
+    await e.shell.dataWrite('settings.json', JSON.stringify({ out: [OLIVE, 'pip'], api: true, apiApps: [{ name: 'Familiar', allow: true }], apiBound: [{ app: 'Familiar', label: 'Pip', buddy: 'pip' }, { app: 'Familiar', label: 'Old', buddy: 'cgone0seed' }] }));
+    e.failUntil('data_read', 'sharing violation', ((a: { path?: string }) => a.path === 'library/pip/buddy.json') as never);
+  });
+  await wait(5); await s.done();
+  assert.ok(s.state.ready, 'start-up completed, with Pip unreadable');
+  assert.deepStrictEqual(settingsNow(s).apiBound!.map(b => b.buddy), ['pip']);
+  assert.deepStrictEqual(settingsNow(s).out, [OLIVE, 'pip']);
+  assert.strictEqual(s.exe.logs.filter(l => /skipped pip/.test(l)).length, 1, 'said once');
+});
