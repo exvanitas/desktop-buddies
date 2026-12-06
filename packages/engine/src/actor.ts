@@ -10,7 +10,7 @@ import type { Tools } from './tools';
 import type { Voice } from './voice';
 import type { WorldState } from './world';
 
-export interface Actor extends RunnerActor, Tools, Omit<Body, 'moves' | 'place'>, Pick<Look, 'fx' | 'fxSize' | 'head' | 'geo'>, Pick<Voice, 'line'> {
+export interface Actor extends RunnerActor, Tools, Omit<Body, 'moves' | 'place'>, Pick<Look, 'fx' | 'fxSize' | 'head' | 'geo' | 'standing'>, Pick<Voice, 'line'> {
   P: PetState; world: WorldState; pace: Pace; terrain: Terrain;
   size(): number;
   signature(): Signature | undefined;
@@ -18,4 +18,6 @@ export interface Actor extends RunnerActor, Tools, Omit<Body, 'moves' | 'place'>
   struggle(): void;
   emit(event: string, arg?: Arg): void;
   dragHistory(): { x: number; y: number; t: number }[] | null;
+  /* the frames of her own art for a pose that have her eyes shut, or null when it names none */
+  blinks(pose: string): readonly number[] | null;
 }

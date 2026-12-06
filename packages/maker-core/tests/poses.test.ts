@@ -118,6 +118,24 @@ test('removing a frame closes the gap, and the last one takes the pose with it',
   assert.strictEqual(h.saves(), 2);
 });
 
+test('her shut-eyed frames (blink) go with their frames when one moves or goes', async () => {
+  const b = posed('a', 'b', 'c', 'd'); b.poses.walk!.blink = [1, 2];
+  const h = await started([b]), p = h.maker.current()!, shut = () => p.poses.walk!.blink;
+  h.maker.moveFrame(p, 'walk', 2, 1);
+  assert.deepStrictEqual(srcs(p), ['a', 'b', 'd', 'c'].map(png));
+  assert.deepStrictEqual(shut(), [1, 3], 'c moved, still shut');
+  h.maker.moveFrame(p, 'walk', 0, 1);
+  assert.deepStrictEqual(shut(), [0, 3], 'b moved by a, still shut');
+  h.maker.removeFrame(p, 'walk', 1);
+  assert.deepStrictEqual(srcs(p), ['b', 'd', 'c'].map(png));
+  assert.deepStrictEqual(shut(), [0, 2], 'a gone, c one place up');
+  h.maker.removeFrame(p, 'walk', 0);
+  assert.deepStrictEqual(shut(), [1], 'b gone from the blink');
+  h.maker.removeFrame(p, 'walk', 1);
+  assert.strictEqual(p.poses.walk!.blink, undefined, 'the last shut frame gone, no blink');
+  assert.deepStrictEqual(srcs(p), [png('d')]);
+});
+
 test('a frame that is not there cannot be removed', async () => {
   const h = await started([posed('a')]), p = h.maker.current()!;
   h.maker.removeFrame(p, 'walk', 4);

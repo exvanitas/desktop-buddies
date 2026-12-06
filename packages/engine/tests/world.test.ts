@@ -489,7 +489,10 @@ test('a chase ends tired, then watching the cursor, with the art for each', () =
   assert.strictEqual(pet.P.state, 'tired');
   pet.P.dur = 0; w.run(2);
   assert.strictEqual(pet.P.state, 'watch_cursor');
-  w.sim.input.pointer(-1e5, 100); w.frame();
+  /* behind her and near, it turns her once it's stayed half a second */
+  pet.P.dir = 1; w.sim.input.pointer(pet.P.x - 150, pet.P.y - 50); w.run(30);
+  assert.strictEqual(pet.P.dir, 1, 'not yet');
+  w.frame();
   assert.strictEqual(pet.P.dir, -1, 'she turns to follow it');
   const none = onFloorWith({});
   none.pet.go('chase'); none.pet.P.dur = 0; none.w.sim.input.pointer(1e5, 100); none.w.frame();

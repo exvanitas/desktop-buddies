@@ -33,7 +33,7 @@ const rejects = (mutate: (b: Loose) => void, what?: string | RegExp, version = 3
 
 test('a version 3 file reads: the pose holds its AVIF once, and each frame only which picture', () => {
   const b = read(file(filed()));
-  assert.strictEqual(VERSION, 3);
+  assert.ok(VERSION >= 3);
   assert.deepStrictEqual(b.poses.walk!.anim, { src: ANIM, n: 8 });
   assert.deepStrictEqual(b.poses.walk!.frames.map(f => [f.src, f.at, f.bb.y1]), [['', 0, 1], ['', 0, .9], ['', 7, 1], ['', 3, 1]]);
   assert.deepStrictEqual(b.poses.stand!.frames, [{ src: IMG, bb: box() }]);
@@ -62,7 +62,7 @@ test('an animation in a version 1 or 2 file is refused, as 1.0.0 refuses it', ()
 });
 
 test('newer versions say so; anything else is an unknown version', () => {
-  for (const v of [4, 9, 1000]) assert.throws(() => read(file(filed(), v)), /^Error: newer version$/);
+  for (const v of [VERSION + 1, 9, 1000]) assert.throws(() => read(file(filed(), v)), /^Error: newer version$/);
   for (const v of [0, -1, 2.5, 3.0000001, '3', null, Number.MAX_VALUE]) assert.throws(() => read(JSON.stringify({ app: 'desktop-buddies', version: v, buddy: filed() })), /^Error: unknown version$/);
 });
 
@@ -237,8 +237,8 @@ test('in memory a pose holds its AVIF once: 120 frames of the largest allowed AV
 });
 
 test('a newer file says so even with fields this app has never seen', () => {
-  assert.throws(() => read(JSON.stringify({ app: 'desktop-buddies', version: 4, buddy: filed(), metadata: { by: 'a newer app' } })), /^Error: newer version$/);
-  assert.throws(() => read(JSON.stringify({ app: 'other', version: 4, metadata: 1 })), /^Error: not a buddy file$/);
+  assert.throws(() => read(JSON.stringify({ app: 'desktop-buddies', version: VERSION + 1, buddy: filed(), metadata: { by: 'a newer app' } })), /^Error: newer version$/);
+  assert.throws(() => read(JSON.stringify({ app: 'other', version: VERSION + 1, metadata: 1 })), /^Error: not a buddy file$/);
   assert.throws(() => read(JSON.stringify({ app: 'desktop-buddies', version: 3, buddy: filed(), metadata: 1 })), /unknown field in file: metadata/);
 });
 

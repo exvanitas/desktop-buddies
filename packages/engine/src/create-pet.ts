@@ -53,12 +53,13 @@ export function createPet(world: WorldState, data: BuddyData) {
   const { moves, place, ...physics } = body;
   const actor: Actor = {
     ...physics, ...tools, P, world, pace, terrain, random, place,
-    fx: look.fx, fxSize: look.fxSize, head: look.head, geo: look.geo,
+    fx: look.fx, fxSize: look.fxSize, head: look.head, geo: look.geo, standing: look.standing,
     say: (t, from) => voice.say(t, from), line: voice.line, holding: () => P.hold !== null, current: g => g === gen, canShow: pose => canShow(me.data, pose), hasArt: pose => hasArt(me.data, pose), size: () => me.size,
     down: look.down,
     clipLength(pose) { const p = me.data.poses[pose as PoseKey]; return p ? p.frames.length / (p.fps || 6) * 60 : 0; },
     loop(pose) { const p = me.data.poses[pose as PoseKey]; return p && p.frames.length > 1 ? p.frames.length / (p.fps || 6) * 60 : 0; },
     signature: () => me.data.signature,
+    blinks(pose) { const p = me.data.poses[pose as PoseKey], shut = p && p.blink ? p.blink.filter(i => i >= 0 && i < p.frames.length) : []; return shut.length ? shut : null; },
     struggle() { runner.clip('struggle', hands.letGo); }, emit, dragHistory: hands.history,
     duration: name => pace[name as keyof typeof pace] as number | [number, number],
     weight(name) { const own = name === 'signature' && me.data.signature; return own && own.weight !== undefined ? own.weight : pace.weights[name] ?? 0; }

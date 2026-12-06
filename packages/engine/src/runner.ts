@@ -82,6 +82,10 @@ export interface Book {
 export interface Motion<A> {
   start?(actor: A, arg: Arg | undefined): void;
   tick?(actor: A, dt: number): void;
+  /* Its step's time is up and it ends on its own, before any exit clip: not when something cuts it
+     short. Once for each time the step is entered. `late`: how far past the step's due end, in frames of
+     world time, the tick that ends it is, so the motion can judge what happened by then. */
+  end?(actor: A, late: number): void;
   pose?(actor: A): string;
 }
 /* what the runner keeps on the buddy, and the way she faces */
@@ -287,18 +291,22 @@ export function createRunner<A extends Actor>(book: Book, parts: Parts<A>, actor
   /* When a timed step's art ends: the end of the pass its time is up in (passEnd), or never for a step
      that isn't timed, or one a motion stopped (its time is 0). */
   function ends(step: Step) { return (step.hold || step.once) && P.dur > 0 ? passEnd(P.dur, step.hold ? actor.loop(pose()) : 0) : Infinity; }
+  /* the entry whose motion has been told it ended, so it hears it once */
+  let ended = -1;
   /* How she gets up is chosen by the frame the step ends on: its time is up at the end of its pass, or now
      if a motion stopped it, whatever the size of the ticks that got there. */
-  function finish(b: Behaviour) {
+  function finish(b: Behaviour, late = 0) {
+    if (b.main.motion && ended !== entered) { ended = entered; parts.motions[b.main.motion]!.end?.(actor, late); }
     const end = ends(b.main), exit = drawn(b.exit, b.main.pose, end < Infinity ? end : P.t);
     if (exit) return clip(exit, () => after(b));
     after(b);
   }
   /* A timed step whose time is up lets the pass of her art it's in reach its last frame (passEnd). A
      motion that stops the step sets its time to 0, which ends it at once. */
+  const due = (step: Step) => passEnd(P.dur, step.hold ? actor.loop(pose()) : 0);
   function over(step: Step) {
     if (P.t <= P.dur) return false;
-    return P.t >= passEnd(P.dur, step.hold ? actor.loop(pose()) : 0) - 1e-6;
+    return P.t >= due(step) - 1e-6;
   }
   function after(b: Behaviour) {
     const then = b.then;
@@ -346,7 +354,7 @@ export function createRunner<A extends Actor>(book: Book, parts: Parts<A>, actor
       if (step.each) parts.cues[step.each]!(actor, dt);
       if (step.chance && actor.random() < step.chance.odds * dt) return to(step.chance.to);
       if (step.once && !actor.hasArt(step.pose)) return finish(b);
-      if ((step.hold || step.once) && over(step)) finish(b);
+      if ((step.hold || step.once) && over(step)) finish(b, Math.max(0, P.t - due(step)));
     },
     /* what to show now, and which run of a behaviour or clip it is */
     pose, entry: () => entered,

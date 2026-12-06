@@ -24,7 +24,7 @@ const CASES: [string, string, RegExp, RegExp][] = [
   ['an array', '[]', /isn't a buddy file/, /Pick a \.buddy file/],
   ['some other app', JSON.stringify({ app: 'nope', version: 2, buddy: good }), /isn't a buddy file/, /Pick a \.buddy file/],
   ['some other JSON', '{"hello":1}', /isn't a buddy file/, /Pick a \.buddy file/],
-  ['a newer version', JSON.stringify({ app: 'desktop-buddies', version: 4, buddy: good }), /^She was made with a newer Desktop Buddies\.$/, /^Update Desktop Buddies to open her\.$/],
+  ['a newer version', JSON.stringify({ app: 'desktop-buddies', version: 5, buddy: good }), /^She was made with a newer Desktop Buddies\.$/, /^Update Desktop Buddies to open her\.$/],
   ['a version that makes no sense', JSON.stringify({ app: 'desktop-buddies', version: 2.5, buddy: good }), /newer version/, /Update Desktop Buddies/],
   ['an animation that isn\'t AVIF', JSON.stringify({ app: 'desktop-buddies', version: 3, buddy: { ...good, base: { src: REAL_PNG, bb: box }, poses: { walk: { frames: [{ at: 0, bb: box }], anim: { src: PNG, n: 1 } } } } }), /Its walk animation isn't an animation this app can play/, /new copy/],
   ['an AVIF too big to play', JSON.stringify({ app: 'desktop-buddies', version: 3, buddy: { ...good, base: { src: REAL_PNG, bb: box }, poses: { walk: { frames: [{ at: 0, bb: box }], anim: { src: 'data:image/avif;base64,' + Buffer.from(avif({ width: 4000, height: 8, frames: 1 })).toString('base64'), n: 1 } } } } }), /Its walk animation isn't an animation this app can play/, /new copy/],

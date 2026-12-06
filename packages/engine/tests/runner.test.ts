@@ -461,3 +461,21 @@ test('play-once steps are left as they were', () => {
   r.go('o'); P.t = 31; r.tick(1);
   assert.strictEqual(P.state, 'b');
 });
+
+test('a motion hears its step end on its own once per entry, with how late the tick is, even when nothing follows', () => {
+  const heard: number[] = [];
+  const m: Motion<Fake> = { end(_, late) { heard.push(late); } };
+  const { r, P } = rig({ behaviours: { a: { on: ['floor'], main: { pose: 'x', motion: 'm', hold: 'short' }, then: [{ when: 'never', to: 'b' }] }, b: { on: ['floor'], main: still() } } },
+    { motions: { m }, conditions: { never: () => false } });
+  r.go('a');
+  P.t = 6.5; r.tick(1.5);
+  P.t = 8; r.tick(1.5);
+  P.t = 9.5; r.tick(1.5);
+  assert.strictEqual(P.state, 'a', 'nothing followed');
+  assert.deepStrictEqual(heard, [1.5]);
+  r.go('a'); P.t = 5.5; r.tick(1);
+  assert.deepStrictEqual(heard, [1.5, .5], 'a new entry hears it again');
+  /* cut short by another behaviour, it isn't told */
+  r.go('a'); P.t = 2; r.tick(1); r.go('b');
+  assert.deepStrictEqual(heard, [1.5, .5]);
+});

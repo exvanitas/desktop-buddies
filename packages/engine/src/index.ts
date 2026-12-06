@@ -5,7 +5,7 @@ export { createPet, type Pet, type Told } from './create-pet';
 export { LIFT_FROM } from './look';
 export { seatOf } from './ledge';
 export { BUBBLE, bubbleSize, type AppLine } from './voice';
-export type { PetState } from './state';
+export { TURN, type PetState } from './state';
 export type { Arg, Behaviour, Book, Clip, Place, Rule, Step } from './runner';
 export { HOLD } from './runner';
 export { createSim, type Sim, type SimOptions } from './sim';
