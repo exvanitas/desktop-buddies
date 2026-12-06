@@ -4,6 +4,7 @@ import type { SurfaceKind } from '@buddies/terrain';
 import { ANIMS, createHandOn, type Anim } from './anims';
 import { eased, norm, swingOf, type Away, type Corner, type Easing, type Size } from './ease';
 import type { Body } from './body';
+import { LEDGE_POSE, seatOf } from './ledge';
 import type { Character, PetState } from './state';
 import { BUBBLE, bubbleSize, type Voice } from './voice';
 import { bodyOf, type BodyParts, type ParticleKind, type ParticleOptions, type PetFrame, type Viewport, type WorldState } from './world';
@@ -24,15 +25,19 @@ export const LIFT_FROM: Readonly<Record<SurfaceKind, keyof Lift>> = { floor: 'fl
    when any held art is drawn, since drawn art already leans, so it can't jump as the pose crosses
    to a side pose and back. The tumble stops turning her when Roll is drawn, whatever Stand has. */
 const FOLLOWS: Readonly<Record<string, readonly PoseKey[]>> = { swing: ['drag', 'dragL', 'dragR'], tumble: ['roll'] };
+/* How long she's drawn moving onto a window's edge to sit on it, and off it again, in frames. */
+export const PERCH_EASE = 10;
 function union(a: ContentBox | null, b: ContentBox): ContentBox { if (!a) return b; if (!b) return a; return { x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) }; }
 
-export function createLook(world: WorldState, me: Character, P: PetState, { bubble }: Voice, { here, zone, drawnAt }: Pick<Body, 'here' | 'zone' | 'drawnAt'>) {
+export function createLook(world: WorldState, me: Character, P: PetState, { bubble }: Voice, { here, zone, drawnAt, ledge }: Pick<Body, 'here' | 'zone' | 'drawnAt' | 'ledge'>) {
   /* what the last render worked out, for frames to carry */
   const drawn = { px: 0, size: null as string | null, ox: 0, oy: 0, cx: 0, ay: 0, origin: null as string | null, body: null as string | null, src: null as string | null, grab: false, stage: '', parts: null as BodyParts | null };
   const tag = { text: '', hidden: false, placed: false, x: 0, y: 0 };
   const geo = { cx: 0, cy: 0, ux: 0, uy: -1, ch: 0, cw: 0, top: 0, ext: 0 };
   const cache = new Map<string, Resolved>();
   const handOn = createHandOn();
+  /* whether she was last drawn sitting on a window's edge */
+  let perched = false;
 
   /* effect helpers (positions from last render geometry) */
   const head = (k = .3) => ({ x: geo.cx + geo.ux * geo.ch * k * P.k, y: geo.cy + geo.uy * geo.ch * k * P.k });
@@ -88,8 +93,11 @@ export function createLook(world: WorldState, me: Character, P: PetState, { bubb
     /* Facing comes from the surface's normal: a wall you lean left on looks the same on any owner. */
     const s = here(), onWall = !!s && s.kind === 'wall', n = onWall ? s.normal.x : 0, k = P.k;
     const at = drawnAt();
+    /* Sitting on a window's edge, her seat is on its corner, her legs past it. */
+    const perch = P.state === 'perch' && !P.clip && r.exact && key === LEDGE_POSE && !!s && s.kind === 'floor' ? ledge(P.dir) : null, seat = perch && seatOf(me.data);
     let rot = 0, oy, ox = at.x, oyS = at.y, face = P.dir;
     if (P.state === 'held') { oy = bb.y0 * Sz + ch * .12; ox = P.hx; oyS = P.hy; }
+    else if (perch && seat) { oy = seat.seat * Sz; ox = perch.corner.x; oyS = perch.corner.y; face = perch.dir; }
     else if (onWall && r.custom) { cxU = (bb.x0 + bb.x1) / 2 * Sz; oy = (bb.y0 + bb.y1) / 2 * Sz; ox = s.at + n * (cw / 2) * k; face = n > 0 ? -1 : 1; }
     else if (P.surf === 'ceil' && r.custom) { oy = bb.y0 * Sz; }
     else {
@@ -104,6 +112,10 @@ export function createLook(world: WorldState, me: Character, P: PetState, { bubb
        any easing; then a move being eased draws her middle and whole turn, those final values
        included, from where she was last drawn. Each has its own part, so a turn isn't counted twice. */
     const flip = face === me.natural ? 1 : -1;
+    /* Onto the edge and off it, whatever takes her off (a click, a pat, her time up), she's drawn
+       moving, unless something else asked for how she's drawn. A hand picking her up does. */
+    if (!!seat !== perched && !P.ease && P.state !== 'held') P.ease = { n: PERCH_EASE };
+    perched = !!seat;
     handOn(A, `${entry} ${anim || ''}`, `${r.key} ${P.state === 'held'} ${cxU} ${oy} ${rot} ${k} ${P.placed}`, flip, dt);
     ({ ox, oyS, rot } = moving(ox, oyS, rot, A, { x: (bb.x0 + bb.x1) / 2 * Sz - cxU, y: (bb.y0 + bb.y1) / 2 * Sz - oy }, flip, { w: cw * Math.abs(A.sx) * k, h: ch * A.sy * k, k }));
     drawn.px = Sz; drawn.size = Sz + 'px'; drawn.ox = ox; drawn.oy = oyS; drawn.cx = cxU; drawn.ay = oy;

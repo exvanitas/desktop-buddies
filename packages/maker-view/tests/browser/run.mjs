@@ -90,6 +90,19 @@ await group('checklist', async () => {
     const p = await pet(r.page);
     ok(`panel.js sample: ${kind} starts a buddy from its real drawing`, await count(r.page) === 1 && new RegExp(kind, 'i').test(p.name), p.name);
     if (kind === 'pip') ok('panel.js sample: Pip comes with her full pose set', Object.keys(p.poses).length > 15, Object.keys(p.poses).length);
+    if (kind === 'pip') {
+      /* Dangle legs on Up the walls: a window's corner at her seat, as the engine sits her, the window behind her */
+      await sheet(r.page, 3);
+      await r.page.locator('.nm[data-art="dangle_legs"]').click();
+      await r.page.waitForSelector('.tray .live .art > .ledge');
+      const at = await r.page.evaluate(() => {
+        const i = document.querySelector('.tray .live .art img').getBoundingClientRect(), l = document.querySelector('.tray .live .art > .ledge').getBoundingClientRect();
+        const P = H.pet().poses, box = k => P[k].frames.map(f => f.bb).reduce((a, b) => ({ y0: Math.min(a.y0, b.y0), y1: Math.max(a.y1, b.y1) }));
+        const d = box('dangle_legs'), s = box('sit'), seat = d.y0 + (s.y1 - s.y0) * (P.sit.scale || 1) / (P.dangle_legs.scale || 1);
+        return { line: l.top, want: i.top + seat * i.height, side: l.right, mid: i.left + i.width / 2, floor: !!document.querySelector('.tray .live > .floor:not([hidden])') && getComputedStyle(document.querySelector('.tray .live > .floor')).display !== 'none' };
+      });
+      ok('Up the walls: Dangle legs shows her seat on a window corner, as the engine places it', Math.abs(at.line - at.want) < 2 && Math.abs(at.side - at.mid) < 2 && !at.floor, at);
+    }
     await clean(r, `sample ${kind}`);
   }
   { const r = await h.open({ fixture: 'olive' });

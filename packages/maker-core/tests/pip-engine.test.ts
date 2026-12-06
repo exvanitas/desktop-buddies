@@ -10,7 +10,7 @@ import { createSamples } from '../src';
 import { measuringPaper } from './paper';
 
 /* In the schema, with nothing in the engine that shows it yet. */
-const NOT_IN_ENGINE = new Set(['dangle_legs']);
+const NOT_IN_ENGINE = new Set<string>();
 const VP = { x: 0, y: 0, scale: 1 };
 
 async function pip(): Promise<BuddyData> {

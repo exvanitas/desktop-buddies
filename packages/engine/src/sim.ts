@@ -64,9 +64,13 @@ export function createSim(opt: SimOptions) {
       if (!fa || !fb || fa.kind !== 'floor' || fa.id !== fb.id || !a.calm() || !b.calm()) continue;
       const key = a.id < b.id ? a.id + b.id : b.id + a.id;
       if ((pairCool.get(key) || 0) > 0) continue;
-      if (Math.abs(a.P.x - b.P.x) > (a.bw() + b.bw()) * .45) continue;
+      /* where each is drawn: sat on an edge, she's on its corner, out past where she stood */
+      const ax = a.P.state === 'perch' ? a.center().x : a.P.x, bx = b.P.state === 'perch' ? b.center().x : b.P.x;
+      if (Math.abs(ax - bx) > (a.bw() + b.bw()) * .45) continue;
       pairCool.set(key, between(pace.pairCool[0], pace.pairCool[1]));
-      a.faceTo(b.P.x); b.faceTo(a.P.x);
+      /* sat on an edge she keeps facing out, as the corner needs, until what they do gets her up */
+      if (a.P.state !== 'perch') a.faceTo(bx);
+      if (b.P.state !== 'perch') b.faceTo(ax);
       const r = random();
       if (r < .45) {
         a.go('wave'); a.say(a.line('greet'));
@@ -74,7 +78,7 @@ export function createSim(opt: SimOptions) {
         opt.after(pace.pairGreetMs, () => { if (b.here()?.kind === 'floor') { b.go('wave'); b.say(b.line('greet')); } });
       }
       else if (r < .75) { a.go('love', { line: a.line('hug') }); b.go('love', { line: '' }); }
-      else { a.say(a.line('bump')); b.say(b.line('bumped')); a.go('walk', { dir: a.P.x < b.P.x ? -1 : 1 }); b.go('walk', { dir: b.P.x < a.P.x ? -1 : 1 }); }
+      else { a.say(a.line('bump')); b.say(b.line('bumped')); a.go('walk', { dir: ax < bx ? -1 : 1 }); b.go('walk', { dir: bx < ax ? -1 : 1 }); }
     }
     pairCool.forEach((v, k) => pairCool.set(k, v - 1));
   }

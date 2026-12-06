@@ -22,7 +22,7 @@ export const MOMENTS: Moment[] = [
     flow: 'Grabbed: {drag}, with {dragL} or {dragR} as it swings. Held still for 10 seconds, or shaken hard: {struggle}. Let go: {fall}, or {thrown} when thrown. A hard hit: {dizzy}, or {knocked_out} on the hardest landings. A {dizzy} drawn low gets up through {stand_up_from_dizzy}, {knocked_out} through {stand_up_from_knocked_out}, and either through {stand_up} without its own.',
     sits: [S('held', 'Over {drag}, {dragL} or {dragR}'), S('drop', 'With {fall} or {thrown}'), S('hurt', has => has('knocked_out') ? 'On a hard hit, then {dizzy} or {knocked_out}' : 'On a hard hit, then {dizzy}')] },
   { t: 'Up the walls', poses: ['climb', 'wall', 'crawl', 'hang', 'dangle_legs'], tries: ['climbGo', 'ceilGo', 'drop'],
-    flow: 'Runs to the side: {climb}, stops at {wall}. Round the corner: {crawl}, stops at {hang}. Then lets go and falls.',
+    flow: 'Runs to the side: {climb}, stops at {wall}. Round the corner: {crawl}, stops at {hang}. Then lets go and falls. Walking a window\'s top to its end, now and then she sits on the edge: {dangle_legs}.',
     sits: [S('climb', 'With {climb}'), S('grab', 'With {wall} or {hang}, caught after a throw')] },
   { t: 'Feelings', poses: ['wave', 'happy', 'shy', 'angry', 'cry', 'surprised', 'laugh', 'excited'], tries: ['wave', 'love', 'shy', 'angry', 'cry'],
     flow: 'Click: {wave} or a spin. Five clicks: {angry}. Pet: {happy}. Hover and stare: {shy}. {cry} ends sitting down.',

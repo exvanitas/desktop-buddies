@@ -241,7 +241,7 @@ test('the player says when it starts and when it stops', () => {
 });
 
 test('a pose with no art promises only what the engine does', () => {
-  assert.match(noArtNote('Ann', 'dangle_legs'), /Not in the game yet/);
+  assert.strictEqual(noArtNote('Ann', 'dangle_legs'), "Ann doesn't do this yet. Add art and it will.");
   /* picked now and then, once they have art */
   for (const k of ['stare', 'face_away', 'tap_screen', 'surprised', 'laugh', 'excited'] as const) assert.strictEqual(noArtNote('Ann', k), "Ann doesn't do this yet. Add art and it will.", k);
   assert.strictEqual(noArtNote('Ann', 'turn_back'), 'Without it Ann turns back from Face away at once. Add art and she plays it as she does.');
@@ -252,7 +252,7 @@ test('a pose with no art promises only what the engine does', () => {
   assert.strictEqual(noArtNote('', 'sit_down'), 'Without it this buddy sits at once. Add art and she sits down into Sit from standing.');
   assert.strictEqual(noArtNote('Ann', 'fall_asleep'), 'Without it Ann drops straight into Sleep. Add art and she dozes off first.');
   assert.strictEqual(noArtNote('', 'dance'), "This buddy doesn't do this yet. Add art and it will.");
-  for (const k of keys) if (k === 'dangle_legs') assert.doesNotMatch(noArtNote('Ann', k), /Add art and it will/);
+  for (const k of keys) assert.doesNotMatch(noArtNote('Ann', k), /Not in the game yet/, k);
 });
 
 test('a pose with art says what it does', () => {
@@ -263,7 +263,8 @@ test('a pose with art says what it does', () => {
   assert.match(ownNote('dragL', 1), /One frame, or two/);
   assert.doesNotMatch(ownNote('dragL', 2), /1.2 frames/);
   assert.doesNotMatch(ownNote('stare', 1), /Nothing sets this off/);
-  assert.match(ownNote('dangle_legs', 1), /Not in the game yet/);
+  assert.doesNotMatch(ownNote('dangle_legs', 1), /Not in the game yet/);
+  assert.match(ownNote('dangle_legs', 1), /window/);
   assert.strictEqual(ownNote('walk', 2), '');
   assert.strictEqual(ownNote('walk', 3), '');
   assert.strictEqual(ownNote('walk', 1), '');
@@ -422,9 +423,9 @@ test('where a line lands once the blanks have gone', () => {
 
 test('poses with a Lift are the ones the book stands on the floor, and no others', async () => {
   const { ON_FLOOR, floorIn } = await import('../src/facts');
-  for (const k of ['stand', 'sit', 'sleep', 'walk', 'run', 'dizzy', 'sprawl', 'land', 'stand_up', 'stand_from_sit', 'turn_back', 'signature']) assert.ok(ON_FLOOR.has(k), k);
+  for (const k of ['stand', 'sit', 'sleep', 'walk', 'run', 'dizzy', 'sprawl', 'land', 'stand_up', 'stand_from_sit', 'turn_back', 'signature', 'dangle_legs']) assert.ok(ON_FLOOR.has(k), k);
   for (const k of ['roll', 'sit_down', 'fall_asleep', 'stand_up_from_sleep', 'stand_up_from_sprawl', 'stand_up_from_dizzy', 'stand_up_from_knocked_out']) assert.ok(ON_FLOOR.has(k), k);
-  for (const k of ['climb', 'wall', 'crawl', 'hang', 'fall', 'drag', 'dragL', 'dragR', 'struggle', 'jump', 'thrown', 'dangle_legs']) assert.ok(!ON_FLOOR.has(k), k);
+  for (const k of ['climb', 'wall', 'crawl', 'hang', 'fall', 'drag', 'dragL', 'dragR', 'struggle', 'jump', 'thrown']) assert.ok(!ON_FLOOR.has(k), k);
   const book = { behaviours: { a: { on: ['floor'], main: { pose: 'sit' }, exit: { clip: 'x' } }, b: { on: ['floor', 'wall'], main: { pose: 'sit' } }, c: { on: ['ceil'], main: { pose: 'y' }, exit: { clip: 'x' } } } };
   assert.deepStrictEqual([...floorIn(book as never)], [], 'shown anywhere else, it is not a floor pose');
 });

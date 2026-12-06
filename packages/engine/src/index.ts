@@ -3,6 +3,7 @@ export { GOODBYE_MS, LINES } from './data';
 export { lively, type Pace } from './pace';
 export { createPet, type Pet } from './create-pet';
 export { LIFT_FROM } from './look';
+export { seatOf } from './ledge';
 export { BUBBLE, bubbleSize } from './voice';
 export type { PetState } from './state';
 export type { Arg, Behaviour, Book, Clip, Place, Rule, Step } from './runner';

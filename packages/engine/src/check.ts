@@ -39,14 +39,14 @@ export function checkBook(book: Book, names: Names): string[] {
   const target = (to: string | undefined, where: string) => { if (to !== undefined && !isTarget(to)) problems.push(`${where}: nowhere called ${to}`); };
   const rule = (r: Rule, where: string) => {
     known(names.conditions, r.when, where, 'condition'); known(names.lines, r.say, where, 'line'); known(names.lines, r.lineOf, where, 'line');
-    known(names.cues, r.cue, where, 'cue'); known(names.durations, r.dur, where, 'duration'); target(r.to, where);
+    known(names.cues, r.cue, where, 'cue'); known(names.durations, r.dur, where, 'duration'); known(names.weights, r.chanceOf, where, 'weight'); target(r.to, where);
   };
   const pick = (p: Pick, where: string) => { target(p.to, where); known(names.conditions, p.when, where, 'condition'); known(names.weights, p.weight || p.to, where, 'weight'); };
 
   for (const [name, b] of Object.entries(book.behaviours)) {
     const m = b.main;
     if (!Object.prototype.hasOwnProperty.call(POSE, m.pose)) problems.push(`${name}: no pose called ${m.pose}`);
-    known(names.motions, m.motion, name, 'motion'); known(names.durations, m.hold, name, 'duration');
+    known(names.motions, m.motion, name, 'motion'); known(names.durations, m.hold, name, 'duration'); known(names.conditions, b.when, name, 'condition');
     known(names.durations, m.alt && m.alt.short, name, 'duration'); known(names.durations, m.alt && m.alt.big, name, 'duration');
     known(names.lines, m.say, name, 'line'); known(names.cues, m.cue, name, 'cue'); known(names.cues, m.each, name, 'cue'); known(names.anims, m.anim, name, 'anim');
     if (m.chance) target(m.chance.to, name);

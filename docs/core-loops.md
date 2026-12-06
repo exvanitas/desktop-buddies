@@ -141,13 +141,13 @@ With `fall_asleep` drawn, Sleep can be the nap alone, so a long falling-asleep p
 
 ### Windows
 
-Stage 5, shaped by Shimeji, popeto and eSheep. All of it runs on climb and walk art, and all of it is in the engine except dangling her legs on a window's edge, the one new drawing. Until that exists she leaps straight off the end of a top. Every way of losing a window ends in the same fall.
+Stage 5, shaped by Shimeji, popeto and eSheep. All of it runs on climb and walk art except dangling her legs on a window's edge, the one new drawing, and all of it is in the engine. Without that drawing she never sits on an edge. Every way of losing a window ends in the same fall.
 
 | From | To | When | Status |
 |---|---|---|---|
 | homing jump | window top |  | In the engine today |
-| window top | sit on edge | walks | New |
-| sit on edge | leap off |  | New |
+| window top | sit on edge | walks | In the engine today |
+| sit on edge | leap off, or walks back |  | In the engine today |
 | leap off | fall |  | In the engine today |
 | climb side | window top | over the top | In the engine today |
 | crawl under | hang under |  | In the engine today |
@@ -234,7 +234,7 @@ Stage 5, skipped without art. Everything else on windows reuses Core art.
 
 | Animation | From | Slot | Notes |
 |---|---|---|---|
-| `dangle_legs` | Shimeji | New slot | The one new drawing for windows. Needs a lower anchor so her legs hang past the edge. |
+| `dangle_legs` | Shimeji | New slot | The one new drawing for windows. Her seat goes on the edge, found from her Sit art, so her legs hang past it. |
 
 ### Personality: 12
 

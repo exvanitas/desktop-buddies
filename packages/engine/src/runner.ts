@@ -8,17 +8,19 @@ export type Place = 'floor' | 'wall' | 'ceil' | 'air';
 /* what a behaviour is entered with */
 export interface Arg { dir?: number; line?: string; dur?: number; short?: boolean; big?: boolean; hurt?: boolean }
 
-/* One thing that can happen. Rules are tried in order: `when` must hold and `below` must beat a
+/* One thing that can happen. Rules are tried in order: `when` must hold and `below` (or `chanceOf`) must beat a
    single draw shared by the whole list, and the first that passes runs. */
 export interface Rule {
   when?: string;
   below?: number;
+  /* the same, by odds the pace table names */
+  chanceOf?: string;
   say?: string;
   cue?: string;
   to?: string;
   arg?: Arg;
-  /* a coin toss for `arg.dir`, a duration from the pace table, or a line to enter with */
-  dir?: 'either';
+  /* `arg.dir` by a coin toss, or turned from the way she faces, a duration from the pace table, or a line to enter with */
+  dir?: 'either' | 'back';
   dur?: string;
   lineOf?: string;
 }
@@ -57,6 +59,8 @@ export interface Behaviour {
   events?: Record<string, string | Rule[]>;
   /* calm buddies chat and meet each other */
   calm?: boolean;
+  /* Asked for, it starts only where this condition holds. A rule or an event sends her regardless. */
+  when?: string;
 }
 /* an entry in a pick table; its weight is named `weight`, or after `to`, in the pace table */
 export interface Pick { to: string; weight?: string; when?: string; dir?: 'either'; arg?: Arg }
@@ -80,8 +84,8 @@ export interface Motion<A> {
   tick?(actor: A, dt: number): void;
   pose?(actor: A): string;
 }
-/* what the runner keeps on the buddy */
-export interface Playing { state: string; t: number; dur: number; arg: Arg | null; next: string | null; clip: { pose: string; then: () => void } | null }
+/* what the runner keeps on the buddy, and the way she faces */
+export interface Playing { state: string; t: number; dur: number; arg: Arg | null; next: string | null; clip: { pose: string; then: () => void } | null; dir?: number }
 
 export interface Actor {
   P: Playing;
@@ -177,6 +181,7 @@ export function createRunner<A extends Actor>(book: Book, parts: Parts<A>, actor
     const action = has(book.actions, name) ? book.actions[name]! : null, b = has(book.behaviours, name) ? book.behaviours[name]! : null;
     if (!action && !b) return parts.moves[name]?.(actor);
     if (!available(name)) return;
+    if (b && b.when && !holds(b.when)) return;
     const on = action ? action.on : b!.on, place = actor.place();
     if (on && !on.includes(place)) {
       P.next = name;
@@ -208,10 +213,11 @@ export function createRunner<A extends Actor>(book: Book, parts: Parts<A>, actor
     if (has(book.behaviours, name)) return go(name, arg);
     parts.moves[name]!(actor);
   }
-  function argOf(r: { arg?: Arg; dir?: 'either'; dur?: string; lineOf?: string }) {
+  function argOf(r: { arg?: Arg; dir?: 'either' | 'back'; dur?: string; lineOf?: string }) {
     if (!r.arg && !r.dir && !r.dur && !r.lineOf) return undefined;
     const a: Arg = { ...r.arg };
-    if (r.dir) a.dir = actor.random() < .5 ? -1 : 1;
+    if (r.dir === 'back') a.dir = (actor.P.dir || 1) < 0 ? 1 : -1;
+    else if (r.dir) a.dir = actor.random() < .5 ? -1 : 1;
     if (r.dur) a.dur = actor.duration(r.dur) as number;
     if (r.lineOf) a.line = actor.line(r.lineOf);
     return a;
@@ -220,7 +226,8 @@ export function createRunner<A extends Actor>(book: Book, parts: Parts<A>, actor
     let draw: number | null = null;
     for (const r of rules) {
       if (r.when && !holds(r.when)) continue;
-      if (r.below !== undefined) { if (draw === null) draw = actor.random(); if (!(draw < r.below)) continue; }
+      const below = r.chanceOf !== undefined ? actor.weight(r.chanceOf) : r.below;
+      if (below !== undefined) { if (draw === null) draw = actor.random(); if (!(draw < below)) continue; }
       if (r.say) actor.say(actor.line(r.say));
       if (r.cue) parts.cues[r.cue]!(actor, 0);
       if (r.to) to(r.to, argOf(r));
