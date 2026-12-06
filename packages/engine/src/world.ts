@@ -37,7 +37,7 @@ export interface WorldState {
   pace: Pace; paused?: boolean;
   /* ticks so far, and the last one a buddy planned a jump on: one plan a tick, across the whole sim */
   tick: number; planned: number;
-  spawn(kind: ParticleKind, x: number, y: number, o?: ParticleOptions): void;
+  spawn(kind: ParticleKind, x: number, y: number, o?: ParticleOptions): Particle;
 }
 
 /* `from`: the app that asked for the line, only there when one did */
