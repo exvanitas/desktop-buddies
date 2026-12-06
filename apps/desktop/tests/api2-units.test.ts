@@ -7,7 +7,10 @@ import { createCore, type CoreHost } from '../src/api2/core';
 import { EVENT_KEYS, createEvents, eventsName, eventsPath, type EventsFile } from '../src/api2/events';
 import { createLeases } from '../src/api2/leases';
 import { createLimits } from '../src/api2/limits';
+import { createLatest } from '../src/api2/road-a';
 import { LIMITS } from '../src/api2/schema';
+import { createLogGate } from '../src/log-gate';
+import { createSaver } from '../src/saver';
 
 test('a lease: at most a minute, renewed by the app that holds her, ended by its time', () => {
   const clock = { t: 0 }, l = createLeases(() => clock.t);
@@ -91,21 +94,39 @@ test('limits: when several apps are busy, each gets an equal part, split across 
   let greedy = 0;
   for (let i = 0; i < 400; i++) if (lim.enter('Greedy', 12) && lim.take({ app: 'Greedy', bound: 12, buddy: `b${i % 12}` }) === null) greedy++;
   assert.strictEqual(greedy, LIMITS.all, 'alone, it gets everyone\'s share');
-  /* a second app arrives after the greedy one used all of it: the greedy one is past its half, the
-     newcomer gets its half at once */
+  /* a second app arrives: its part is half, but everyone's bucket is empty, so nothing more this window */
   assert.strictEqual(lim.share('Polite'), LIMITS.all / 2);
-  assert.strictEqual(lim.enter('Greedy', 12), false);
+  assert.strictEqual(lim.enter('Polite', 1), false, 'everyone together never passes the limit');
+  /* the next window: each gets its part, the newcomer up to its buddy's limit */
+  clock.t = 60_000;
   let polite = 0;
   for (let i = 0; i < 100; i++) if (lim.enter('Polite', 1) && lim.take({ app: 'Polite', bound: 1, buddy: 'olive' }) === null) polite++;
   assert.strictEqual(polite, LIMITS.perBuddy, 'it gets its own, up to its buddy\'s limit');
+  greedy = 0;
+  for (let i = 0; i < 400; i++) if (lim.enter('Greedy', 12) && lim.take({ app: 'Greedy', bound: 12, buddy: `b${i % 12}` }) === null) greedy++;
+  assert.strictEqual(greedy, LIMITS.all / 2, 'the greedy one gets its half');
   /* counters go as they expire */
-  clock.t = 120_000;
+  clock.t = 180_000;
   assert.strictEqual(lim.size, 0);
+});
+
+/* Round 2 (Astra): one bound app used 180 requests, and a second could at once use 90 more. */
+test('everyone\'s limit is one bucket: however apps come and go, together they never pass it in a window', () => {
+  const clock = { t: 0 }, lim = createLimits(() => clock.t);
+  let all = 0;
+  for (let i = 0; i < 400; i++) if (lim.enter('First', 12)) all++;
+  for (const app of ['Second', 'Third', 'Fourth']) for (let i = 0; i < 400; i++) if (lim.enter(app, 12)) all++;
+  assert.strictEqual(all, LIMITS.all);
+  /* spread over the window, in any order: still never more */
+  const lim2 = createLimits(() => clock.t);
+  let spread = 0;
+  for (let t = 0; t < 60_000; t += 100) { clock.t = 120_000 + t; for (const app of ['A', 'B', 'C', 'D', 'E']) if (lim2.enter(app, 12)) spread++; }
+  assert.ok(spread <= LIMITS.all, `${spread} let in in one window`);
 });
 
 test('events: numbered per app, the last 256 kept, a new run says so, and a file name nothing can twist', () => {
   const files = new Map<string, EventsFile>(), clock = { t: 5 };
-  const ev = createEvents({ wall: () => clock.t, run: 'r1', changed: (app, f) => files.set(app.toLowerCase(), structuredClone(f)) });
+  const ev = createEvents({ wall: () => clock.t, run: 'r1', changed: async (app, f) => { files.set(app.toLowerCase(), structuredClone(f)); return true; } });
   ev.add('Familiar', { e: 'app-started' });
   ev.add('familiar', { e: 'clicked', buddy: 'olive', copy: 0 });
   ev.add('Other', { e: 'paused' });
@@ -136,28 +157,68 @@ test('events: numbered per app, the last 256 kept, a new run says so, and a file
 
 test('bindings: one app per buddy, at most twelve an app, and only what the person said', () => {
   const b = createBindings();
+  /* each change, as a settings write that worked */
+  const save = () => b.begin().commit();
   const r = b.bind('Familiar', 'Antares', 'olive')!;
   assert.deepStrictEqual(r, { added: { app: 'Familiar', label: 'Antares', buddy: 'olive', badge: true }, lost: [] });
+  save();
   assert.strictEqual(b.owner('olive')?.app, 'Familiar');
   assert.ok(b.mine('familiar', 'olive'), 'by its name in any case');
   assert.ok(!b.mine('Other', 'olive'));
   /* another app gets her: the first loses her, and is said */
   const moved = b.bind('Other', 'Helper', 'olive')!;
   assert.deepStrictEqual(moved.lost, [{ app: 'Familiar', label: 'Antares', buddy: 'olive', badge: true }]);
-  assert.deepStrictEqual(b.of('Familiar'), []);
+  assert.deepStrictEqual(b.of('Familiar'), [], 'lost at once, before it\'s saved');
+  save();
   /* the same label again names another buddy: the one it had is freed */
-  b.bind('Other', 'Helper', 'pip');
+  b.bind('Other', 'Helper', 'pip'); save();
   assert.deepStrictEqual(b.list.map(x => x.buddy), ['pip']);
   /* rebinding her to her own app keeps her badge */
-  b.badge('pip', false);
-  b.bind('Other', 'Renamed', 'pip');
+  b.badge('pip', false); save();
+  b.bind('Other', 'Renamed', 'pip'); save();
   assert.deepStrictEqual(b.list, [{ app: 'Other', label: 'Renamed', buddy: 'pip', badge: false }]);
-  /* twelve */
+  /* twelve, counted on what's wanted, saved or not */
   for (let i = 0; i < LIMITS.bindings - 1; i++) assert.ok(b.bind('Other', `L${i}`, `b${i}`));
   assert.strictEqual(b.bind('Other', 'One more', 'zz'), null);
+  save();
   assert.strictEqual(b.of('Other').length, LIMITS.bindings);
   assert.deepStrictEqual(b.forget('other').length, LIMITS.bindings);
-  assert.deepStrictEqual(b.list, []);
+  assert.deepStrictEqual(b.list, [], 'gone at once');
+  assert.strictEqual(b.saved.bound.length, LIMITS.bindings, 'and on disk once it\'s written');
+  save();
+  assert.deepStrictEqual(b.saved.bound, []);
+});
+
+/* Rule 1: nothing visible before it's saved. */
+test('bindings: a grant waits for the disk, taking one away holds at once, and what\'s shown is what\'s saved', () => {
+  const b = createBindings([], true), saved = () => b.saved.bound.map(x => x.buddy);
+  b.bind('Familiar', 'Antares', 'olive');
+  assert.strictEqual(b.mine('Familiar', 'olive'), undefined, 'not in effect before it\'s saved');
+  assert.deepStrictEqual(saved(), []);
+  const w = b.begin();
+  assert.deepStrictEqual(w.kept.bound.map(x => x.buddy), ['olive'], 'the write holds it');
+  /* a change while the write is out goes in the next */
+  b.unbind('olive');
+  w.commit();
+  assert.deepStrictEqual(saved(), ['olive'], 'saved as that write held it');
+  assert.strictEqual(b.mine('Familiar', 'olive'), undefined, 'and the unbind waiting holds already');
+  assert.strictEqual(b.pending, 1);
+  /* a write that fails: nothing commits, the change stays for the next */
+  const failed = b.begin();
+  void failed;
+  assert.strictEqual(b.pending, 1);
+  b.begin().commit();
+  assert.deepStrictEqual(saved(), []);
+  assert.strictEqual(b.pending, 0);
+  /* the switch: off holds at once, on once saved */
+  b.switch(false);
+  assert.strictEqual(b.on, false);
+  assert.strictEqual(b.saved.on, true);
+  b.begin().commit();
+  b.switch(true);
+  assert.strictEqual(b.on, false, 'on waits for the disk');
+  b.begin().commit();
+  assert.strictEqual(b.on, true);
 });
 
 test('bind questions: one per app and label, at most three waiting, answered once', () => {
@@ -199,14 +260,14 @@ test('bindings in settings.json: each one checked, the badge kept only when off'
 function coreOn(cancel: boolean) {
   const clock = { t: 1_000_000 }, timers: { at: number; f: () => void; off: boolean }[] = [];
   const buddies = ['olive', 'pip'].map(id => ({ id, name: id, copies: 1, poses: ['think', 'sit'], wave: true }));
-  const bindings = createBindings(buddies.map((b, i) => ({ app: 'Familiar', label: `L${i}`, buddy: b.id, badge: true })));
-  const events = createEvents({ wall: () => clock.t, run: 'r', changed() {} });
+  const bindings = createBindings(buddies.map((b, i) => ({ app: 'Familiar', label: `L${i}`, buddy: b.id, badge: true })), true);
+  const events = createEvents({ wall: () => clock.t, run: 'r', changed: async () => true });
   const host: CoreHost = {
     now: () => clock.t, note() {},
     after: (ms, f) => { const t = { at: clock.t + ms, f, off: false }; timers.push(t); return cancel ? () => { t.off = true; } : undefined; },
-    on: () => true, ready: () => true, paused: () => false, hidden: () => false, consent: () => 'allow', name: a => a, ask: () => 'asked',
+    live: () => true, ready: () => true, paused: () => false, hidden: () => false, consent: () => 'allow', name: a => a, ask: () => 'asked',
     scopes: () => ({ talk: true, events: true, bind: true }), buddies: () => buddies,
-    play() {}, hold() {}, drop() {}, say() {}, unsay() {}, where: async () => new Map(), nonce: () => 'b1', asked() {}, saved: async () => {}, cleared() {}
+    play() {}, hold() {}, drop() {}, say() {}, unsay() {}, where: async () => new Map(), nonce: () => 'b1', asked() {}, saved: async () => true, shown() {}, cleared() {}
   };
   const core = createCore(host, bindings, events);
   let n = 0;
@@ -253,4 +314,112 @@ test('a line refused for any reason costs the screen nothing', async () => {
   for (let i = 0; i < 40; i++) assert.strictEqual((await c.ask({ do: 'say', buddy: `nobody${i}`, text: `Hi ${i}` }))?.ok, false);
   assert.strictEqual(c.core.limits.check({ app: 'Other', bound: 0, line: 'olive' }), null, 'the screen still has room');
   assert.strictEqual((await c.ask({ do: 'say', buddy: 'olive', text: 'Hi' }))?.ok, true);
+});
+
+/* Round 3: the rules, each on its own unit. */
+
+test('rule 1, the saver: one write at a time, changes made meanwhile together in the next, and every wait ends', async () => {
+  let writes = 0, fail = false;
+  const gates: (() => void)[] = [];
+  const saver = createSaver(() => { writes++; return new Promise<void>((ok, no) => { gates.push(() => fail ? no(new Error('disk full')) : ok()); }); });
+  const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
+  const g1 = saver.change();
+  const first = saver.save(), w1 = saver.settled(g1);
+  await flush();
+  assert.strictEqual(writes, 1);
+  const g2 = saver.change(), g3 = saver.change();
+  const second = saver.save(), third = saver.save(), w3 = saver.settled(g3);
+  await flush();
+  assert.strictEqual(writes, 1, 'never two out');
+  gates.shift()!();
+  assert.strictEqual(await w1, true);
+  await first; await flush();
+  assert.strictEqual(writes, 2, 'one more write, for both changes made meanwhile');
+  fail = true;
+  gates.shift()!();
+  await assert.rejects(second);
+  await assert.rejects(third, 'one asked for meanwhile had that write as its own');
+  assert.strictEqual(await w3, false, 'a write that fails ends its waits, with no');
+  assert.strictEqual(await saver.settled(g2), false, 'and a wait after that ends at once');
+  assert.strictEqual(saver.due, true, 'the changes are still due');
+  fail = false;
+  const again = saver.save(); await flush();
+  gates.shift()!();
+  await again;
+  assert.strictEqual(saver.due, false);
+  assert.strictEqual(await saver.settled(g3), true);
+  assert.strictEqual(saver.waiting, 0);
+});
+
+test('rule 5, the log gate: only so many calls out, the rest dropped and counted, and the count logged once it drains', async () => {
+  const out: { line: string; done: () => void }[] = [];
+  const gate = createLogGate(line => new Promise<void>(r => { out.push({ line, done: r }); }), 4);
+  for (let i = 0; i < 50; i++) gate.note(`line ${i}`);
+  assert.strictEqual(gate.out, 4);
+  assert.strictEqual(gate.dropped, 46);
+  while (out.length) { out.splice(0).forEach(x => x.done()); for (let i = 0; i < 10; i++) await Promise.resolve(); }
+  assert.strictEqual(gate.dropped, 0);
+  assert.strictEqual(gate.out, 0);
+});
+
+test('rule 5, the log gate: a log that throws or fails still counts as back', async () => {
+  const gate = createLogGate(line => { if (line.includes('throw')) throw new Error('x'); return Promise.reject(new Error('y')); }, 2);
+  gate.note('throw'); gate.note('fail');
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  assert.strictEqual(gate.out, 0);
+});
+
+test('rule 4, the one events writer: what\'s gated is each write as it starts, so a write queued before the quit never starts after it', async () => {
+  const calls: string[] = [];
+  let stopped = false, release = () => {};
+  const shell = {
+    dataWrite: (p: string, b: string) => { calls.push(`write ${p} ${b}`); return new Promise<void>(r => { release = r; }); },
+    dataDelete: async (p: string) => { calls.push(`delete ${p}`); }
+  };
+  const latest = createLatest({ shell: shell as never, note() {}, stopped: () => stopped });
+  const a = latest.write('api/events/x.json', 'one'), b = latest.write('api/events/x.json', 'two');
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+  stopped = true;
+  release();
+  assert.strictEqual(await a, true);
+  assert.strictEqual(await b, false, 'never started, so never said done');
+  await latest.settled;
+  assert.deepStrictEqual(calls, ['write api/events/x.json one']);
+});
+
+test('rule 7, the one events writer says whether what was asked for happened: a newer write of the same carries over, a delete doesn\'t', async () => {
+  const calls: string[] = [];
+  let release = () => {};
+  const shell = { dataWrite: (p: string, b: string) => { calls.push(`write ${b}`); return new Promise<void>(r => { release = r; }); }, dataDelete: async () => { calls.push('delete'); } };
+  const latest = createLatest({ shell: shell as never, note() {}, stopped: () => false });
+  const first = latest.write('p', 'one');
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+  const older = latest.write('p', 'two'), newer = latest.write('p', 'three'), gone = latest.remove('q');
+  release();
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+  release();
+  assert.deepStrictEqual(await Promise.all([first, older, newer, gone]), [true, true, true, true]);
+  const busy = latest.write('p', 'four');
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+  const w = latest.write('p', 'five'), d = latest.remove('p');
+  release();
+  assert.strictEqual(await busy, true);
+  assert.strictEqual(await w, false, 'a write a delete replaced never happened');
+  assert.strictEqual(await d, true);
+});
+
+test('rule 7, events by generation: a log is written only once a file of its own is on disk, and open tries again until it is', async () => {
+  let ok = false;
+  const ev = createEvents({ wall: () => 1, run: 'r', changed: async () => ok });
+  assert.strictEqual(await ev.open('Familiar'), false, 'its write failed');
+  assert.strictEqual(await ev.open('Familiar'), false, 'tried again, failed again');
+  ok = true;
+  assert.strictEqual(await ev.open('Familiar'), true);
+  ok = false;
+  assert.strictEqual(await ev.open('Familiar'), true, 'written once is enough: the file on disk is this generation\'s');
+  /* cleared: a new generation, not written yet */
+  assert.deepStrictEqual(ev.forgetAll(), ['familiar']);
+  assert.deepStrictEqual(ev.keys, []);
+  assert.strictEqual(await ev.open('Familiar'), false);
+  assert.notStrictEqual(ev.file('Familiar')!.run, 'r.1');
 });

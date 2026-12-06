@@ -1272,15 +1272,19 @@ test('a tray item for a buddy does nothing until then, and puts the menu right',
   assert.strictEqual(row(s(), 'c1').status, 'home');
 });
 
-test('a double-clicked file before then comes in without being called', async () => {
+/* Local API round 3, rule 2: a file opened before settings are read waits for them, so its import can
+   drop a binding saved to her id (api2-hub.test.ts has that case). */
+test('a double-clicked file before then waits for settings, then comes in without being called', async () => {
   const r = await setup({}, async e => { await twoOut(e); e.failNext('data_read', 'sharing violation', settingsFile); });
   r.exe.emit('open-file', { name: 'c3.buddy', content: write(small('c3')) }); await r.done();
-  assert.ok(r.exe.files.has('library/c3/buddy.json'));
+  assert.ok(!r.exe.files.has('library/c3/buddy.json'), 'not before settings are read');
   assert.deepStrictEqual(settings(r.exe).out, ['c2', 'c2']);
-  await r.retry();
+  await r.retry(); await r.done();
+  assert.ok(r.exe.files.has('library/c3/buddy.json'));
   const { s } = await r.open();
   assert.strictEqual(row(s(), 'c3').status, 'home');
   assert.strictEqual(row(s(), 'c2').copies, 2);
+  assert.deepStrictEqual(settings(r.exe).out, ['c2', 'c2']);
 });
 
 test('hide, pause and export don\'t touch who\'s out, so they work meanwhile', async () => {

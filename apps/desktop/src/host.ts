@@ -28,10 +28,11 @@ export type Message =
 | { k: 'say'; id: string; text: string; from: string; o?: AppLine } /* a line another app asked for, marked with its name */
 | { k: 'unsay'; id: string; from: string; key?: string } /* that app's line taken back */
 /* Another app's, by her library id, for every copy of her: holding her in a pose or letting go, a
-   pose played once, and nothing of the app's going on with her any more (Pet.drop) */
+   pose played once under her generation then, and a new generation, under which nothing asked before
+   goes on (Pet.drop) */
 | { k: 'hold'; id: string; pose: string | null }
-| { k: 'pose'; id: string; a: string }
-| { k: 'drop'; id: string }
+| { k: 'pose'; id: string; a: string; gen: number }
+| { k: 'drop'; id: string; gen: number }
 | { k: 'where'; n: number; ids: string[] } /* where these copies are: answered with `where` */
 | ({ k: 'look' } & Look)
 | ({ k: 'cursor' } & Cursor)
@@ -353,8 +354,8 @@ export function createHost(io: HostIO) {
     else if (m.k === 'say') world().say(m.id, m.text, m.from, m.o);
     else if (m.k === 'unsay') world().unsay(m.id, m.from, m.key);
     else if (m.k === 'hold') appHold(m.id, m.pose);
-    else if (m.k === 'pose') { for (const p of copiesHere(m.id)) if (!leaving.has(p.id)) p.act(m.a, true); }
-    else if (m.k === 'drop') { held.delete(m.id); for (const p of copiesHere(m.id)) p.drop(); }
+    else if (m.k === 'pose') { for (const p of copiesHere(m.id)) if (!leaving.has(p.id)) p.act(m.a, m.gen); }
+    else if (m.k === 'drop') { held.delete(m.id); for (const p of copiesHere(m.id)) p.drop(m.gen); }
     else if (m.k === 'where') io.tell?.({ k: 'where', n: m.n, list: m.ids.flatMap(id => { const s = spot(id); return s ? [{ id, ...s.where }] : []; }) });
     else if (m.k === 'act-all') world().actAll(m.a);
   }

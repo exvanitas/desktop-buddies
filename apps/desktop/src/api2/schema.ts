@@ -2,7 +2,7 @@
    disk, no hub. The same JSON travels by any road: phase A's --api launch today, phase B's socket
    later. Every request is treated as hostile: exact keys, exact kinds, sizes checked before
    anything else looks at it. See docs/local-api.md, Version 2. */
-import { ID, LIMITS as V1, MESSAGES as V1_MESSAGES, cleanLine, validApp, type ApiError } from '../local-api';
+import { LIMITS as V1, MESSAGES as V1_MESSAGES, cleanLine, readRequest, validApp, type ApiError, type Read } from '../local-api';
 
 export const LIMITS = {
   bytes: V1.bytes, /* one request, as UTF-8 */
@@ -42,7 +42,7 @@ const isPose = (p: unknown): p is ApiPose => typeof p === 'string' && (API_POSES
 export const ACTIONS = ['hello', 'list', 'bind', 'unbind', 'pose', 'hold', 'release', 'say', 'clear'] as const;
 export type Action = (typeof ACTIONS)[number];
 
-export type Error2 = ApiError | 'not-bound' | 'bound-elsewhere' | 'too-many' | 'talk-off' | 'bind-off' | 'declined';
+export type Error2 = ApiError | 'not-bound' | 'bound-elsewhere' | 'too-many' | 'talk-off' | 'bind-off' | 'declined' | 'not-saved';
 export const MESSAGES: Record<Error2, string> = {
   ...V1_MESSAGES,
   'not-bound': 'She isn\'t bound to this app. Ask for her with bind.',
@@ -50,7 +50,8 @@ export const MESSAGES: Record<Error2, string> = {
   'too-many': `An app can have at most ${LIMITS.bindings} buddies bound to it.`,
   'talk-off': 'The person has turned off this app\'s lines and waves.',
   'bind-off': 'The person has turned off this app asking for buddies.',
-  declined: 'The person said Not now to that label. It isn\'t asked again until Desktop Buddies starts again.'
+  declined: 'The person said Not now to that label. It isn\'t asked again until Desktop Buddies starts again.',
+  'not-saved': 'Desktop Buddies couldn\'t write that to disk. Ask again in a moment.'
 };
 
 export type Request2 =
@@ -91,55 +92,18 @@ const LABEL = new RegExp(`^${UNIT}+(?: ${UNIT}+)*$`, 'u');
 const INVISIBLE = /\p{Default_Ignorable_Code_Point}/u;
 export const validLabel = (l: unknown): l is string => typeof l === 'string' && [...l].length <= LIMITS.label && l === l.normalize('NFC') && LABEL.test(l) && !INVISIBLE.test(l);
 
-/* Whether the JSON text of an object has a key twice at its top level, which JSON.parse would quietly
-   settle by keeping the last. Keys are compared as JSON reads them, escapes and all. */
-const COLON = /[ \t\r\n]*:/y;
-export function twiceKeyed(raw: string): boolean {
-  const seen = new Set<string>();
-  let depth = 0;
-  for (let i = 0; i < raw.length; i++) {
-    const c = raw[i];
-    if (c === '"') {
-      let j = i + 1;
-      while (j < raw.length && raw[j] !== '"') j += raw[j] === '\\' ? 2 : 1;
-      const token = raw.slice(i, j + 1);
-      COLON.lastIndex = j + 1;
-      if (depth === 1 && COLON.test(raw)) {
-        let k: string;
-        try { k = JSON.parse(token) as string; } catch { return true; }
-        if (seen.has(k)) return true;
-        seen.add(k);
-      }
-      i = j;
-    } else if (c === '{' || c === '[') depth++;
-    else if (c === '}' || c === ']') depth--;
-  }
-  return false;
-}
 const whole = (n: unknown, lo: number, hi: number): n is number => typeof n === 'number' && Number.isInteger(n) && n >= lo && n <= hi;
 
-/* The version a raw request says, if it's JSON of an object with a `v` at all, so the road can hand
-   it to the right version. Anything else is version 1's to refuse, as it always has. */
-export function versionOf(raw: string): unknown {
-  if (typeof raw !== 'string' || raw.length > V1.bytes) return undefined;
-  try { const o = JSON.parse(raw) as unknown; return o && typeof o === 'object' && !Array.isArray(o) ? (o as { v?: unknown }).v : undefined; }
-  catch { return undefined; }
-}
-
-/* Strict: JSON of a plain object, at most LIMITS.bytes as UTF-8, `v` 2, and exactly the keys its
-   action must have, plus any it may. */
-export function parse2(raw: string): Parsed2 {
-  if (typeof raw !== 'string') return { ok: false, error: 'bad-request' };
-  if (raw.length > LIMITS.bytes || new TextEncoder().encode(raw).length > LIMITS.bytes) return { ok: false, error: 'too-big' };
-  let o: unknown;
-  try { o = JSON.parse(raw); } catch { return { ok: false, error: 'bad-request' }; }
-  if (o === null || typeof o !== 'object' || Array.isArray(o)) return { ok: false, error: 'bad-request' };
-  const r = o as Record<string, unknown>;
-  /* Each key once: with two, the first never reaches a check. Nothing in a request is nested. */
-  const flat = Object.values(r).every(v => v === null || typeof v !== 'object');
-  const id = has(r, 'id') && typeof r.id === 'string' && ID.test(r.id) ? r.id : undefined;
+/* Strict: version 2, and exactly the keys its action must have, plus any it may. From what
+   readRequest (local-api.ts) read, the one reader for both versions, which has already refused a
+   key twice, a request too big and anything but JSON of a plain object. */
+export function parseRead2(read: Read): Parsed2 {
+  if (!read.ok) return { ok: false, error: read.error, ...(read.id ? { id: read.id } : {}) };
+  const r = read.o, id = read.id;
   const no = (error: Error2): Parsed2 => ({ ok: false, error, ...(id ? { id } : {}) });
-  if (!id || r.v !== 2 || !validApp(r.app) || !flat || twiceKeyed(raw)) return no('bad-request');
+  /* Nothing in a request is nested. */
+  const flat = Object.values(r).every(v => v === null || typeof v !== 'object');
+  if (!id || r.v !== 2 || !validApp(r.app) || !flat) return no('bad-request');
   if (typeof r.do !== 'string') return no('bad-request');
   if (!has(KEYS, r.do)) return no('unknown-action');
   const act = r.do as Action, { must, may } = KEYS[act], own = Object.keys(r);
@@ -172,6 +136,8 @@ export function parse2(raw: string): Parsed2 {
   if (!line.ok) return no(line.error);
   return { ok: true, req: { id, app, do: 'say', buddy, text: line.text, ...bubble, ...(has(r, 'seconds') ? { seconds: r.seconds as number } : {}) } };
 }
+
+export const parse2 = (raw: string): Parsed2 => parseRead2(readRequest(raw));
 
 /* What a reply may say about a buddy. `poses`, `label` and `where` only for one bound to the asking
    app. `where` is each copy that's out: what she's doing, and her box on the virtual desktop in

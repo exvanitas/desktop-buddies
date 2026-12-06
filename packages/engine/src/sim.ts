@@ -106,7 +106,7 @@ export function createSim(opt: SimOptions) {
       state.pets.forEach(d => { if (pets.has(d.id)) pets.get(d.id)!.update(d); else pets.set(d.id, createPet(world, d)); });
     },
     /* One buddy by her id, whatever it is. Everyone is its own call, so no id can mean everyone. */
-    act(id: string, a: string, app = false) { pets.get(id)?.act(a, app); },
+    act(id: string, a: string, app?: number) { pets.get(id)?.act(a, app); },
     actAll(a: string) { pets.forEach(p => p.act(a)); },
     /* A line in her bubble, marked as from the app that asked. */
     say(id: string, text: string, from: string, o?: AppLine) { pets.get(id)?.say(text, from, o); },
@@ -114,8 +114,8 @@ export function createSim(opt: SimOptions) {
     unsay(id: string, from: string, key?: string) { return pets.get(id)?.unsay(from, key) ?? false; },
     /* Another app holds her in a pose, or lets go with null. */
     hold(id: string, pose: string | null) { pets.get(id)?.hold(pose); },
-    /* Nothing another app asked for goes on with her: see Pet.drop. */
-    drop(id: string) { pets.get(id)?.drop(); },
+    /* A new generation of hers: see Pet.drop. */
+    drop(id: string, gen: number) { pets.get(id)?.drop(gen); },
     /* to the screen under a point, dropping in near its top at its x */
     bring(id: string, at: { x: number; y: number }) { pets.get(id)?.bring(at); },
     /* a burst of stars where a buddy is (used when it's dismissed) */

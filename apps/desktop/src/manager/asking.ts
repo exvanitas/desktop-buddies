@@ -22,12 +22,17 @@ const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 export function createAsking(io: AskingIO) {
   const el = h('div', { class: 'asking' });
   let shown = '';
-  /* The buddy picked in each open question, by app and label, so a redraw keeps the person's pick. */
+  /* The buddy picked in each open question, by its id, so a redraw keeps the person's pick. A pick
+     lasts as long as its question, however that ends (answered here or elsewhere, Not now, the app's
+     asking or the API turned off, the app removed): every update keeps only the questions shown. */
   const picked = new Map<string, string>();
   return {
     el,
+    /* For tests: how many picks are kept. */
+    get picks() { return picked.size; },
     update(v: ApiView) {
       const now = v.on ? v.asking : [], binds = v.on ? v.binds : [];
+      for (const k of [...picked.keys()]) if (!binds.some(a => a.ask === k)) picked.delete(k);
       el.hidden = !now.length && !binds.length;
       const key = JSON.stringify([now, binds, v.bindings, v.buddies, v.ready]);
       if (key === shown) return;
@@ -55,8 +60,8 @@ export function createAsking(io: AskingIO) {
       h('p', {}, h('b', { dir: 'auto' }, bindWords(a.app, a.label)),
         'It can play her poses and hold her in one for a minute at a time. You can take her back any time in Settings.'),
       v.buddies.length ? pick : h('small', {}, 'There are no buddies to give it.'),
-      button('Bind', () => { picked.delete(k); io.bind(a.ask, pick.value); }, { class: 'btn sm go', disabled: !v.ready || !v.buddies.length }),
-      button('Not now', () => { picked.delete(k); io.bind(a.ask, null); }, { class: 'btn sm', disabled: !v.ready }));
+      button('Bind', () => io.bind(a.ask, pick.value), { class: 'btn sm go', disabled: !v.ready || !v.buddies.length }),
+      button('Not now', () => io.bind(a.ask, null), { class: 'btn sm', disabled: !v.ready }));
   }
 }
 

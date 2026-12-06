@@ -2,7 +2,8 @@
    reply only ever holds the fields docs/local-api.md lists. */
 import assert from 'node:assert';
 import { test } from 'vitest';
-import { API_POSES, LIMITS, MESSAGES, PLAY_OF, REPLY_KEYS, parse2, refused, validLabel, versionOf } from '../src/api2/schema';
+import { API_POSES, LIMITS, MESSAGES, PLAY_OF, REPLY_KEYS, parse2, refused, validLabel } from '../src/api2/schema';
+import { readRequest } from '../src/local-api';
 import { BOOK } from '@buddies/engine';
 
 const ok = { v: 2, id: 'abcdefgh-1', app: 'Familiar' };
@@ -99,10 +100,10 @@ test('a key twice, however it\'s spelt, or anything nested, is refused: no first
   assert.strictEqual(error(req({ do: 'hold', buddy: 'olive', pose: 'think', lease: [30] })), 'bad-request');
 });
 
-test('the version a raw request says, for the road', () => {
-  assert.strictEqual(versionOf(req({ do: 'hello' })), 2);
-  assert.strictEqual(versionOf('{"v":1}'), 1);
-  for (const raw of ['', 'x', '[2]', '2', 'null', '{"v":2'.padEnd(5000, ' ')]) assert.strictEqual(versionOf(raw), undefined, raw.slice(0, 20));
+test('the version a request is answered in, read once for both', () => {
+  assert.strictEqual(readRequest(req({ do: 'hello' })).v, 2);
+  assert.strictEqual(readRequest('{"v":1}').v, 1);
+  for (const raw of ['', 'x', '[2]', '2', 'null', '{"v":2'.padEnd(5000, ' ')]) assert.deepStrictEqual(readRequest(raw).v, 1, raw.slice(0, 20));
 });
 
 test('poses an app may ask for are her own art\'s, and each plays a behaviour that shows it', () => {

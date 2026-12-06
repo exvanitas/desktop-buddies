@@ -33,40 +33,55 @@ export const eventsPath = (app: string) => `${EVENTS}/${eventsName(app)}.json`;
 export interface EventsIO {
   wall(): number;
   run: string;
-  /* The app's events changed: whoever carries them takes the newest. */
-  changed(app: string, file: EventsFile): void;
+  /* The app's events changed: whoever carries them takes the newest, and says whether a file holding
+     this or newer was written. */
+  changed(app: string, file: EventsFile): Promise<boolean>;
   cap?: number;
 }
+
+/* Each app's log is one generation of its file: it begins under a new `run`, and goes when the app's
+   events are cleared. A log is `written` once a file of its own generation is on disk, in place of
+   whatever was there; until then nothing claims it is. */
+interface Log { run: string; last: number; events: Event[]; written: boolean }
 
 export function createEvents(io: EventsIO) {
   const cap = io.cap ?? 256;
   /* Only apps with something to hear have a log, and one goes when its app's events are cleared, so
      there are never more than there are apps listening. */
-  const logs = new Map<string, { run: string; last: number; events: Event[] }>();
+  const logs = new Map<string, Log>();
   let made = 0;
-  const fileOf = (l: { run: string; last: number; events: Event[] }): EventsFile => ({ v: 2, run: l.run, first: l.events[0]?.n ?? l.last + 1, last: l.last, events: l.events });
+  const fileOf = (l: Log): EventsFile => ({ v: 2, run: l.run, first: l.events[0]?.n ?? l.last + 1, last: l.last, events: l.events });
+  const begun = (key: string) => { const l: Log = { run: `${io.run}.${++made}`, last: 0, events: [], written: false }; logs.set(key, l); return l; };
+  /* The file, as the log is now: true once it, or a newer one of this generation, is written. */
+  function send(app: string, l: Log) {
+    return io.changed(app, fileOf(l)).then(ok => {
+      const mine = ok && logs.get(app.toLowerCase()) === l;
+      if (mine) l.written = true;
+      return mine;
+    }, () => false);
+  }
   return {
     add(app: string, body: EventBody) {
-      const key = app.toLowerCase(), l = logs.get(key) ?? { run: `${io.run}.${++made}`, last: 0, events: [] };
+      const key = app.toLowerCase(), l = logs.get(key) ?? begun(key);
       const e: Event = { n: l.last + 1, t: io.wall(), ...body };
       l.last = e.n; l.events = [...l.events, e].slice(-cap);
-      logs.set(key, l);
-      io.changed(app, fileOf(l));
+      void send(app, l);
       return e;
     },
-    /* The app's log for this run, begun if it has none, so its file is this run's even before it hears
-       anything. */
-    open(app: string) {
-      const key = app.toLowerCase();
-      if (logs.has(key)) return;
-      const l = { run: `${io.run}.${++made}`, last: 0, events: [] as Event[] };
-      logs.set(key, l);
-      io.changed(app, fileOf(l));
+    /* The app's log for this run, begun if it has none, and its file written if it isn't yet: true
+       once a file of this generation is on disk, false if that write failed, which the next open
+       tries again. */
+    open(app: string): Promise<boolean> {
+      const key = app.toLowerCase(), l = logs.get(key) ?? begun(key);
+      return l.written ? Promise.resolve(true) : send(app, l);
     },
     file: (app: string) => { const l = logs.get(app.toLowerCase()); return l ? fileOf(l) : null; },
     /* This app's log goes. If it hears anything again, it starts again at 1, under a new run. */
     forget(app: string) { logs.delete(app.toLowerCase()); },
-    forgetAll() { logs.clear(); },
+    /* Every log goes: the apps, by key, that had one. */
+    forgetAll() { const keys = [...logs.keys()]; logs.clear(); return keys; },
+    /* Apps, by key, with a log of this generation. */
+    get keys() { return [...logs.keys()]; },
     get apps() { return logs.size; }
   };
 }

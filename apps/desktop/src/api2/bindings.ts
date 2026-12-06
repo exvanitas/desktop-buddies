@@ -32,21 +32,57 @@ export function bindingsIn(list: unknown): Binding[] {
 /* As settings.json keeps them: the badge only when it's off. */
 export const bindingsOut = (list: Binding[]) => list.map(b => ({ app: b.app, label: b.label, buddy: b.buddy, ...(b.badge ? {} : { badge: false }) }));
 
-export function createBindings(start: Binding[] = []) {
-  let list = start.slice();
+/* What settings.json keeps for version 2: the switch, and the bindings. */
+export interface Kept { on: boolean; bound: Binding[] }
+export const sameBinding = (a: Binding, b: Binding) => a.buddy === b.buddy && same(a.app, b.app) && same(a.label, b.label);
+
+/* Nothing visible before it's saved. Every change to the switch or the bindings is wanted at once and
+   kept as pending; it's saved when the hub next writes settings (`begin`, then `commit` once the write
+   has finished). Three views, each for one job:
+   - `saved`: what's on disk, which is what the Manager shows and what apps are told about;
+   - `wanted`: saved with every pending change on top, which is what the next write holds and what a
+     new change is worked out on;
+   - in effect (`list`, `on` and the lookups): what's saved and still wanted, so a grant (a bind, the
+     switch on) waits for the disk, and taking one away (unbind, Remove, the switch off) holds at once.
+   A write that fails leaves the changes pending, for the next write: they're never dropped, so one
+   the person asked for, or a binding to a deleted buddy going, happens once the disk takes it. */
+export function createBindings(start: Binding[] = [], on = false) {
+  let saved: Kept = { on, bound: start.slice() }, pending: ((k: Kept) => Kept)[] = [];
+  let wanted = saved, now = saved;
   let asks: BindAsk[] = [];
-  const of = (app: string) => list.filter(b => same(b.app, app));
+  function settle() {
+    wanted = pending.reduce((k, f) => f(k), saved);
+    now = { on: saved.on && wanted.on, bound: saved.bound.filter(b => wanted.bound.some(x => sameBinding(x, b))) };
+  }
+  function change(f: (k: Kept) => Kept) { pending = [...pending, f]; settle(); }
+  const of = (app: string) => now.bound.filter(b => same(b.app, app));
+  /* Worked out on what's wanted, so it holds whatever comes before it is saved. */
+  function bindIn(k: Kept, app: string, label: string, buddy: string): { k: Kept; added: Binding; lost: Binding[] } | null {
+    const lost = k.bound.filter(b => b.buddy === buddy || (same(b.app, app) && same(b.label, label)));
+    const kept = k.bound.filter(b => !lost.includes(b));
+    if (kept.filter(b => same(b.app, app)).length >= LIMITS.bindings) return null;
+    const was = lost.find(b => b.buddy === buddy && same(b.app, app));
+    const first = k.bound.find(b => same(b.app, app));
+    const added = { app: was?.app ?? first?.app ?? app, label, buddy, badge: was ? was.badge : true };
+    return { k: { ...k, bound: [...kept, added] }, added, lost: lost.filter(b => !(b.buddy === buddy && same(b.app, app))) };
+  }
   return {
-    get list() { return list; },
+    /* In effect: bindings and the switch. */
+    get list() { return now.bound; },
+    get on() { return now.on; },
+    /* On disk: what the Manager shows. */
+    get saved() { return saved; },
+    /* Changes not on disk yet. */
+    get pending() { return pending.length; },
     get asks() { return asks; },
     of,
-    owner: (buddy: string) => list.find(b => b.buddy === buddy),
+    owner: (buddy: string) => now.bound.find(b => b.buddy === buddy),
     /* This app's binding for this label, or for this buddy. */
-    labelled: (app: string, label: string) => list.find(b => same(b.app, app) && same(b.label, label)),
-    mine: (app: string, buddy: string) => list.find(b => b.buddy === buddy && same(b.app, app)),
+    labelled: (app: string, label: string) => now.bound.find(b => same(b.app, app) && same(b.label, label)),
+    mine: (app: string, buddy: string) => now.bound.find(b => b.buddy === buddy && same(b.app, app)),
 
     /* A bind question: added, or asked already (the same one waits), or busy with as many waiting as
-       are shown. */
+       are shown. Questions aren't kept on disk. */
     ask(a: BindAsk): 'added' | 'asked' | 'busy' {
       if (asks.some(x => same(x.app, a.app) && same(x.label, a.label))) return 'asked';
       if (asks.length >= LIMITS.binds) return 'busy';
@@ -63,32 +99,51 @@ export function createBindings(start: Binding[] = []) {
     dropAsks(app?: string) { const gone = app === undefined ? asks : asks.filter(x => same(x.app, app)); asks = asks.filter(x => !gone.includes(x)); return gone; },
 
     /* The person binds `buddy` to the app under `label`. Whoever had her before loses her, and so does
-       whatever this app had under that label: both are returned, so they can be told. Refused (null)
-       past the app's limit. */
-    bind(app: string, label: string, buddy: string): { added: Binding; lost: Binding[] } | null {
-      const lost = list.filter(b => b.buddy === buddy || (same(b.app, app) && same(b.label, label)));
-      const kept = list.filter(b => !lost.includes(b));
-      if (kept.filter(b => same(b.app, app)).length >= LIMITS.bindings) return null;
-      const was = lost.find(b => b.buddy === buddy && same(b.app, app));
-      const added = { app: was?.app ?? of(app)[0]?.app ?? app, label, buddy, badge: was ? was.badge : true };
-      list = [...kept, added];
-      return { added, lost: lost.filter(b => !(b.buddy === buddy && same(b.app, app))) };
+       whatever this app had under that label. Refused (null) past the app's limit. */
+    bind(app: string, label: string, buddy: string) {
+      const r = bindIn(wanted, app, label, buddy);
+      if (r) change(k => bindIn(k, app, label, buddy)?.k ?? k);
+      return r && { added: r.added, lost: r.lost };
     },
-    /* She's free again: undefined if she wasn't bound. */
+    /* She's free again: undefined if she wasn't bound, or isn't going to be. */
     unbind(buddy: string) {
-      const b = list.find(x => x.buddy === buddy);
-      if (b) list = list.filter(x => x !== b);
+      const b = wanted.bound.find(x => x.buddy === buddy);
+      if (b) change(k => ({ ...k, bound: k.bound.filter(x => x.buddy !== buddy) }));
       return b;
     },
     /* Every binding of this app goes. */
-    forget(app: string) { const gone = of(app); list = list.filter(b => !gone.includes(b)); return gone; },
-    /* Only those for buddies still in the library stay. */
-    keep(known: Set<string>) { const gone = list.filter(b => !known.has(b.buddy)); list = list.filter(b => known.has(b.buddy)); return gone; },
+    forget(app: string) {
+      const gone = wanted.bound.filter(b => same(b.app, app));
+      if (gone.length) change(k => ({ ...k, bound: k.bound.filter(b => !same(b.app, app)) }));
+      return gone;
+    },
+    /* Only those for buddies in the library stay. */
+    keep(known: Set<string>) {
+      const gone = wanted.bound.filter(b => !known.has(b.buddy));
+      if (gone.length) change(k => ({ ...k, bound: k.bound.filter(b => known.has(b.buddy)) }));
+      return gone;
+    },
     badge(buddy: string, on: boolean) {
-      const b = list.find(x => x.buddy === buddy);
+      const b = wanted.bound.find(x => x.buddy === buddy);
       if (!b || b.badge === on) return false;
-      list = list.map(x => x === b ? { ...x, badge: on } : x);
+      change(k => ({ ...k, bound: k.bound.map(x => x.buddy === buddy ? { ...x, badge: on } : x) }));
       return true;
+    },
+    /* The switch for every app. */
+    switch(on: boolean) {
+      if (wanted.on === on) return false;
+      change(k => ({ ...k, on }));
+      return true;
+    },
+
+    /* A settings write starts: what it holds. Once it has finished, `commit` makes that the saved
+       state, and says what was saved before. Only one write at a time: the hub's saver says so. */
+    begin() {
+      const n = pending.length, k = wanted;
+      return {
+        kept: k,
+        commit() { const was = saved; saved = k; pending = pending.slice(n); settle(); return { was, now: k }; }
+      };
     }
   };
 }

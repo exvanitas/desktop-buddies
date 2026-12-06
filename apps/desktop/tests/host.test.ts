@@ -825,6 +825,48 @@ async function v2desk() {
   return { host, hub, told, run, send, olive, pet: () => host.sim!.pets.get('b0') };
 }
 
+/* Round 2 (Sol, Astra): a pose queued while she was in the air, then a wave that cut her landing
+   short, left the first in P.next with nothing to say it was the app's; after unbind she played it at
+   her next landing. Rule 3: each app pose carries her generation, checked when it would play. */
+test('version 2: a waiting pose an app asked for never plays once she has a new generation, however it waited', async () => {
+  const { run, send, pet, host } = await v2desk();
+  const p = pet()!;
+  host.message({ postMessage() {} }, { k: 'pets', pets: [{ ...BUDDY('b0'), poses: { think: { frames: [{ src: 'data:image/png;base64,T', bb: { x0: 0, y0: 0, x1: 1, y1: 1 } }] }, wave: { frames: [{ src: 'data:image/png;base64,W', bb: { x0: 0, y0: 0, x1: 1, y1: 1 } }] } } }] });
+  /* thrown up */
+  send({ k: 'down', id: 'b0', x: p.P.x, y: p.P.y - 50, from: 0 });
+  send({ k: 'cursor', x: p.P.x, y: 200, down: true });
+  send({ k: 'cursor', x: p.P.x, y: 200, down: false });
+  await run(1);
+  send({ k: 'pose', id: 'b0', a: 'think', gen: 1 });
+  assert.strictEqual(p.P.next, 'think');
+  for (let i = 0; i < 600 && p.P.state !== 'land'; i++) await run(1);
+  assert.strictEqual(p.P.state, 'land');
+  /* a wave as she lands: it starts at once, and the think still waits */
+  send({ k: 'pose', id: 'b0', a: 'wave', gen: 1 });
+  assert.strictEqual(p.P.state, 'wave');
+  assert.strictEqual(p.P.next, 'think');
+  /* unbound: a new generation */
+  send({ k: 'drop', id: 'b0', gen: 2 });
+  const seen: string[] = [];
+  const watch = async (n: number) => { for (let i = 0; i < n; i++) { await run(1); if (seen.at(-1) !== p.P.state) seen.push(p.P.state); } };
+  await watch(300);
+  /* her next landing, from a jump of her own (the person's Manager asks one here) */
+  send({ k: 'act', id: 'b0', a: 'jump' });
+  await watch(600);
+  assert.ok(seen.includes('land') || seen.includes('air'), `she came down again: ${seen.join(' ')}`);
+  assert.ok(!seen.includes('think'), seen.join(' '));
+  /* a pose under the generation now plays */
+  send({ k: 'pose', id: 'b0', a: 'think', gen: 2 });
+  for (let i = 0; i < 600 && p.P.state !== 'think'; i++) await run(1);
+  assert.strictEqual(p.P.state, 'think');
+  /* and one from before a generation the world already has is never played */
+  send({ k: 'drop', id: 'b0', gen: 3 });
+  for (let i = 0; i < 600 && p.P.state === 'think'; i++) await run(1);
+  send({ k: 'pose', id: 'b0', a: 'think', gen: 2 });
+  await run(5);
+  assert.notStrictEqual(p.P.state, 'think');
+});
+
 test('version 2: hold and let go, where each copy is, and what the person did, told to the hub', async () => {
   const { host, told, run, send, pet: her } = await v2desk();
   const pet = her()!;
@@ -908,10 +950,9 @@ test('version 2: a pose an app asked for while she was in the air doesn\'t start
   send({ k: 'cursor', x: p.P.x, y: 200, down: false });
   await run(1);
   assert.notStrictEqual(p.P.surf, 'floor');
-  send({ k: 'pose', id: 'b0', a: 'think' });
+  send({ k: 'pose', id: 'b0', a: 'think', gen: 1 });
   assert.strictEqual(p.P.next, 'think', 'waiting for her to land');
-  send({ k: 'drop', id: 'b0' });
-  assert.strictEqual(p.P.next, null);
+  send({ k: 'drop', id: 'b0', gen: 2 });
   const seen: string[] = [];
   for (let i = 0; i < 300 && seen.at(-1) !== 'idle'; i++) { await run(1); if (seen.at(-1) !== p.P.state) seen.push(p.P.state); }
   assert.ok(!seen.includes('think') && seen.includes('idle'), seen.join(' '));
@@ -921,7 +962,9 @@ test('version 2: a pose an app asked for while she was in the air doesn\'t start
   send({ k: 'cursor', x: p.P.x, y: 200, down: false });
   await run(1);
   send({ k: 'act', id: 'b0', a: 'think' });
-  send({ k: 'drop', id: 'b0' });
-  assert.strictEqual(p.P.next, 'think', 'drop takes back only what an app asked for');
+  send({ k: 'drop', id: 'b0', gen: 3 });
+  assert.strictEqual(p.P.next, 'think', 'a new generation takes back only what an app asked for');
+  for (let i = 0; i < 300 && p.P.state !== 'think'; i++) await run(1);
+  assert.strictEqual(p.P.state, 'think', 'and the person\'s own plays');
 });
 

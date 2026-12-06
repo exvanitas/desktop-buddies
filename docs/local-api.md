@@ -14,7 +14,7 @@ Code: `apps/desktop/src/local-api.ts` decides each request, `api-replies.ts` wri
 - **No network.** No listener of any kind, on any address.
 
 ## Request
-Strict JSON: one object, at most 2048 bytes as UTF-8, with exactly the keys its action takes. Anything else is refused.
+Strict JSON: one object, at most 2048 bytes as UTF-8, with exactly the keys its action takes, each once. Anything else is refused. Every request, version 1 or 2, is read once by one reader, which refuses a key given twice before it looks at `v`, so a duplicate can't send a request to the other version (`readRequest` in `local-api.ts`).
 
 | Key | Value |
 |---|---|
@@ -49,7 +49,7 @@ A request with no usable `id`, or too big to read, gets no reply.
 ## Errors
 | `error` | When |
 |---|---|
-| `bad-request` | Not JSON, not an object, a wrong or missing key, a key that isn't allowed, a wrong type, or a bad `app`, `buddy` or `v` |
+| `bad-request` | Not JSON, not an object, a wrong or missing key, a key given twice, a key that isn't allowed, a wrong type, or a bad `app`, `buddy` or `v` |
 | `too-big` | Over 2048 bytes. Never read, so it has no reply |
 | `unknown-action` | A `do` or `action` that isn't offered |
 | `not-ready` | The app is still reading the library |
@@ -116,11 +116,11 @@ Strict JSON, as in version 1: one object, at most 2048 bytes as UTF-8, `v` is `2
 
 | `do` | Keys | Does |
 |---|---|---|
-| `hello` | none | The version, phase A, what this app may ask for now, its bindings, where its events are, and the poses an app may ask for |
+| `hello` | none | The version, phase A, what this app may ask for now, its bindings, where its events are, and the poses an app may ask for. Answered `ok` only once this run's events file for the app is on disk in place of any old one; `not-saved` if it couldn't be written, and the next `hello` tries again |
 | `list` | none | Every buddy as version 1 lists her. For the app's own bound buddies, also `bound`, her `label`, `poses` (which of the poses below she has her own art for, never one she'd borrow) and `where`: each copy that's out, what she's doing, and a square of her size around her middle, in physical pixels on the virtual desktop (not her drawn outline, which a pose can make bigger or smaller), with the number of the monitor she's on. What it says is as things are when it answers: a buddy unbound while it waited for where everyone is isn't described |
 | `bind` | `label`, and `buddy` if it would like one | Asks the person for a buddy to drive under this label. The Manager asks them to pick or confirm one. The answer comes as an event, `bound` or `bind-declined` |
-| `unbind` | `buddy` | Gives her back, at once. The reply comes once that's saved, so a quit after `ok` can't bring the binding back |
-| `pose` | `buddy`, `pose` | Plays the pose once, through the behaviour that shows it, on every copy. Only on a buddy bound to the app, and only with her own art. On any other buddy, `wave` only, as version 1's `act`. A wave, on any buddy, needs the app's Lines and waves on. If she's busy (in the air, say), the pose waits until she's free; the person picking her up or the app losing her drops it |
+| `unbind` | `buddy` | Gives her back, at once. The reply comes once that's saved, so a quit after `ok` can't bring the binding back. `not-saved` if the disk wouldn't take it: she's still given back, and it's saved with the next write that works |
+| `pose` | `buddy`, `pose` | Plays the pose once, through the behaviour that shows it, on every copy. Only on a buddy bound to the app, and only with her own art. On any other buddy, `wave` only, as version 1's `act`. A wave, on any buddy, needs the app's Lines and waves on. If she's busy (in the air, say), the pose waits until she's free; the person picking her up drops it, and one that's waiting never plays once she has been bound, unbound, or the API switched since it was asked |
 | `hold` | `buddy`, `pose`, and `lease` if not 60 | Holds every copy of her in the pose, looping, for `lease` seconds (5 to 60). Her own wandering stops; a click still gets her usual reaction, then she goes back to the pose. Any request of the app's naming her that's answered `ok` renews the lease; holding the same pose again only renews it. The lease running out ends it, and once it has, nothing renews it: hold again |
 | `release` | `buddy` | Ends the app's hold now: she goes back to her own life |
 | `say` | `buddy`, `text`, and `bubble` and `seconds` if wanted | One line on her first copy, cleaned and checked as version 1's. `bubble`: an id, 1 to 32 of `a-z 0-9 _ -`; a later line with the same id from the same app, while the first is still up, replaces it in place and doesn't count as a new line. `seconds`: 2 to 15. Works on any buddy who's out, bound or not |
@@ -128,7 +128,7 @@ Strict JSON, as in version 1: one object, at most 2048 bytes as UTF-8, `v` is `2
 
 `label` is shown to the person: 1 to 40 letters or digits in any script, each with at most 4 marks after it, with `.`, `_` and `-`, single spaces between words, and nothing invisible or that changes the text's direction. It's taken in Unicode NFC, so two spellings that look the same are one label.
 
-A request with a key given twice, or with an object or list as a value, is refused as `bad-request`.
+A request with a key given twice, or with an object or list as a value, is refused as `bad-request`. A key given twice is refused before the version is read, in version 1 too.
 
 Poses an app may ask for: `wave`, `happy`, `shy`, `cry`, `angry`, `dizzy`, `eat`, `dance`, `sing`, `sit`, `sleep`, `think`, `tired`, `excited`, `laugh`, `surprised`, `face_away`, `tap_screen`, `stare`, `signature`. Nothing that moves her across the screen, puts her on a wall, or is only a moment between two others.
 
@@ -146,7 +146,7 @@ Version 1's slots and rules. A version 2 reply has `v: 2`:
 ```
 A reply holds only these keys, at any depth: `v`, `id`, `ok`, `error`, `message`, `api`, `phase`, `can`, `bindings`, `events`, `poses`, `buddies`, `bound`, `asked`, `lease`, `cleared`, `name`, `out`, `copies`, `label`, `buddy`, `where`, `copy`, `doing`, `monitor`, `x`, `y`, `w`, `h`. Never another app's name, a path, a window or its title. A test checks every reply against this list (`REPLY_KEYS` in `schema.ts`).
 
-A version 2 launch that starts the app gets `not-running` as `v: 2`. Started with `--buddies` (a stress mode where every copy is the first buddy's), version 2 answers `not-ready` to everything and tells nothing.
+A version 2 launch that starts the app gets `not-running` as `v: 2`. Started with `--buddies` (a stress mode where every copy is the first buddy's), the API is off entirely: both versions answer `not-ready` to everything, no event is told or written, and saved bindings and the switch are left as they are.
 
 ### Errors
 Version 1's, and these:
@@ -161,6 +161,7 @@ Version 1's, and these:
 | `declined` | The person said Not now to that label this run |
 | `busy` | Three bind questions are waiting already |
 | `cant-do` | She has no art of her own for that pose |
+| `not-saved` | `hello`'s events file or an `unbind` couldn't be written to disk. Ask again in a moment |
 
 ### Events
 Each app's events are in `api/events/<name>.json` in the data folder, where `<name>` is the app's name in lower case, as UTF-8, in hex: `Familiar` is `66616d696c696172`. `hello` says the path. From an app's first request in a run, its file is this run's, empty if nothing has happened yet, so it never reads one a run before left. The file is written whole, like a reply, and holds the last 256:
@@ -169,7 +170,7 @@ Each app's events are in `api/events/<name>.json` in the data folder, where `<na
 {"v":2,"run":"k3j9x0q2","first":1,"last":3,"events":[{"n":1,"t":1764800000000,"e":"app-started"},{"n":2,"t":1764800001000,"e":"bound","buddy":"colive0seed","label":"Antares"},{"n":3,"t":1764800002500,"e":"clicked","buddy":"colive0seed","copy":0}]}
 ```
 
-`n` counts from 1 for each app. `run` is new every time Desktop Buddies starts, and every time the file starts again (events turned back on, the API back on, the app allowed again); numbering starts again with it. `first` and `last` are the numbers kept, so a reader can tell if it missed some. `t` is the time, in milliseconds since 1970. Poll every 300 to 500 ms.
+`n` counts from 1 for each app. `run` is new every time Desktop Buddies starts, and every time the file starts again (events turned back on, the API back on, the app allowed again); numbering starts again with it. Each `run` is a generation of the file: one from an earlier generation is never read as this one's. `first` and `last` are the numbers kept, so a reader can tell if it missed some. `t` is the time, in milliseconds since 1970. Poll every 300 to 500 ms.
 
 | `e` | Goes to | When, and what else it has |
 |---|---|---|
@@ -186,22 +187,23 @@ An app listening is one bound to a buddy, or one that sent a version 2 request t
 
 Phase A has no `app-quitting`: once Desktop Buddies starts quitting it writes no more events, so nothing can hold up saving the person's work. An app sees the events file stop changing, and its next request gets `not-running` once the app is gone. A click on an app's line (`bubble-clicked`) waits for a later phase.
 
-When the person turns an app's events off, removes it, or turns the API off, its file is deleted, with no last event to say so. Any events file no allowed app is listening for is deleted when Desktop Buddies starts. Nothing else is ever in an event: never a window, a title, a path, or another app's name. A test checks every key (`EVENT_KEYS` in `events.ts`).
+When the person turns an app's events off, removes it, or turns the API off, its file is deleted, with no last event to say so. The API off deletes every app's file, even if it's turned on again before the delete is done: what's written after that is the new generation's. Every events file a run before left is deleted when Desktop Buddies starts, unless this run has already written that app's own. One writer writes and deletes them all, one at a time per file, and once Desktop Buddies starts quitting, nothing more starts. Nothing else is ever in an event: never a window, a title, a path, or another app's name. A test checks every key (`EVENT_KEYS` in `events.ts`).
 
 ### The person always wins
 - A bind is always the person's: an app asks, and the Manager asks them to pick or confirm a buddy for the label, or say Not now. Picking a buddy bound to another app moves her: that app loses her and is told. Nothing binds without a click in the Manager.
-- Picking her up, sending her home, Hide all and Pause each end any hold on her at once, and the app hears `hold-ended` with `why: person`. Unbinding her, removing the app or turning the API off end its holds too. The buddies' world keeps the rule itself, for every copy of her: a copy in her goodbye, or called back while the hold goes on, is never held by a hold the person ended, and a pose the app asked for that's still waiting is dropped with it.
+- Picking her up, sending her home, Hide all and Pause each end any hold on her at once, and the app hears `hold-ended` with `why: person`. Unbinding her, removing the app or turning the API off end its holds too. The buddies' world keeps the rule itself, for every copy of her: a copy in her goodbye, or called back while the hold goes on, is never held by a hold the person ended. Each buddy has a generation, new whenever she's bound, unbound or the API is switched, and every pose an app asks for carries hers: one still waiting when she has a new one never plays, however it waited.
 - One app per buddy. An app sees only its own bindings and events.
 - In Settings, under each allowed app: Lines and waves (`say`, `clear` and a wave on any buddy, version 1's `act` and `say` too), Hears clicks and changes (its events), Asks for buddies (`bind`), and each buddy bound to it, with Unbind and a switch for the "From <app>" badge on that app's lines on her. All on until the person turns them off. Remove ends the app's holds, drops its bindings and deletes its events file.
 - Every line an app puts up, by version 1 or 2, on any buddy, carries a "From <app>" badge. The one exception is the person's: in Settings, each buddy bound to an app has a switch, on until they turn it off, that takes the badge off that app's version 2 lines on her. Its lines on any other buddy, and every version 1 line, keep the badge. It says the app's name as the person allowed it, whatever case a request spells it in; bubble ids and `clear` go by that one name too. A wave is her own greeting, with no badge, as version 1's.
-- Bindings are kept in `settings.json` as `apiBound`, by app name, so an app finds its buddies again after either side restarts. The Manager shows Allow, Bind, Unbind, Remove and the app switches done only once they're saved. A binding to a buddy who isn't in the library when Desktop Buddies starts goes then, with `unbound`, before anything is seeded, and a buddy new to the library is never bound: a buddy deleted just before a stop can't hand her app a buddy imported later under her id.
+- Bindings are kept in `settings.json` as `apiBound`, by app name, so an app finds its buddies again after either side restarts. Nothing is shown before it's saved: a bind, an unbind and the switch change the Manager, and the app hears `bound` or `unbound`, only once settings are on disk. Taking something away holds at once all the same: an unbound buddy, a removed app's or every one with the API off can't be driven from the click on. A grant (a bind, the switch on) holds once saved. One settings write is out at a time, with changes made meanwhile in the next. The Manager shows Allow, Bind, Unbind, Remove and the app switches done only once they're saved; if the disk won't take it, it says so, and the change is saved with the next write that works.
+- Starting, nothing is written until settings, the library's recovery and its listing have all been read: a library that can't be listed leaves the saved roster and bindings as they were. Then a binding to a buddy who wasn't in the library goes, with `unbound`, and a buddy new to the library is never bound. A `.buddy` file opened before then waits until then. So a buddy deleted just before a stop can't hand her app a buddy imported or seeded later under her id.
 - Turning the API off ends every hold and drops every pose an app asked for that's still waiting. While it's off, before a restart and after, nothing is heard or written, and every request gets `off`. Turning off Asks for buddies only takes away the app's waiting questions: its holds go on.
 
 ### Limits
 - Each bound buddy: 30 requests a minute, or her even part of her app's share when that's less (below), and an app's lines on any one buddy, 4 new lines a minute. A `bind` naming a buddy already bound to the app counts against her too.
 - Each app: 30 requests a minute for every buddy bound to it, plus one: 30 with none, 60 with one, up to 390 with 12. At most 12 bindings.
-- Apps the person allowed: when several are busy, each gets an equal part of 180 requests a minute, split evenly across its buddies, so one busy app can't starve the rest. A newcomer gets its part at once.
-- Everyone else, at the door: 180 version 2 requests a minute from names the person hasn't allowed, and requests that don't read, together, whatever name they give. Filling the door never shuts out an allowed app. Refusals past a limit are counted, and the log says how many once they stop, not a line each.
+- Apps the person allowed: 180 requests a minute, all of them together, from one bucket every request draws from. When several are busy, each gets an equal part of it, split evenly across its buddies, so one busy app can't take it all while others ask. One that used it all before others came leaves them nothing until the minute has passed.
+- Everyone else, at the door: 180 version 2 requests a minute from names the person hasn't allowed, and requests that don't read, together, whatever name they give. Filling the door never shuts out an allowed app. Refusals past a limit are counted, and the log says how many once they stop, not a line each. The log itself has at most 64 lines on their way to the exe at once; past that, lines are dropped and counted, whoever sent them, and one line says how many once it catches up.
 - The whole screen: 24 new lines a minute.
 - A request is counted against her limit and the screen's only once it's done: a refused line (no such buddy, not out, hidden, talk off) puts nothing up and costs no line.
 - Free: holding the same pose again, once every 10 seconds per hold, and a line replaced in place, which costs a request but no line. A line from anyone else that went up over it since makes the next one new.
@@ -218,11 +220,12 @@ Phase A can't tell who's asking. Anything said here is a courtesy, not security:
 
 ### Checked
 - `tests/api2-schema.test.ts`: every action's keys, every refusal of a request's shape, labels, and a fuzz.
-- `tests/api2-units.test.ts`: the lease clock, the limits with their fair share, events' numbering and trimming, and bindings.
-- `tests/api2-hub.test.ts`: the real hub on the fake exe, by second launches: bind through the Manager, poses, holds and leases, the person winning, events to the right app only, the badge, clear, limits, Remove, version 1 alongside, and every reply's keys. Also a settings write in flight while she's unbound, a late Bind click, a flood's log, quitting, revoking and tidying events files.
+- `tests/api2-units.test.ts`: the lease clock, the limits with their fair share and one bucket, events' numbering, trimming and generations, bindings pending until saved, the settings saver, the log's gate, and the events writer's gate at each write.
+- `tests/api2-hub.test.ts`: the real hub on the fake exe, by second launches: bind through the Manager, poses, holds and leases, the person winning, events to the right app only, the badge, clear, limits, Remove, version 1 alongside, and every reply's keys. Also a settings write in flight while she's unbound, a late Bind click, a flood's log, quitting, revoking and tidying events files. And one test for each rule round 3 put in place: nothing shown before it's saved, a write that fails, a start that can't list the library, a file opened before settings are read, a write queued behind one during a quit, a stalled log, a key given twice, a `hello` whose file couldn't be written, the API off and on again, poses' generations, and `--buddies`.
+- `tests/api2-picks.test.ts`: a buddy picked in the Manager's bind question is kept only as long as the question.
 - `packages/engine/tests/hold.test.ts`: the engine's hold, a click coming back to it, a pick-up ending it, and lines by bubble id.
-- `tests/host.test.ts`: the world's side of the person winning: a hold by buddy across every copy, a copy in her goodbye or called back, a pick-up letting every copy go before the hub hears, and a waiting app pose dropped.
-- `apps/desktop/shell-check/api-e2e.ps1` drives version 2 on GitHub's Windows runner too: a bind through the Manager's own buttons, a hold seen in what the overlay draws, the lease running out, events read back in order, and a second app refused.
+- `tests/host.test.ts`: the world's side of the person winning: a hold by buddy across every copy, a copy in her goodbye or called back, a pick-up letting every copy go before the hub hears, and a waiting app pose that never plays under a new generation, even after a wave cut her landing short.
+- `apps/desktop/shell-check/api-e2e.ps1` drives version 2 on GitHub's Windows runner too: a bind through the Manager's own buttons, a hold seen in what the overlay draws, the lease running out, seen both in the events and in what the overlay draws after, events read back in order, and a second app refused.
 
 ## With the next exe
 Phase B of version 2 (docs and plan in the final exe's design):

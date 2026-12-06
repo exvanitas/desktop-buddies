@@ -3,11 +3,12 @@
    only the person makes, poses, holds under a lease, lines with a bubble id, the person always
    winning, and version 1 carrying on beside it unchanged. */
 import assert from 'node:assert';
-import { read } from '@buddies/buddy-file';
+import { read, write } from '@buddies/buddy-file';
 import { test } from 'vitest';
 import { REPLIES, replyPath } from '../src/api-replies';
 import { EVENT_KEYS, eventsPath, type EventsFile } from '../src/api2/events';
 import { LIMITS, MESSAGES, REPLY_KEYS, type Reply2 } from '../src/api2/schema';
+import { LOG_OUT } from '../src/log-gate';
 import type { Message } from '../src/host';
 import type { Command } from '../src/manager-api';
 import { text } from '../src/shell';
@@ -63,6 +64,8 @@ const answer = (s: Run, app: string, label: string, buddy: string | null) => {
   return s.command({ k: 'api-bind', ask: q.ask, buddy });
 };
 const holds = (s: Run) => s.sent.filter((m): m is Extract<Message, { k: 'hold' }> => m.k === 'hold');
+/* Poses sent to the world, without the generation each carries (checked on its own). */
+const poses = (s: Run) => s.sent.filter((m): m is Extract<Message, { k: 'pose' }> => m.k === 'pose').map(({ gen, ...m }) => { assert.strictEqual(typeof gen, 'number'); return m; });
 /* Timers the hub set from here on, to run when the test says time has passed. */
 const timersFrom = (s: Run) => { const n = s.timers.length; return async () => { for (const t of s.timers.splice(n)) t.f(); await s.done(); }; };
 
@@ -185,14 +188,14 @@ test('pose: once, only her own art, only on her own buddy, and a wave on anyone 
   const s = await on();
   s.sent.length = 0;
   assert.strictEqual(errorOf(await ask(s, { do: 'pose', buddy: OLIVE, pose: 'wave' }) as never), 'ok');
-  assert.deepStrictEqual(s.sent.filter(m => m.k === 'pose'), [{ k: 'pose', id: OLIVE, a: 'wave' }]);
+  assert.deepStrictEqual(poses(s), [{ k: 'pose', id: OLIVE, a: 'wave' }]);
   assert.strictEqual(errorOf(await ask(s, { do: 'pose', buddy: OLIVE, pose: 'think' }) as never), 'not-bound');
   await bind(s);
   s.sent.length = 0;
   assert.strictEqual(errorOf(await ask(s, { do: 'pose', buddy: OLIVE, pose: 'think' }) as never), 'ok');
   assert.strictEqual(errorOf(await ask(s, { do: 'pose', buddy: OLIVE, pose: 'dance' }) as never), 'cant-do', 'she\'d only borrow it');
   assert.strictEqual(errorOf(await ask(s, { do: 'pose', buddy: OLIVE, pose: 'happy' }) as never), 'cant-do');
-  assert.deepStrictEqual(s.sent.filter(m => m.k === 'pose'), [{ k: 'pose', id: OLIVE, a: 'think' }]);
+  assert.deepStrictEqual(poses(s), [{ k: 'pose', id: OLIVE, a: 'think' }]);
   await bind(s, 'Vega', 'pip');
   assert.strictEqual(errorOf(await ask(s, { do: 'pose', buddy: 'pip', pose: 'think' }) as never), 'not-out');
   await s.command({ k: 'hide', on: true });
@@ -538,10 +541,16 @@ test('an app\'s unbind is ok only once it\'s on disk, so a quit right after can\
   s.exe.emit('second-launch', { args: ['--api', JSON.stringify({ v: 2, id: 'unbind-in-flight', app: 'Familiar', do: 'unbind', buddy: OLIVE })] });
   await new Promise(r => setTimeout(r, 20));
   assert.strictEqual(reply(s, 'unbind-in-flight'), undefined, 'not ok while it isn\'t on disk');
-  assert.deepStrictEqual(s.state.api.bindings, [], 'though she\'s free at once');
+  const sent = s.sent.length;
+  s.exe.emit('second-launch', { args: ['--api', JSON.stringify({ v: 2, id: 'pose-in-flight', app: 'Familiar', do: 'pose', buddy: OLIVE, pose: 'think' })] });
+  await new Promise(r => setTimeout(r, 20));
+  assert.ok(!s.sent.slice(sent).some(m => m.k === 'pose'), 'though she\'s free at once');
+  assert.strictEqual(s.state.api.bindings.length, 1, 'and the Manager shows her bound until it\'s saved');
   go();
   for (let i = 0; i < 10 && !reply(s, 'unbind-in-flight'); i++) { await new Promise(r => setTimeout(r, 2)); await s.done(); }
   assert.strictEqual(reply(s, 'unbind-in-flight')?.ok, true);
+  assert.strictEqual(errorOf(reply(s, 'pose-in-flight') as never), 'not-bound');
+  assert.deepStrictEqual(s.state.api.bindings, []);
   await s.exe.shell.quit();
   const again = await restarted(s);
   assert.deepStrictEqual(again.state.api.bindings, [], 'gone after the restart');
@@ -645,16 +654,17 @@ test('revoked: with the API off nothing is heard and every events file goes; eve
   assert.deepStrictEqual(events(s)!.events.map(e => [e.n, e.e]), [[1, 'clicked']]);
 });
 
-test('an events file no app is listening for goes when Desktop Buddies starts: left from before, or a delete that failed', async () => {
+test('every events file a run before left goes when Desktop Buddies starts: only this run\'s stay', async () => {
   const s = await setup({}, async e => {
     await library(e);
-    await e.shell.dataWrite('settings.json', JSON.stringify({ out: [OLIVE], api: true, apiApps: [{ name: 'Familiar', allow: true }, { name: 'Quiet', allow: true, events: false }] }));
-    for (const app of ['Familiar', 'Quiet', 'Removed long ago']) await e.shell.dataWrite(eventsPath(app), '{}');
+    await e.shell.dataWrite('settings.json', JSON.stringify({ out: [OLIVE], api: true, apiApps: [{ name: 'Familiar', allow: true }, { name: 'Bound', allow: true }, { name: 'Quiet', allow: true, events: false }], apiBound: [{ app: 'Bound', label: 'Antares', buddy: OLIVE }] }));
+    for (const app of ['Familiar', 'Bound', 'Quiet', 'Removed long ago']) await e.shell.dataWrite(eventsPath(app), '{}');
   });
   await new Promise(r => setTimeout(r, 5)); await s.done();
-  assert.ok(s.exe.files.has(eventsPath('Familiar')));
+  assert.ok(!s.exe.files.has(eventsPath('Familiar')), 'allowed, but nothing of this run yet');
   assert.ok(!s.exe.files.has(eventsPath('Quiet')));
   assert.ok(!s.exe.files.has(eventsPath('Removed long ago')));
+  assert.deepStrictEqual(said(s, 'Bound'), ['app-started'], 'a bound app\'s file is this run\'s');
 });
 
 test('an app with twelve buddies bound gets too-many, and the Manager is never asked', async () => {
@@ -768,4 +778,240 @@ test('a list waiting on the world says what\'s bound when it answers: her, unbou
   const her = r.buddies.find(b => b.id === OLIVE)!;
   assert.strictEqual(her.bound, undefined);
   assert.strictEqual(her.where, undefined);
+});
+
+/* Round 3: each class of round 2's findings behind one rule every path goes through. Each test here
+   names the finding it reproduces. */
+
+const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
+/* The answer to a command, or 'hung' if none comes in `ms`. */
+const within = <T>(p: Promise<T>, ms = 300) => Promise.race([p, wait(ms).then(() => 'hung' as const)]);
+const settingsNow = (s: Run) => JSON.parse(text(s.exe.files.get('settings.json')!)) as { out?: string[]; api?: boolean; apiBound?: { buddy: string }[] };
+
+/* Rule 1, nothing visible before it's saved. Round 2 (Sol, Astra): Unbind looked done before it was durable. */
+test('rule 1: the person\'s Unbind changes the Manager and tells the app only once it\'s on disk; a quit before keeps her bound', async () => {
+  const s = await on();
+  await bind(s);
+  const go = s.exe.hold('data_write', ((b: Uint8Array) => text(b).includes('"out"')) as never);
+  const a = s.command({ k: 'api-unbind', buddy: OLIVE });
+  await wait(20);
+  assert.strictEqual(s.state.api.bindings.length, 1, 'the row stays while the write is out');
+  assert.ok(!said(s).some(e => e.startsWith('unbound')), 'and the app hears nothing yet');
+  /* she's no longer the app's to drive, though */
+  const before = s.sent.length;
+  s.exe.emit('second-launch', { args: ['--api', JSON.stringify({ v: 2, id: 'pose-unbinding', app: 'Familiar', do: 'pose', buddy: OLIVE, pose: 'think' })] });
+  await wait(20);
+  assert.ok(!s.sent.slice(before).some(m => m.k === 'pose'));
+  /* a quit now: the write never lands */
+  await s.exe.shell.quit();
+  const again = await restarted(s);
+  assert.deepStrictEqual(again.state.api.bindings.map(b => b.buddy), [OLIVE], 'what the Manager showed is what came back');
+  go();
+  void a;
+});
+
+test('rule 1: the row changes, the app hears, and the Manager hears done, in that order, once the write lands', async () => {
+  const s = await on();
+  await bind(s);
+  const go = s.exe.hold('data_write', ((b: Uint8Array) => text(b).includes('"out"')) as never);
+  let answered = false;
+  const a = s.command({ k: 'api-unbind', buddy: OLIVE }).then(x => { answered = true; return x; });
+  await wait(20);
+  assert.strictEqual(answered, false);
+  go();
+  assert.ok((await a).ok);
+  assert.deepStrictEqual(s.state.api.bindings, []);
+  assert.ok(said(s).includes(`unbound ${OLIVE} Antares`));
+});
+
+/* Round 2 (Astra): while settings writes kept failing, each Manager toggle kept a waiter for good. */
+test('rule 1: every wait for the disk ends: a write that fails answers each change with a failure, and the change is still saved later', async () => {
+  const s = await on();
+  await bind(s);
+  const heal = s.exe.failUntil('data_write', 'disk full', ((b: Uint8Array) => text(b).includes('"out"')) as never);
+  for (let i = 0; i < 5; i++) {
+    const r = await within(s.command({ k: 'api-scope', app: 'Familiar', scope: 'talk', on: i % 2 === 1 }));
+    assert.notStrictEqual(r, 'hung', `toggle ${i} answered`);
+    assert.strictEqual((r as { ok: boolean }).ok, false, 'as not saved');
+  }
+  const u = await within(s.command({ k: 'api-unbind', buddy: OLIVE }));
+  assert.notStrictEqual(u, 'hung');
+  assert.strictEqual((u as { ok: boolean }).ok, false);
+  assert.strictEqual(s.state.api.bindings.length, 1, 'not shown done');
+  heal();
+  /* the retry timer: the change was never dropped */
+  for (let i = 0; i < 5 && s.state.api.bindings.length; i++) { for (const t of s.timers.splice(0)) t.f(); await s.done(); }
+  assert.deepStrictEqual(s.state.api.bindings, []);
+  assert.deepStrictEqual(settingsNow(s).apiBound, undefined);
+});
+
+/* Rule 2, startup writes nothing until it has everything. Round 2 (Sol, Astra): pruning dirtied
+   settings before the roster was restored, and a failed listing then saved an empty roster. */
+test('rule 2: a listing that fails after the recovery leaves the saved roster and bindings alone; the next try prunes', async () => {
+  let lists = 0, prepared = 0;
+  const s = await setup({}, async e => {
+    await library(e);
+    await e.shell.dataWrite('settings.json', JSON.stringify({ out: [OLIVE, 'pip'], api: true, apiApps: [{ name: 'Familiar', allow: true }], apiBound: [{ app: 'Familiar', label: 'Antares', buddy: OLIVE }, { app: 'Familiar', label: 'Gone', buddy: 'deleted' }] }));
+    e.failUntil('data_list', 'disk busy', ((a: { dir?: string }) => a.dir === 'library' && ++lists >= 2) as never);
+    prepared = e.calls.length;
+  });
+  await wait(5); await s.done();
+  const saved = settingsNow(s);
+  assert.deepStrictEqual(saved.out, [OLIVE, 'pip'], 'the roster is as it was');
+  assert.deepStrictEqual(saved.apiBound!.map(b => b.buddy), [OLIVE, 'deleted'], 'and so are the bindings');
+  assert.ok(!s.exe.calls.slice(prepared).some(c => c.cmd === 'data_write' && c.path === 'settings.json'), 'nothing was written');
+  lists = -1000; /* the disk is back */
+  for (let i = 0; i < 5 && !s.state.ready; i++) { for (const t of s.timers.splice(0)) t.f(); await s.done(); }
+  await wait(5); await s.done();
+  assert.deepStrictEqual(settingsNow(s).out, [OLIVE, 'pip']);
+  assert.deepStrictEqual(settingsNow(s).apiBound!.map(b => b.buddy), [OLIVE], 'the binding to a buddy who isn\'t here goes, once everything is read');
+});
+
+/* Round 2 (Astra): settings unread at start, a .buddy opened then could take a deleted buddy's id,
+   and pruning on the retry saw her and kept the old binding. */
+test('rule 2: a file opened before settings are read waits, so a buddy under a deleted one\'s id is never bound', async () => {
+  const GONE = 'cgone0seed';
+  const file = write({ ...read(SAMPLE), character: GONE, name: 'Newcomer' });
+  const s = await setup({}, async e => {
+    await library(e);
+    await e.shell.dataWrite('settings.json', JSON.stringify({ out: [OLIVE], api: true, apiApps: [{ name: 'Familiar', allow: true }], apiBound: [{ app: 'Familiar', label: 'Old', buddy: GONE }] }));
+    e.failNext('data_read', 'disk busy', ((a: { path?: string }) => a.path === 'settings.json') as never);
+  });
+  await wait(5); await s.done();
+  s.exe.emit('open-file', { name: 'newcomer.buddy', content: file });
+  await wait(5); await s.done();
+  for (let i = 0; i < 10 && !(s.state.ready && s.state.buddies.some(b => b.id === GONE)); i++) { for (const t of s.timers.splice(0)) t.f(); await s.done(); await wait(2); }
+  assert.ok(s.state.ready, 'settings read on the retry');
+  assert.ok(s.state.buddies.some(b => b.id === GONE), 'she came in');
+  assert.deepStrictEqual(s.state.api.bindings, [], 'with no binding');
+  const h = await ask(s, { do: 'hello' }) as { ok: boolean; bindings?: unknown[] };
+  assert.deepStrictEqual(h.ok && h.bindings, [], 'and the app is told none');
+  assert.deepStrictEqual(settingsNow(s).apiBound, undefined);
+});
+
+/* Rule 4, one writer for events files, gated at each write. Round 2 (Sol, Astra): a snapshot queued
+   behind one in flight was written during the quit. */
+test('rule 4: once quitting, a write waiting behind one in flight never starts', async () => {
+  const s = await on();
+  await bind(s);
+  await ask(s, { do: 'hello' });
+  const writes = () => s.exe.calls.filter(c => c.cmd === 'data_write' && (c.path ?? '').includes('api/events')).length;
+  const go = s.exe.hold('data_write', ((b: Uint8Array) => text(b).includes('"run"')) as never);
+  s.hub.world({ k: 'heard', id: OLIVE, what: 'clicked' });
+  await wait(5);
+  const before = writes();
+  s.hub.world({ k: 'heard', id: OLIVE, what: 'thrown' }); /* waits behind the first */
+  await wait(5);
+  await s.exe.shell.quit();
+  go();
+  await wait(20); await s.done();
+  assert.strictEqual(writes(), before, 'nothing more started');
+});
+
+/* Rule 5, everything that grows has an owner and a cap. Round 2 (Sol): with the log stalled, the
+   calls out to it grew with every request let in. */
+test('rule 5: with the log stalled, only so many calls are out, whatever gets in; the count is logged once it drains', async () => {
+  let out = 0, most = 0;
+  const stalled: (() => void)[] = [];
+  const s = await setup({}, library, e => ({ shell: { ...e.shell, log: (line: string) => { out++; most = Math.max(most, out); return new Promise<void>(r => { stalled.push(() => { out--; r(); void e.shell.log(line); }); }); } } }));
+  await s.command({ k: 'api', on: true });
+  await s.launch({ v: 1, id: 'allow-log-xx', app: 'Familiar', do: 'list' });
+  await s.command({ k: 'api-answer', app: 'Familiar', allow: true });
+  for (let round = 0; round < 6; round++) {
+    for (let i = 0; i < 40; i++) await s.launch({ v: 2, id: `door-${round}-${i}-xxxx`, app: `Made up ${i}`, do: 'hello' });
+    for (let i = 0; i < 25; i++) await s.launch({ v: 2, id: `ok-${round}-${i}-xxxx`, app: 'Familiar', do: 'list' });
+    s.clock.t += 61_000;
+  }
+  assert.ok(most <= LOG_OUT, `${most} log calls out at once`);
+  while (stalled.length) { stalled.splice(0).forEach(f => f()); await s.done(); }
+  assert.ok(s.exe.calls.some(c => c.cmd === 'log_line' && /log: \d+ lines dropped while the log was behind/.test(JSON.stringify(c.args))), 'then how many went, once');
+});
+
+/* Rule 6, parse once. Round 2 (Sol): a second `v` steered a version 2 request to version 1, which
+   took it. */
+test('rule 6: a key given twice is refused before the version is read, in either version', async () => {
+  const s = await on();
+  s.sent.length = 0;
+  s.exe.emit('second-launch', { args: ['--api', `{"v":2,"id":"twice-v-xxxx","app":"Familiar","do":"say","buddy":"${OLIVE}","text":"Hi","v":1}`] });
+  s.exe.emit('second-launch', { args: ['--api', `{"v":1,"id":"twice-text-xxxx","app":"Familiar","do":"say","buddy":"${OLIVE}","text":"Hi","text":"Again"}`] });
+  await s.done();
+  assert.deepStrictEqual(s.sent.filter(m => m.k === 'say'), [], 'nothing said');
+  assert.strictEqual(errorOf(s.replyTo('twice-v-xxxx')), 'bad-request');
+  assert.strictEqual(errorOf(s.replyTo('twice-text-xxxx')), 'bad-request');
+  assert.strictEqual(s.replyTo('twice-text-xxxx')!.v, 1);
+});
+
+/* Rule 7, events files by generation. Round 2 (Sol, Astra): a hello whose write failed still said
+   ok, and the old run's file stayed. */
+test('rule 7: hello is ok only once this run\'s file is written; one that fails says so, and the next tries again', async () => {
+  const s = await setup({}, async e => {
+    await library(e);
+    await e.shell.dataWrite('settings.json', JSON.stringify({ out: [OLIVE], api: true, apiApps: [{ name: 'Familiar', allow: true }] }));
+    await e.shell.dataWrite(eventsPath('Familiar'), JSON.stringify({ v: 2, run: 'before', first: 1, last: 1, events: [] }));
+  });
+  await wait(5); await s.done();
+  s.exe.failNext('data_write', 'disk full', ((b: Uint8Array) => text(b).includes('"run"')) as never);
+  assert.strictEqual(errorOf(await ask(s, { do: 'hello' }) as never), 'not-saved');
+  const h = await ask(s, { do: 'hello' });
+  assert.strictEqual(errorOf(h as never), 'ok');
+  assert.ok(events(s) && events(s)!.run !== 'before', 'the file is this run\'s');
+});
+
+/* Round 2 (Astra): API off then on, queued: the cleanup ran behind both, saw it on, and kept the old
+   files. */
+test('rule 7: the API off and on again: every file from before the off goes, and only the new generation\'s stays', async () => {
+  const s = await on(['Familiar', 'Other']);
+  await bind(s);
+  await ask(s, { do: 'hello' }, 'Other');
+  const runs = { Familiar: events(s)!.run, Other: events(s, 'Other')!.run };
+  const off = s.command({ k: 'api', on: false }), on2 = s.command({ k: 'api', on: true });
+  await off; await on2; await wait(5); await s.done();
+  for (const app of ['Familiar', 'Other'] as const) {
+    const f = events(s, app);
+    assert.ok(!f || f.run !== runs[app], `${app}: ${f?.run}`);
+  }
+  assert.strictEqual(errorOf(await ask(s, { do: 'hello' }, 'Other') as never), 'ok');
+  assert.notStrictEqual(events(s, 'Other')!.run, runs.Other, 'a hello after starts the new generation');
+});
+
+/* Rule 9. Round 2 (Astra): with --buddies and a saved binding, pausing told its app. */
+test('rule 9: --buddies has the API off entirely: no events, no bindings touched, both versions not ready', async () => {
+  const s = await setup({ args: ['--buddies', '3'] }, async e => {
+    await library(e);
+    await e.shell.dataWrite('settings.json', JSON.stringify({ out: [OLIVE], api: true, apiApps: [{ name: 'Familiar', allow: true }], apiBound: [{ app: 'Familiar', label: 'Antares', buddy: OLIVE }, { app: 'Familiar', label: 'Gone', buddy: 'deleted' }] }));
+  });
+  await wait(5); await s.done();
+  await s.command({ k: 'pause', on: true });
+  await s.command({ k: 'pause', on: false });
+  await s.command({ k: 'hide', on: true });
+  s.hub.world({ k: 'heard', id: 'b0', what: 'clicked' });
+  await s.done();
+  assert.ok(!s.exe.calls.some(c => (c.path ?? '').includes('api/events')), 'no events file written');
+  assert.strictEqual(errorOf(await ask(s, { do: 'hello' }) as never), 'not-ready');
+  assert.strictEqual(errorOf(await s.ask({ do: 'list' }, 'Familiar')), 'not-ready');
+  await s.command({ k: 'walk', on: false }); /* anything that saves */
+  assert.deepStrictEqual(settingsNow(s).apiBound!.map(b => b.buddy), [OLIVE, 'deleted'], 'bindings kept as they were');
+  assert.strictEqual(settingsNow(s).api, true);
+});
+
+/* Rule 3, app poses checked when they play: the hub's side. */
+test('rule 3: every bind, unbind and switch change gives her a new generation, and each pose carries hers', async () => {
+  const s = await on();
+  const gens = () => s.sent.filter((m): m is Extract<Message, { k: 'drop' }> => m.k === 'drop' && m.id === OLIVE).map(m => m.gen);
+  const poseGen = () => (s.sent.filter((m): m is Extract<Message, { k: 'pose' }> => m.k === 'pose').at(-1))!.gen;
+  await bind(s);
+  const bound = gens().at(-1)!;
+  assert.ok(bound > 0, 'bound: a new generation');
+  await ask(s, { do: 'pose', buddy: OLIVE, pose: 'think' });
+  assert.strictEqual(poseGen(), bound);
+  await s.command({ k: 'api-unbind', buddy: OLIVE });
+  const unbound = gens().at(-1)!;
+  assert.ok(unbound > bound, 'unbound: another');
+  await ask(s, { do: 'pose', buddy: OLIVE, pose: 'wave' });
+  assert.strictEqual(poseGen(), unbound, 'a wave from an app she isn\'t bound to carries hers too');
+  await s.command({ k: 'api', on: false });
+  assert.ok(gens().at(-1)! > unbound, 'the switch off: another, for everyone');
+  const off = gens().at(-1)!;
+  await s.command({ k: 'api', on: true });
+  assert.ok(gens().at(-1)! > off, 'and on');
 });

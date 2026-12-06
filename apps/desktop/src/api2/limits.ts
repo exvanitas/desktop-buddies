@@ -30,7 +30,8 @@ export interface Take { app: string; bound: number; buddy?: string; line?: strin
 export function createLimits(now: () => number) {
   const w = createWindow(now, LIMITS.windowMs);
   const key = (app: string) => app.toLowerCase();
-  /* The allowed apps that asked for anything this window, the asking one among them. */
+  /* The allowed apps that asked for anything this window, the asking one among them. (`all`, the
+     bucket, isn't an app.) */
   const busy = (app: string) => new Set([...w.keys('app '), 'app ' + key(app)]).size;
   const shareOf = (app: string) => Math.ceil(LIMITS.all / busy(app));
   return {
@@ -44,13 +45,15 @@ export function createLimits(now: () => number) {
       w.add('door');
       return true;
     },
-    /* A request from an app the person allowed, before anything is done with it: within its part of
-       everyone's limit, split evenly between the apps busy this window, and within LIMITS.perApp for
-       each buddy bound to it, plus one. A newcomer gets its share at once, whatever the others used. */
+    /* A request from an app the person allowed, before anything is done with it. Everyone's limit is
+       one bucket that every allowed app's requests draw from, so together they never pass
+       LIMITS.all, however they come and go. Within it, an app gets its part, split evenly between the
+       apps busy this window, and LIMITS.perApp for each buddy bound to it, plus one. */
     enter(app: string, bound: number) {
       const a = 'app ' + key(app), mine = w.count(a);
+      if (w.count('all') >= LIMITS.all) return false;
       if (mine >= shareOf(app) || mine >= LIMITS.perApp * (bound + 1)) return false;
-      w.add(a);
+      w.add(a); w.add('all');
       return true;
     },
     /* A request already let in, against its buddy's and the screen's limits: checked first, and

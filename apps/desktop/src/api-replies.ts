@@ -25,7 +25,8 @@ export function slotOf(id: string) {
 }
 export const replyPath = (id: string) => `${REPLIES}/${slotOf(id)}.json`;
 
-export interface RepliesIO { shell: Pick<Shell, 'dataWrite'>; note(line: string): void }
+/* `stopped`: quitting, asked as each write is about to start; once it says yes, nothing more is written. */
+export interface RepliesIO { shell: Pick<Shell, 'dataWrite'>; note(line: string): void; stopped?(): boolean }
 
 export function createReplies(io: RepliesIO) {
   const waiting = new Map<string, Reply | Reply2>(), flying = new Map<string, Promise<void>>();
@@ -38,6 +39,7 @@ export function createReplies(io: RepliesIO) {
         const r = waiting.get(slot);
         if (!r) { flying.delete(slot); return; }
         waiting.delete(slot);
+        if (io.stopped?.()) continue;
         try { await io.shell.dataWrite(`${REPLIES}/${slot}.json`, JSON.stringify(r)); }
         catch (e) { io.note(`api: couldn't write a reply: ${e}`); }
       }

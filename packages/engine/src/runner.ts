@@ -81,7 +81,9 @@ export interface Motion<A> {
   pose?(actor: A): string;
 }
 /* what the runner keeps on the buddy */
-export interface Playing { state: string; t: number; dur: number; arg: Arg | null; next: string | null; clip: { pose: string; then: () => void } | null }
+/* `next`: what she does once she's free. `nextGen`: whose it is, a pose another app asked for under
+   that generation of hers, or null for her own; any plain write of `next` is her own (state.ts). */
+export interface Playing { state: string; t: number; dur: number; arg: Arg | null; next: string | null; nextGen?: number | null; clip: { pose: string; then: () => void } | null }
 
 export interface Actor {
   P: Playing;
@@ -100,6 +102,8 @@ export interface Actor {
   down(pose: string): boolean;
   /* Another app holds her in a pose: going idle, or picking what's next on the floor, goes back to it. */
   holding?(): boolean;
+  /* Whether a pose another app asked for under this generation of hers may still play. */
+  current?(gen: number): boolean;
   /* how the pace table is read */
   duration(name: string): number | [number, number];
   weight(name: string): number;
@@ -177,14 +181,18 @@ export function createRunner<A extends Actor>(book: Book, parts: Parts<A>, actor
     if (has(book.actions, name)) { const clip = book.actions[name]!.clip; return !clip || actor.hasArt(clip); }
     return !has(book.behaviours, name) || actor.canShow(book.behaviours[name]!.main.pose);
   };
+  /* Queued for when she's free, with whose it is. */
+  function queue(name: string, gen: number | null) { P.next = name; P.nextGen = gen; }
+  /* Another app's pose plays only under her generation now: checked each time it would play. */
+  const stale = (gen: number | null) => gen !== null && actor.current?.(gen) === false;
   /* Do what's named, if she's somewhere it can be done. If not, she comes down first. */
-  function request(name: string, arg?: Arg) {
+  function request(name: string, arg?: Arg, gen: number | null = null) {
     const action = has(book.actions, name) ? book.actions[name]! : null, b = has(book.behaviours, name) ? book.behaviours[name]! : null;
     if (!action && !b) return parts.moves[name]?.(actor);
     if (!available(name)) return;
     const on = action ? action.on : b!.on, place = actor.place();
     if (on && !on.includes(place)) {
-      P.next = name;
+      queue(name, gen);
       if (place !== 'air') parts.moves.dropDown!(actor);
       return;
     }
@@ -196,17 +204,17 @@ export function createRunner<A extends Actor>(book: Book, parts: Parts<A>, actor
     }
     go(name, arg);
   }
-  /* The public way in. */
-  function act(a: string) {
-    if (P.state === 'held') return;
+  /* The public way in. `gen`: another app asked for it, under that generation of hers. */
+  function act(a: string, gen: number | null = null) {
+    if (P.state === 'held' || stale(gen)) return;
     if (has(book.direct, a)) {
       const name = book.direct[a]!;
       /* Only falling brings her down, and only `air` falls. */
-      if (actor.place() === 'air' && !book.behaviours[name]!.on.includes('air')) { P.next = a; return; }
+      if (actor.place() === 'air' && !book.behaviours[name]!.on.includes('air')) { queue(a, gen); return; }
       return go(name);
     }
-    if (has(book.aliases, a)) return act(book.aliases[a]!);
-    if (has(book.actions, a) || has(book.behaviours, a)) request(a);
+    if (has(book.aliases, a)) return act(book.aliases[a]!, gen);
+    if (has(book.actions, a) || has(book.behaviours, a)) request(a, undefined, gen);
   }
 
   function to(name: string, arg?: Arg) {
@@ -263,7 +271,11 @@ export function createRunner<A extends Actor>(book: Book, parts: Parts<A>, actor
     const then = b.then;
     if (then === undefined) return;
     if (then === 'pick') return pick(b.on[0]!);
-    if (then === 'queued') { const n = P.next; P.next = null; return n ? act(n) : go('idle'); }
+    if (then === 'queued') {
+      const n = P.next, gen = P.nextGen ?? null;
+      P.next = null;
+      return n && !stale(gen) ? act(n, gen) : go('idle');
+    }
     if (typeof then === 'string') return to(then);
     follow(then);
   }

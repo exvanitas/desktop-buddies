@@ -23,15 +23,15 @@ export function createPet(world: WorldState, data: BuddyData) {
      she comes down after it, and a hold the person ended. */
   const tell = (what: Told) => world.heard?.(data.id, what);
   let thrown = false;
-  /* A pose another app asked for that waits in P.next for her to land. */
-  let appNext: string | null = null;
+  /* Her generation, as whoever runs the world last said: a pose another app asked for plays only
+     under it (runner.ts act). A pose under a newer one says it's hers now. */
+  let gen = 0;
   function emit(event: string, arg?: Arg) {
     if (event === 'grabbed') {
       thrown = false; tell('picked-up');
-      /* The person always wins: picking her up ends any hold, at once. */
+      /* The person always wins: picking her up ends any hold, at once, and whatever was waiting. */
       if (P.hold) { P.hold = null; tell('hold-ended'); }
-      if (appNext !== null && P.next === appNext) P.next = null;
-      appNext = null;
+      P.next = null;
     }
     else if (event === 'clicked') tell('clicked');
     else if (event === 'released') { thrown = true; tell('thrown'); }
@@ -54,7 +54,7 @@ export function createPet(world: WorldState, data: BuddyData) {
   const actor: Actor = {
     ...physics, ...tools, P, world, pace, terrain, random, place,
     fx: look.fx, fxSize: look.fxSize, head: look.head, geo: look.geo,
-    say: (t, from) => voice.say(t, from), line: voice.line, holding: () => P.hold !== null, canShow: pose => canShow(me.data, pose), hasArt: pose => hasArt(me.data, pose), size: () => me.size,
+    say: (t, from) => voice.say(t, from), line: voice.line, holding: () => P.hold !== null, current: g => g === gen, canShow: pose => canShow(me.data, pose), hasArt: pose => hasArt(me.data, pose), size: () => me.size,
     down: look.down,
     clipLength(pose) { const p = me.data.poses[pose as PoseKey]; return p ? p.frames.length / (p.fps || 6) * 60 : 0; },
     loop(pose) { const p = me.data.poses[pose as PoseKey]; return p && p.frames.length > 1 ? p.frames.length / (p.fps || 6) * 60 : 0; },
@@ -85,17 +85,18 @@ export function createPet(world: WorldState, data: BuddyData) {
   const pet = {
     id: data.id, P, update, tick, go: runner.go,
     /* The hold is only ever hold()'s, so nothing asked for by name can leave her in it with no pose.
-       `app`: another app asked for it, so drop() takes it back if it's still waiting for her to land. */
-    act(a: string, app = false) {
+       `app`: another app asked for it, under this generation of hers. */
+    act(a: string, app?: number) {
       if (a === HOLD) return;
-      runner.act(a);
-      if (app) appNext = P.next === a ? a : null;
+      if (app !== undefined && app > gen) gen = app;
+      runner.act(a, app ?? null);
     },
-    /* Nothing another app asked for goes on with her: its hold ends, and a pose it asked for that's
-       waiting for her to land won't start. The person won, or the app lost her. */
-    drop() {
-      if (appNext !== null && P.next === appNext) P.next = null;
-      appNext = null;
+    /* A new generation: nothing another app asked for before goes on with her. Its hold ends now, and a
+       pose it asked for that's still waiting won't play when it comes to. With none (her goodbye), the
+       generation stays the hub's to move, and what's waiting goes now. */
+    drop(to?: number) {
+      if (to === undefined) { if (P.nextGen != null) P.next = null; }
+      else if (to > gen) gen = to;
       pet.hold(null);
     },
     say: (t: string, from = '', o?: AppLine) => voice.say(t, from, o), unsay: voice.unsay,
