@@ -144,10 +144,12 @@ const watch=(page,errs)=>{page.on('pageerror',e=>errs.push('pageerror '+e.messag
    if(fails)await page.addInitScript(()=>{ImageDecoder.prototype.decode=function(){return Promise.reject(new Error('stand-in failure'))};});
    await page.goto(maker.origin+'/');await page.waitForSelector('.pn-count:not(:empty)');
    await page.setInputFiles('.pn-import',OLIVE);await page.waitForSelector('.db-pet');
-   let last=-1;for(let i=0;i<40;i++){const n=await page.evaluate(`[${webp},document.querySelector('#toast').textContent]`);if(JSON.stringify(n)===JSON.stringify(last))break;last=n;await page.waitForTimeout(400);}
-   const got=await page.evaluate(`(async()=>({webp:${webp},toast:document.querySelector('#toast').textContent,pets:document.querySelectorAll('.db-pet').length,stored:await ${stored},local:localStorage.length}))()`);
+   /* Her previews are done when every slot has its picture, or the note says some can't be shown. They land all at
+      once after the last decode, which can take seconds under load, so a count that holds still for a while isn't done. */
+   await page.waitForFunction(()=>!!document.querySelector('#toast').textContent||(s=>s.length>0&&s.every(i=>i.getAttribute('src')))([...document.querySelectorAll('.pn-poses img')]),null,{timeout:60000,polling:100}).catch(()=>{});
+   const got=await page.evaluate(`(async()=>({webp:${webp},slots:document.querySelectorAll('.pn-poses img').length,toast:document.querySelector('#toast').textContent,pets:document.querySelectorAll('.db-pet').length,stored:await ${stored},local:localStorage.length}))()`);
    const kept=got.stored.length===1&&JSON.stringify(got.stored[0])===JSON.stringify(want);
-   if(!fails){playing=got.webp;ok('web Maker: her AVIF poses show once decoded, her AVIF stored as it came, nothing else kept',got.webp>0&&!got.toast&&got.pets===1&&kept&&got.local===0,JSON.stringify({...got,stored:kept}));}
+   if(!fails){playing=got.webp;ok('web Maker: her AVIF poses show once decoded, her AVIF stored as it came, nothing else kept',got.webp>0&&got.webp===got.slots&&!got.toast&&got.pets===1&&kept&&got.local===0,JSON.stringify({...got,stored:kept}));}
    /* her pictures of their own still show; every animated pose is an empty slot, said in one note */
    else ok('web Maker: a decode that fails is an empty slot with a note; she still plays, her AVIF stored as it came',got.webp<playing&&got.toast.startsWith(`Olive: ${animated} poses can't be shown here, so they're kept as they were. stand-in failure`)&&got.pets===1&&kept&&got.local===0,JSON.stringify({...got,stored:kept,animated,playing}));
    ok(`web Maker AVIF (${fails?'failing':'playing'}): no errors`,errs.length===0,errs.join(' | '));await ctx.close();
