@@ -82,15 +82,22 @@ export function createPet(world: WorldState, data: BuddyData) {
     look.render(runner.pose(), runner.anim(), runner.once(), dt, runner.entry(), runner.end());
   }
 
+  /* What she's asked to do, by anyone (the sim, the host, an app, a test): with no monitor there's
+     nowhere to do it, so nothing is done. The one door every request comes through. */
+  const none = () => !terrain.screens().length;
+  const go = (name: string, arg?: Parameters<typeof runner.go>[1]) => { if (!none()) runner.go(name, arg); };
+
   runner.go('air');
   const pet = {
-    id: data.id, P, update, tick, go: runner.go,
+    id: data.id, P, update, tick, go,
     /* The hold is only ever hold()'s, so nothing asked for by name can leave her in it with no pose.
-       `app`: another app asked for it, under this generation of hers. */
+       `app`: another app asked for it, under this generation of hers. With no monitor it's dropped,
+       as everything asked of her is (above); the generation still moves on, so what an older one
+       asked for doesn't play once a monitor is back. */
     act(a: string, app?: number) {
       if (a === HOLD) return;
       if (app !== undefined && app > gen) gen = app;
-      runner.act(a, app ?? null);
+      if (!none()) runner.act(a, app ?? null);
     },
     /* A new generation: nothing another app asked for before goes on with her. Its hold ends now, and a
        pose it asked for that's still waiting won't play when it comes to. With none (her goodbye), the
@@ -102,16 +109,20 @@ export function createPet(world: WorldState, data: BuddyData) {
     },
     say: (t: string, from = '', o?: AppLine) => voice.say(t, from, o), unsay: voice.unsay,
     /* Another app holds her in a pose, or lets go with null. In someone's hand she can't be: the person
-       wins, so that hold ends as it starts. Off the floor she gets there first, as any act does. */
+       wins, so that hold ends as it starts. Off the floor she gets there first, as any act does. With
+       no monitor the hold is kept but nothing starts or stops (go and act are the door): she takes
+       the pose when she next goes idle, and tick() lets a hold that ended go then. */
     hold(pose: string | null) {
-      if (pose === null) { const was = P.hold !== null; P.hold = null; if (was && P.state === HOLD) runner.go('idle'); return; }
+      if (pose === null) { const was = P.hold !== null; P.hold = null; if (was && P.state === HOLD) go('idle'); return; }
       if (P.state === 'held') { P.hold = null; tell('hold-ended'); return; }
       P.hold = pose;
-      if (P.state !== HOLD) runner.act(HOLD);
-    }, fit: body.fit, frame: look.frame, line: voice.line, here: body.here,
+      if (P.state !== HOLD && !none()) runner.act(HOLD);
+    }, fit: body.fit, kept: (dt: number) => body.kept(dt, look.seen), frame: look.frame, line: voice.line, here: body.here,
     pressed: hands.pressed, moved: hands.moved, released: hands.released, entered: hands.entered, left: hands.left,
     bw: body.bw, calm: runner.calm, center: look.center,
     faceTo(x: number) { P.dir = x < P.x ? -1 : 1; },
+    /* drawn again where she is, with no time passing: a paused world's monitors moved */
+    redraw() { look.render(runner.pose(), runner.anim(), runner.once(), 0, runner.entry(), runner.end()); },
     /* Drawn where she lands at once, so a paused world shows her there too. */
     bring(at: { x: number; y: number }) { hands.drop(); body.bring(at); look.render(runner.pose(), runner.anim(), runner.once(), 0, runner.entry(), runner.end()); },
     /* Wave says its own hello, so bye comes after. A host removes the pet GOODBYE_MS later. Sent home

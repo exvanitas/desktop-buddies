@@ -5,7 +5,7 @@ import { assertBook } from './check';
 import { lively, type Pace } from './pace';
 import { createPet, type Pet, type Told } from './create-pet';
 import type { AppLine } from './voice';
-import type { Frame, Input, Particle, ParticleFrame, ParticleKind, ParticleOptions, SyncState, Viewport, WorldState } from './world';
+import type { BuddyData, Frame, Input, Particle, ParticleFrame, ParticleKind, ParticleOptions, SyncState, Viewport, WorldState } from './world';
 
 export interface SimOptions {
   terrain: Terrain; pace?: Pace; random: () => number; now: () => number;
@@ -88,13 +88,33 @@ export function createSim(opt: SimOptions) {
     pairCool.forEach((v, k) => pairCool.set(k, v - 1));
   }
 
-  function step(dt: number) { world.tick++; pets.forEach(p => p.tick(dt)); pairs(); fxStep(dt); }
+  /* With no monitor at all, for a moment as they're unplugged and plugged in, there's nowhere to
+     be: the world waits, as it was, for one to come back. Ticks do nothing; a buddy added
+     meanwhile arrives when one does, as the last sync had her, and one brought somewhere is
+     brought there then. What she was asked to do meanwhile is dropped (create-pet.ts, act): it
+     was asked of footing the monitors that come back may not have (a window gone, a ceiling that
+     isn't there). */
+  const none = () => !terrain.screens().length;
+  const coming = new Map<string, BuddyData>(), later: (() => void)[] = [];
+  const once = (f: () => void) => { if (none()) later.push(f); else f(); };
+  /* Every tick, before anything else, each buddy is checked to be somewhere she can be seen
+     (body.ts, kept). */
+  function step(dt: number) { if (none()) return; world.tick++; pets.forEach(p => { p.kept(dt); p.tick(dt); }); pairs(); fxStep(dt); }
   const pet = (id: string, f: (p: Pet) => void) => { const p = pets.get(id); if (p) f(p); };
 
   return {
     world, pets,
-    /* The rectangles changed. Buddies on a screen stay with it; windows carry theirs at the next tick. */
-    setRects(rects: Rectangle[]) { terrain.set(rects); pets.forEach(p => p.fit()); },
+    /* The rectangles changed. Buddies on a screen stay with it; windows carry theirs at the next
+       tick. Where she was is worked out again at once (fit): a monitor gone with her held over it
+       leaves her on the one under the cursor, so a throw let go before the next tick keeps going. */
+    setRects(rects: Rectangle[]) {
+      terrain.set(rects); pets.forEach(p => p.fit());
+      if (none()) return;
+      /* paused, nothing draws her again till it isn't: she's drawn where the monitors left her */
+      if (world.paused) pets.forEach(p => p.redraw());
+      coming.forEach((d, id) => pets.set(id, createPet(world, d))); coming.clear();
+      for (const f of later.splice(0)) f();
+    },
     /* one display frame */
     advance(t: number) {
       /* A first animation frame can be stamped before the world was made. */
@@ -109,9 +129,11 @@ export function createSim(opt: SimOptions) {
       world.talk = state.talk !== false; world.quiet = new Set(state.quiet);
       const ids = new Set(state.pets.map(p => p.id));
       pets.forEach((p, id) => { if (!ids.has(id)) pets.delete(id); });
-      state.pets.forEach(d => { if (pets.has(d.id)) pets.get(d.id)!.update(d); else pets.set(d.id, createPet(world, d)); });
+      coming.forEach((d, id) => { if (!ids.has(id)) coming.delete(id); });
+      state.pets.forEach(d => { if (pets.has(d.id)) pets.get(d.id)!.update(d); else if (none()) coming.set(d.id, d); else pets.set(d.id, createPet(world, d)); });
     },
     /* One buddy by her id, whatever it is. Everyone is its own call, so no id can mean everyone. */
+    /* with no monitor, each buddy does nothing she's asked (create-pet.ts, act) */
     act(id: string, a: string, app?: number) { pets.get(id)?.act(a, app); },
     actAll(a: string) { pets.forEach(p => p.act(a)); },
     /* A line in her bubble, marked as from the app that asked. */
@@ -123,7 +145,7 @@ export function createSim(opt: SimOptions) {
     /* A new generation of hers: see Pet.drop. */
     drop(id: string, gen: number) { pets.get(id)?.drop(gen); },
     /* to the screen under a point, dropping in near its top at its x */
-    bring(id: string, at: { x: number; y: number }) { pets.get(id)?.bring(at); },
+    bring(id: string, at: { x: number; y: number }) { const to = { ...at }; once(() => pets.get(id)?.bring(to)); },
     /* a burst of stars where a buddy is (used when it's dismissed) */
     poof(id: string) {
       const p = pets.get(id); if (!p) return; const c = p.center();

@@ -2,7 +2,9 @@
 import assert from 'node:assert';
 import { test } from 'vitest';
 import { lively, type Pet } from '../src/index';
-import { BUDDY, DESK, screen, world, type TestWorld } from './support';
+import { outline } from './corners';
+import { shows, SHOWS } from './off';
+import { BUDDY, DESK, messy, screen, windowRect, world, type TestWorld } from './support';
 
 const rest = (pet: Pet, state: Parameters<Pet['go']>[0] = 'sit') => { pet.go(state); pet.P.dur = 1e9; pet.P.chatT = 1e9; };
 const onFloor = (pet: Pet) => pet.P.surf === 'floor' && pet.P.state !== 'land';
@@ -320,3 +322,158 @@ for (const seed of [1, 2, 3, 4, 5, 6]) {
     assert.ok(trips < 60, `an occasional trip, not a commute: ${trips}`);
   });
 }
+
+test('with every monitor gone for a moment, unplugged or left with no area, the world waits, and she carries on when one comes back', () => {
+  for (let seed = 1; seed <= 6; seed++) {
+    const rects = messy(seed), w = world(rects, { seed }), pet = w.add(BUDDY());
+    for (let k = 0; k < 24; k++) {
+      w.run(17 + k);
+      const was = { x: pet.P.x, y: pet.P.y, tick: w.sim.world.tick };
+      w.sim.setRects(k % 2 ? [] : rects.map(r => r.kind === 'screen' ? { ...r, rect: { ...r.rect, w: 0, h: 0 } } : r));
+      w.run(5);
+      assert.deepStrictEqual({ x: pet.P.x, y: pet.P.y, tick: w.sim.world.tick }, was, `seed ${seed}, cut ${k}: the world went on with no monitor`);
+      w.sim.setRects(rects);
+      w.run(3);
+      assert.ok(Number.isFinite(pet.P.x) && Number.isFinite(pet.P.y), `seed ${seed}, cut ${k}: ${pet.P.x}, ${pet.P.y}`);
+    }
+  }
+});
+
+/* ---------- no monitor at all: one state, kept at the world's edge ---------- */
+
+const TWO = () => [screen('a', 0, 0, 1600, 900), screen('b', 1600, 0, 1600, 900)];
+/* every monitor gone, or left with no area */
+const GONE = [[], TWO().map(r => ({ ...r, rect: { ...r.rect, w: 0, h: 0 } }))];
+
+test('with no monitor, a buddy brought somewhere is brought there when one comes back', () => {
+  for (const gone of GONE) {
+    const w = world(TWO()), pet = w.add(BUDDY());
+    w.run(60);
+    const was = { x: pet.P.x, y: pet.P.y };
+    w.sim.setRects(gone);
+    w.sim.bring(pet.id, { x: 2400, y: 500 });
+    assert.deepStrictEqual({ x: pet.P.x, y: pet.P.y }, was, 'nothing moves with no monitor');
+    w.run(3);
+    w.sim.setRects(TWO());
+    assert.ok(pet.P.x > 1600 && Math.abs(pet.P.x - 2400) < 1 && pet.P.home === 'b', `${pet.P.x}, ${pet.P.y} on ${pet.P.home}`);
+    w.run(60);
+    assert.ok(Number.isFinite(pet.P.x) && Number.isFinite(pet.P.y));
+  }
+});
+
+test('with no monitor, a buddy added arrives when one comes back, as the last sync had her, and one taken away meanwhile never does', () => {
+  for (const gone of GONE) {
+    const w = world(TWO()), a = w.add(BUDDY('a'));
+    w.run(10);
+    w.sim.setRects(gone);
+    w.sim.sync({ pets: [BUDDY('a'), BUDDY('b', { name: 'Fern' }), BUDDY('c')] });
+    w.sim.sync({ pets: [BUDDY('a'), BUDDY('b', { name: 'Moss' })] });
+    assert.deepStrictEqual([...w.sim.pets.keys()], ['a'], 'none arrives with no monitor');
+    w.run(3);
+    w.sim.setRects(TWO());
+    assert.deepStrictEqual([...w.sim.pets.keys()], ['a', 'b']);
+    assert.strictEqual(w.sim.frame({ x: 0, y: 0, scale: 1 }).pets[1]!.tag.text, 'Moss');
+    assert.strictEqual(w.sim.pets.get('a'), a, 'the one there stays herself');
+    w.run(120);
+    for (const p of w.sim.pets.values()) assert.ok(Number.isFinite(p.P.x) && Number.isFinite(p.P.y) && p.P.y <= 900, `${p.id}: ${p.P.x}, ${p.P.y}`);
+  }
+});
+
+test('with no monitor, what a buddy is asked to do is dropped, then and when one comes back', () => {
+  for (const gone of GONE) for (const all of [false, true]) {
+    const w = world(TWO()), pet = w.add(BUDDY());
+    assert.ok(w.until(() => pet.P.surf === 'floor' && pet.P.state !== 'land', 2000));
+    pet.go('sit'); pet.P.dur = 1e9; pet.P.chatT = 1e9; w.frame();
+    w.sim.setRects(gone);
+    /* each needs her monitor's edges at once */
+    for (const a of ['walk', 'climb', 'hop', 'drop', 'sprawl']) { if (all) w.sim.actAll(a); else w.sim.act(pet.id, a); }
+    assert.strictEqual(pet.P.state, 'sit', 'nothing done with no monitor');
+    w.sim.setRects(TWO());
+    assert.strictEqual(pet.P.state, 'sit', 'nor once one is back');
+    w.run(60);
+    assert.ok(Number.isFinite(pet.P.x) && Number.isFinite(pet.P.y));
+  }
+});
+
+/* Astra's: what was asked with no monitor was done on footing from before it. A leap off the
+   window she stood on, after the window closed: its owner was gone. Hanging from a ceiling over a
+   monitor that came back below her feet: a jump the square root of a negative height. */
+test('asked to leap off her window or hang with no monitor, nothing breaks when the monitors come back otherwise', () => {
+  {
+    const w = world([...TWO(), windowRect('w', 400, 500, 600, 300, 1)]), pet = w.add(BUDDY());
+    w.run(2);
+    const top = w.terrain.surfaces().find(s => s.owner === 'w' && s.kind === 'floor')!;
+    pet.P.on = { surface: top, t: 300 }; const p = w.terrain.pointOn(top, 300); pet.P.x = p.x; pet.P.y = p.y; pet.P.vx = pet.P.vy = 0;
+    pet.go('walk'); w.frame();
+    w.sim.setRects([]);
+    w.sim.act(pet.id, 'leapOff');
+    w.sim.setRects(TWO());
+    w.run(120);
+    assert.ok(Number.isFinite(pet.P.x) && Number.isFinite(pet.P.y), `${pet.P.x}, ${pet.P.y}`);
+  }
+  {
+    const w = world(TWO()), pet = w.add(BUDDY());
+    assert.ok(w.until(() => pet.P.surf === 'floor' && pet.P.state !== 'land', 2000));
+    w.sim.setRects([]);
+    w.sim.act(pet.id, 'hang');
+    w.sim.setRects([screen('a', 0, 1000, 1600, 900), screen('b', 1600, 1000, 1600, 900)]);
+    w.run(120);
+    assert.ok(Number.isFinite(pet.P.x) && Number.isFinite(pet.P.y) && Number.isFinite(pet.P.vy), `${pet.P.x}, ${pet.P.y}, ${pet.P.vy}`);
+  }
+});
+
+/* Astra's: held over one monitor, the cursor taken onto the other, the first unplugged and the
+   throw let go before the next tick. Her monitor was the unplugged one until that tick, and the
+   tick put her back above the nearest with nothing thrown. */
+test('her monitor unplugged while she\'s held over another, a throw let go before the next tick keeps going', () => {
+  const w = world(TWO()), pet = w.add(BUDDY());
+  assert.ok(w.until(() => pet.P.surf === 'floor' && pet.P.state !== 'land', 2000));
+  w.sim.input.down(pet.id, pet.P.x, pet.P.y); w.sim.input.move(pet.id, 800, 300); w.sim.input.move(pet.id, 800, 300); w.frame();
+  assert.strictEqual(pet.P.state, 'held');
+  assert.strictEqual(pet.P.home, 'a');
+  w.sim.input.move(pet.id, 1900, 300); w.sim.input.move(pet.id, 1940, 290);
+  w.sim.setRects([screen('b', 1600, 0, 1600, 900)]);
+  w.sim.input.up(pet.id);
+  w.frame();
+  assert.ok(pet.P.vx > 30 && pet.P.thrown, `thrown at ${pet.P.vx}, ${pet.P.vy}`);
+  assert.ok(pet.P.x > 1940 && pet.P.y < 400, `at ${pet.P.x}, ${pet.P.y}`);
+});
+
+/* ---------- what an overlay shows of her ---------- */
+
+/* On a window dragged where no monitor is, she'd be drawn on none: the look keeps what an overlay
+   draws of her, by its own drawing at its own scale and cut to its own monitor, at least 8 CSS px
+   along each of her sides on one of them. Sol's mixed scales: a 100% monitor above, a 200% one
+   below an 80 px gap. Held or in the air she's drawn where she is (look.ts). */
+test('whatever moves her, some overlay shows her: on a window dragged over a gap between a 100% and a 200% monitor, and far off them all', () => {
+  const mons = [screen('up', 0, 0, 1600, 900, 1), screen('low', 0, 980, 1600, 900, 2)];
+  const win = (x: number, y: number) => windowRect('w', x, y, 300, 200, 1);
+  const w = world([...mons, win(600, 500)]), pet = w.add(BUDDY('a', { size: 64 }));
+  w.run(2);
+  const top = w.terrain.surfaces().find(s => s.owner === 'w' && s.kind === 'floor')!;
+  pet.P.on = { surface: top, t: 150 }; const p = w.terrain.pointOn(top, 150); pet.P.x = p.x; pet.P.y = p.y; pet.P.vx = pet.P.vy = 0;
+  pet.go('sit'); pet.P.dur = 1e9; pet.P.chatT = 1e9; w.frame();
+  const BB = { x0: .2, y0: 0, x1: .8, y1: 1 }, out: string[] = [];
+  const seen = () => mons.some(m => {
+    const f = pet.frame({ x: m.rect.x, y: m.rect.y, scale: m.scale }), d = outline(f, BB);
+    return shows(d.pts.map(q => ({ x: m.rect.x + q.x * m.scale, y: m.rect.y + q.y * m.scale })), m.rect, SHOWS * m.scale);
+  });
+  /* the window dragged 8 px a tick, so she's carried, its top to each place in turn: her feet in
+     the gap, past it, far below, far to each side; checked every tick */
+  let at = { x: 600, y: 500 };
+  for (const [x, y] of [[600, 905], [600, 930], [600, 950], [600, 975], [600, 1100], [600, 2400], [-1200, 2400], [-1200, -800], [2600, -800]]) {
+    while (at.x !== x || at.y !== y) {
+      at = { x: at.x + Math.max(-8, Math.min(8, x! - at.x)), y: at.y + Math.max(-8, Math.min(8, y! - at.y)) };
+      w.sim.setRects([...mons, win(at.x, at.y)]); w.frame();
+      if (pet.P.on?.surface.owner !== 'w') { out.push(`${at.x}, ${at.y}: not on the window`); break; }
+      if (!seen()) out.push(`${at.x}, ${at.y}: shown on no overlay`);
+    }
+  }
+  /* left there, far off every monitor: she stays on the window she's on, shown (body.ts, kept) */
+  for (let i = 0; i < 240; i++) {
+    w.frame();
+    if (pet.P.on?.surface.owner !== 'w') { out.push(`left there, tick ${i}: not on the window`); break; }
+    if (!seen()) { out.push(`left there, tick ${i}: shown on no overlay`); break; }
+  }
+  assert.deepStrictEqual(out, []);
+});

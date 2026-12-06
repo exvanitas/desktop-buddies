@@ -70,7 +70,9 @@ interface Overlay { i: number | null; n: number | null; vp: Viewport | null; sen
 
 const HOLD_MS = 500; /* a press the cursor stream never confirms ends here */
 
-const toRect = (a: Area): Rectangle => ({ id: 'monitor' + a.i, kind: 'screen', rect: { x: a.x, y: a.y, w: a.w, h: a.h }, z: 0, terrain: true, scale: a.scale });
+/* `view`: the overlay's own window, which is where it draws her (overlayRect); null till that
+   overlay has joined, as it draws nothing before */
+const toRect = (a: Area, open: boolean): Rectangle => ({ id: 'monitor' + a.i, kind: 'screen', rect: { x: a.x, y: a.y, w: a.w, h: a.h }, z: 0, terrain: true, scale: a.scale, view: open ? overlayRect(a) : null });
 /* An overlay's own CSS pixels: from its window's origin. */
 export const viewport = (a: Area): Viewport => { const o = overlayRect(a); return { x: o.x, y: o.y, scale: a.scale, w: o.w / a.scale, h: o.h / a.scale }; };
 
@@ -182,7 +184,7 @@ export function createHost(io: HostIO) {
   function start(m: Extract<Message, { k: 'start' }>) {
     areas = m.all;
     sim = createSim({
-      terrain: createTerrain(m.all.map(toRect)), pace: lively,
+      terrain: createTerrain(m.all.map(a => toRect(a, open(a.i)))), pace: lively,
       random: io.random, now: io.now, after: later, cancel: io.cancel,
       heard
     });
@@ -220,10 +222,12 @@ export function createHost(io: HostIO) {
     world().world.paused = on;
   }
 
+  /* An overlay that has joined, on this monitor */
+  const open = (i: number) => [...ports.values()].some(s => s.i === i);
   /* Screens and windows are one list, so neither can undo the other. */
   function refit() {
     windowsStale = false;
-    world().setRects([...areas.map(toRect), ...(windows ? windowRects(windows.list, areas, windows.exclude) : [])]);
+    world().setRects([...areas.map(a => toRect(a, open(a.i))), ...(windows ? windowRects(windows.list, areas, windows.exclude) : [])]);
   }
 
   function step() {
@@ -272,6 +276,7 @@ export function createHost(io: HostIO) {
   function leave(i: number, n: number) {
     const before = hovered();
     for (const [port, s] of ports) if (s.i === i && s.n === n) ports.delete(port);
+    if (sim) refit();
     const after = hovered();
     for (const x of before) if (!after.has(x)) world().input.leave(x);
   }
@@ -325,7 +330,7 @@ export function createHost(io: HostIO) {
     message(port: Port, m: Message) {
       if (!ports.has(port)) return; /* an overlay that left can still have messages on the way */
       if (m.k === 'start') { if (!sim) start(m); return; }
-      if (m.k === 'join') { const s = ports.get(port)!; s.i = m.me.i; s.n = m.n; place(port, s); io.note(`joined overlay ${m.me.i}`); if (stilled && s.vp) port.postMessage({ k: 'still', on: true }); if (sim) settle(); return; }
+      if (m.k === 'join') { const s = ports.get(port)!; s.i = m.me.i; s.n = m.n; place(port, s); io.note(`joined overlay ${m.me.i}`); if (stilled && s.vp) port.postMessage({ k: 'still', on: true }); if (sim) { refit(); settle(); } return; }
       /* kept from before the world starts, which starts with it; a still world draws it at once */
       if (m.k === 'look') { look = { names: m.names, talk: m.talk, quiet: m.quiet }; if (sim) { sync(pets); settle(); } return; }
       if (!sim) return;

@@ -368,3 +368,10 @@ test('what is above and below', () => {
   assert.strictEqual(t.floorBelow({ x: 1000, y: 1420 })!.at, 2448, 'from the gap, the low monitor\'s');
   assert.strictEqual(t.floorBelow({ x: 100, y: 1400 }), null);
 });
+
+test('a rectangle with no area, a monitor or a window, is left out: it has no edges', () => {
+  const t = make([screen('s', 0, 0, 800, 600), screen('z', 800, 0, 0, 0), screen('w0', 900, 0, 0, 600), windowRect('w', 100, 100, 0, 200, 1)]);
+  assert.deepStrictEqual(t.screens().map(r => r.id), ['s']);
+  assert.deepStrictEqual(t.surfaces().filter(s => s.owner !== 's'), []);
+  assert.strictEqual(t.rectById('w'), null);
+});

@@ -3,6 +3,7 @@ import { POSE, hasArt, type ContentBox, type Frame as ImageFrame, type Lift, typ
 import type { SurfaceKind } from '@buddies/terrain';
 import { ANIMS, createHandOn, type Anim } from './anims';
 import { eased, norm, swingOf, type Away, type Corner, type Easing, type Size } from './ease';
+import { asOne, drawnBy, keptShown, type Art, type Overlay } from './shown';
 import type { Body } from './body';
 import { LEDGE_POSE, seatOf } from './ledge';
 import { TURN, type Character, type PetState } from './state';
@@ -48,7 +49,7 @@ function union(a: ContentBox | null, b: ContentBox): ContentBox { if (!a) return
 
 export function createLook(world: WorldState, me: Character, P: PetState, { bubble }: Voice, { here, zone, drawnAt, ledge }: Pick<Body, 'here' | 'zone' | 'drawnAt' | 'ledge'>) {
   /* what the last render worked out, for frames to carry */
-  const drawn = { px: 0, size: null as string | null, ox: 0, oy: 0, cx: 0, ay: 0, origin: null as string | null, body: null as string | null, src: null as string | null, grab: false, stage: '', parts: null as BodyParts | null };
+  const drawn = { art: null as Art | null, px: 0, size: null as string | null, ox: 0, oy: 0, cx: 0, ay: 0, origin: null as string | null, body: null as string | null, src: null as string | null, grab: false, stage: '', parts: null as BodyParts | null };
   const tag = { text: '', hidden: false, placed: false, x: 0, y: 0 };
   const geo = { cx: 0, cy: 0, ux: 0, uy: -1, ch: 0, cw: 0, top: 0, ext: 0 };
   const cache = new Map<string, Resolved>();
@@ -156,7 +157,24 @@ export function createLook(world: WorldState, me: Character, P: PetState, { bubb
     if (!!seat !== perched && !P.ease && P.state !== 'held') P.ease = { n: PERCH_EASE };
     perched = !!seat;
     handOn(A, `${entry} ${anim || ''}`, `${r.key} ${P.state === 'held'} ${cxU} ${oy} ${rot} ${k} ${P.placed}`, flip, dt);
-    ({ ox, oyS, rot } = moving(ox, oyS, rot, A, { x: (bb.x0 + bb.x1) / 2 * Sz - cxU, y: (bb.y0 + bb.y1) / 2 * Sz - oy }, flip, { w: cw * Math.abs(A.sx) * k, h: ch * A.sy * k, k }));
+    const mid = { x: (bb.x0 + bb.x1) / 2 * Sz - cxU, y: (bb.y0 + bb.y1) / 2 * Sz - oy }, size = { w: cw * Math.abs(A.sx) * k, h: ch * Math.abs(A.sy) * k, k };
+    ({ ox, oyS, rot } = moving(ox, oyS, rot, A, mid, flip, { ...size, h: ch * A.sy * k }));
+    /* Last of all, after every move and ease: what each overlay draws of this frame's own art, at
+       its own scale and cut to its own window (shown.ts, drawnBy, which the cull in frame() uses
+       too), shows at least a little on one overlay that's open (keptShown). Where it wouldn't,
+       her drawing moves the shortest way onto the nearest, and an eased move starting next starts
+       from there, where she was drawn. Only where the monitors aren't one screen, and only on a
+       surface, where a window or a corner takes her: on one monitor, or one split side by side at
+       one scale, she's drawn as she always was; held, she's under the cursor, which is always on
+       a monitor; in the air she drops in from above one as she arrives or is brought, and leaps
+       and throws come down onto one. */
+    const fb = f.bb || bb, fmid = { x: (fb.x0 + fb.x1) / 2 * Sz - cxU, y: (fb.y0 + fb.y1) / 2 * Sz - oy };
+    const art = (): Art => ({ at: { x: ox, y: oyS }, m: middle(ox, oyS, rot, A, fmid, flip), rot: rot + A.rot, z: { w: (fb.x1 - fb.x0) * Sz * Math.abs(A.sx) * k, h: (fb.y1 - fb.y0) * Sz * Math.abs(A.sy) * k }, k });
+    if (P.on && !oneScreen()) {
+      const a = art(), seen = keptShown(a.at, a.m, a.rot, a.z, a.k, drawing());
+      if (seen.x || seen.y) { ox += seen.x; oyS += seen.y; if (drew) drew = { x: drew.x + seen.x, y: drew.y + seen.y }; }
+    }
+    drawn.art = art();
     drawn.px = Sz; drawn.size = Sz + 'px'; drawn.ox = ox; drawn.oy = oyS; drawn.cx = cxU; drawn.ay = oy;
     drawn.origin = `${cxU.toFixed(1)}px ${oy.toFixed(1)}px`;
     drawn.parts = { turn: rot, dx: A.dx, dy: A.dy, pivot: A.pivot, rot: A.rot, sx: A.sx * flip, sy: A.sy };
@@ -172,7 +190,7 @@ export function createLook(world: WorldState, me: Character, P: PetState, { bubb
     geo.ch = ch; geo.cw = cw;
     /* The picture on show (see `shown`), placed as `geo` is: her facing and turn, not the animation's. */
     const st = resolve('stand'), H = tall(st) * me.size, W = (st.bb.x1 - st.bb.x0) * st.scale * me.size;
-    const fb = f.bb, fw = (fb.x1 - fb.x0) * Sz, fh = (fb.y1 - fb.y0) * Sz, lying = LIES.has(pose) && fw > WIDE * fh && fh < LYING * H && P.state !== 'held';
+    const fw = (fb.x1 - fb.x0) * Sz, fh = (fb.y1 - fb.y0) * Sz, lying = LIES.has(pose) && fw > WIDE * fh && fh < LYING * H && P.state !== 'held';
     const fm = middle(ox, oyS, rot, STILL, lying ? { x: (fb.x0 + fb.x1) / 2 * Sz + me.natural * (fw - fh) / 2 - cxU, y: (fb.y0 + fb.y1) / 2 * Sz - oy } : { x: 0, y: fb.y0 * Sz - oy }, flip);
     shown.x = fm.x; shown.y = fm.y; shown.ux = geo.ux; shown.uy = geo.uy;
     if (lying) { shown.o = 0; shown.s = fh; shown.w = fh; shown.eye = .12; }
@@ -240,11 +258,20 @@ export function createLook(world: WorldState, me: Character, P: PetState, { bubb
 
   /* Project this buddy into a viewport. The strings are the ones render() has always written. */
   const px = (v: number, o: number, s: number) => (v - o) / s;
+  /* The overlays that draw: those that have joined (`view` null till then), each its own window. */
+  const drawing = (): Overlay[] => world.terrain.screens().flatMap(s => s.view === null ? [] : [{ rect: s.view || s.rect, scale: s.scale }]);
+  /* One screen, as drawn: every monitor's overlay open, and together one rectangle at one scale.
+     A monitor whose overlay isn't open yet can't draw her, so it's never one screen with it. */
+  const oneScreen = () => world.terrain.screens().every(s => s.view !== null) && asOne(drawing());
+  /* Whether some overlay that draws draws any of her, as last rendered (drawnBy, as frame() culls) */
+  const seen = () => !drawn.art || drawing().some(o => drawnBy(o, drawn.art!));
+
   function frame(vp: Viewport): PetFrame {
     const s = vp.scale, l = px(drawn.ox, vp.x, s) - drawn.cx, t = px(drawn.oy, vp.y, s) - drawn.ay;
-    /* A viewport with a size only shows what reaches it. Every viewport draws a buddy at the same
+    /* A viewport with a size draws her only where this frame's art shares some area with it
+       (shown.ts, drawnBy, as keptShown measures her). Every viewport draws a buddy at the same
        apparent size, so it doesn't pop when it crosses between scalings. */
-    const off = vp.w !== undefined && (drawn.size === null || l + drawn.px * 1.5 < 0 || l - drawn.px * .5 > vp.w || t + drawn.px * 1.5 < 0 || t - drawn.px * .5 > vp.h!);
+    const off = vp.w !== undefined && (drawn.size === null || !drawn.art || !drawnBy({ rect: { x: vp.x, y: vp.y, w: vp.w * s, h: vp.h! * s }, scale: s }, drawn.art));
     return {
       id: me.data.id, size: drawn.size, src: drawn.src, origin: drawn.origin, body: drawn.body, grab: drawn.grab, stage: drawn.stage, parts: drawn.parts, off,
       box: { l, t, size: drawn.px, ox: drawn.cx, oy: drawn.ay },
@@ -257,7 +284,7 @@ export function createLook(world: WorldState, me: Character, P: PetState, { bubb
 
 
   return {
-    geo, head, fx, fxSize, render, frame,
+    geo, head, fx, fxSize, render, frame, seen,
     /* the character changed: art and name start again */
     refresh() { cache.clear(); tag.text = me.data.name || ''; },
     center: () => ({ x: geo.cx, y: geo.cy, s: me.size, k: P.k }),

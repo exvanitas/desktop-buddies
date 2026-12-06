@@ -65,8 +65,10 @@ function drawn(hz: number, pace: boolean, jitter: number | ((k: number) => numbe
   for (let t = 8000; t < 12500; t += 1000 / hz) {
     for (; i < arrivals.length && arrivals[i]!.at <= t; i++) { pacer.receive(arrivals[i]!.frame, arrivals[i]!.t, arrivals[i]!.at); if (!pace) last = arrivals[i]!.frame; }
     if (pace) { const f = pacer.frame(t); if (f) last = f; }
+    /* a frame that draws none of her (off: dropped in from above the overlay) is hidden, and the
+       probe skips it (pacing-probe.ts) */
     const p = last && last.pets[0];
-    if (p && t >= from) out.push([t, p.box.l + p.box.ox, p.box.t + p.box.oy, p.grab ? 1 : 0, poseKey(p.size, p.origin, p.body)]);
+    if (p && !p.off && t >= from) out.push([t, p.box.l + p.box.ox, p.box.t + p.box.oy, p.grab ? 1 : 0, poseKey(p.size, p.origin, p.body)]);
   }
   /* told to drop at 3000, 4500 and 6000 on the world's clock */
   return measure(out, [8000, 9500, 11000], 12500);
@@ -106,6 +108,8 @@ test('she is drawn where the world had her a little over a tick ago, between the
     const f = p.frame(now), at = now - BEHIND_MS, k = g.findIndex(x => x.t > at);
     if (!f || k < 1 || k >= j) continue;
     const a = g[k - 1]!, b = g[k]!;
+    /* none of her drawn either side (dropped in from above the overlay): nothing to place */
+    if (a.frame.pets[0]!.off || b.frame.pets[0]!.off) continue;
     if (blend(a.frame, b.frame, .5).pets[0] === a.frame.pets[0]) continue; /* a snap, tested below */
     const u = (at - Math.max(a.t, b.t - TICK_MS)) / (b.t - Math.max(a.t, b.t - TICK_MS)), A = a.frame.pets[0]!.box, B = b.frame.pets[0]!.box, box = f.pets[0]!.box;
     assert.ok(Math.abs(box.l - (A.l + (B.l - A.l) * u)) < 1e-6 && Math.abs(box.t - (A.t + (B.t - A.t) * u)) < 1e-6, `at ${now}`);
