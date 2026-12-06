@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { artFolder, buildSite, emitted, fileRules, publishBuddy, staging } from '../build.mjs';
+import { needs } from '../gallery.mjs';
 import { band, tallest } from '../stage/surfaces.ts';
 import { PYTHON, withAvif, withPictures } from './python.mjs';
 
@@ -117,6 +118,18 @@ describe('the build checks what the worker wrote before anything names it', () =
     expect(again).toBe(a);
     expect(b).not.toBe(a);
     for (const [dir, src] of [['names-a', a], ['names-b', b]]) expect(path.basename(src).slice(0, 16)).toBe(sha(fs.readFileSync(path.join(tmp, dir, path.basename(src)))).slice(0, 16));
+  });
+  withAvif('a version 4 file publishes, her blink naming the same frames, and the gallery knows which release opens it', async () => {
+    const r = await fileRules();
+    expect(r.VERSION).toBe(4);
+    const four = { app: 'desktop-buddies', version: 4, buddy: { name: 'T', base: { src: JSON.parse(SAMPLE.toString('utf8')).buddy.base.src }, poses: { watch_cursor: { frames: [{ at: 1 }, { at: 1 }, { at: 0 }], blink: [2], anim: { src: 'data:image/avif;base64,' + AVIF_FIXTURE.toString('base64'), n: 2 } } } } };
+    const pose = publishBuddy(JSON.stringify(four), path.join(tmp, 'four'), '/x', r).buddy.poses.watch_cursor;
+    expect(pose.blink).toEqual([2]);
+    expect(pose.frames.map(f => f.at)).toEqual([1, 1, 0]);
+    const newer = { ...four, version: r.VERSION + 1 };
+    expect(() => publishBuddy(JSON.stringify(newer), path.join(tmp, 'newer'), '/x', r)).toThrow(/not a Desktop Buddies file this build knows/);
+    /* a version with no release of its own in gallery.mjs would read as one 1.0.1 opens */
+    expect(needs(r.VERSION)).not.toBe(needs(undefined));
   });
   withAvif('an animation carries no time it was written, so the same frames are the same bytes any second', async () => {
     const r = await fileRules();

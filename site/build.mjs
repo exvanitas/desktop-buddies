@@ -205,13 +205,13 @@ const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 /* The reader's own rules, from packages/buddy-file and packages/validate-buddy, so the app, the
    validator, the build and the stage hold a buddy to one set of caps: LIMIT (what the reader takes),
    CAPS (what the validator checks), avifHeader (the walk in front of every AVIF decoder), imageHeader
-   (the same for PNG, WebP, JPEG and GIF), validate. */
+   (the same for PNG, WebP, JPEG and GIF), validate, VERSION (the newest file version the app reads). */
 let rules = null;
 export function fileRules() {
   rules ||= (async () => {
     const { load } = await import(path.join(REPO, 'packages/validate-buddy/bin/bundle.mjs'));
     const [bf, vb] = await Promise.all([load(path.join(REPO, 'packages/buddy-file/src/index.ts')), load(path.join(REPO, 'packages/validate-buddy/src/index.ts'))]);
-    return { avifHeader: bf.avifHeader, imageHeader: bf.imageHeader, CAPS: bf.CAPS, LIMIT: bf.LIMIT, validate: vb.validate };
+    return { avifHeader: bf.avifHeader, imageHeader: bf.imageHeader, CAPS: bf.CAPS, LIMIT: bf.LIMIT, validate: vb.validate, VERSION: bf.VERSION };
   })();
   return rules;
 }
@@ -307,7 +307,8 @@ export function publishBuddy(text, dir, at, r, o = {}) {
   if (!r) throw new Error('publishBuddy needs the reader\'s rules: await fileRules()');
   if (text.length > r.CAPS.file) throw new Error(`a buddy file over ${r.CAPS.file} bytes`);
   const file = JSON.parse(text);
-  if (file?.app !== 'desktop-buddies' || ![1, 2, 3].includes(file.version) || !file.buddy) throw new Error('not a Desktop Buddies file this build knows');
+  /* the versions the app reads, by its reader's own VERSION, so a new one can't pass the validator and stop here */
+  if (file?.app !== 'desktop-buddies' || !Number.isInteger(file.version) || file.version < 1 || file.version > r.VERSION || !file.buddy) throw new Error('not a Desktop Buddies file this build knows');
   const { kit, ...b } = file.buddy;
 
   /* every distinct picture, checked, by its source */
