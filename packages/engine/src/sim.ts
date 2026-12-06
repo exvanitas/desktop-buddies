@@ -81,12 +81,15 @@ export function createSim(opt: SimOptions) {
 
   /* With no monitor at all, for a moment as they're unplugged and plugged in, there's nowhere to
      be: the world waits, as it was, for one to come back. Ticks do nothing; a buddy added
-     meanwhile arrives when one does, as the last sync had her, and then what she and the others
-     were asked to do or brought to meanwhile is done, in the order asked. */
+     meanwhile arrives when one does, as the last sync had her, and one brought somewhere is
+     brought there then. What she was asked to do meanwhile is dropped: it was asked of footing
+     the monitors that come back may not have (a window gone, a ceiling that isn't there). */
   const none = () => !terrain.screens().length;
   const coming = new Map<string, BuddyData>(), later: (() => void)[] = [];
   const once = (f: () => void) => { if (none()) later.push(f); else f(); };
-  function step(dt: number) { if (none()) return; world.tick++; pets.forEach(p => p.tick(dt)); pairs(); fxStep(dt); }
+  /* Every tick, before anything else, each buddy is checked to be somewhere she can be seen
+     (body.ts, kept). */
+  function step(dt: number) { if (none()) return; world.tick++; pets.forEach(p => { p.kept(dt); p.tick(dt); }); pairs(); fxStep(dt); }
   const pet = (id: string, f: (p: Pet) => void) => { const p = pets.get(id); if (p) f(p); };
 
   return {
@@ -97,6 +100,8 @@ export function createSim(opt: SimOptions) {
     setRects(rects: Rectangle[]) {
       terrain.set(rects); pets.forEach(p => p.fit());
       if (none()) return;
+      /* paused, nothing draws her again till it isn't: she's drawn where the monitors left her */
+      if (world.paused) pets.forEach(p => p.redraw());
       coming.forEach((d, id) => pets.set(id, createPet(world, d))); coming.clear();
       for (const f of later.splice(0)) f();
     },
@@ -118,8 +123,8 @@ export function createSim(opt: SimOptions) {
       state.pets.forEach(d => { if (pets.has(d.id)) pets.get(d.id)!.update(d); else if (none()) coming.set(d.id, d); else pets.set(d.id, createPet(world, d)); });
     },
     /* One buddy by her id, whatever it is. Everyone is its own call, so no id can mean everyone. */
-    act(id: string, a: string) { once(() => pets.get(id)?.act(a)); },
-    actAll(a: string) { once(() => pets.forEach(p => p.act(a))); },
+    act(id: string, a: string) { if (!none()) pets.get(id)?.act(a); },
+    actAll(a: string) { if (!none()) pets.forEach(p => p.act(a)); },
     /* A line in her bubble, marked as from the app that asked. */
     say(id: string, text: string, from: string) { pets.get(id)?.say(text, from); },
     /* to the screen under a point, dropping in near its top at its x */

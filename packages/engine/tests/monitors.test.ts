@@ -379,19 +379,46 @@ test('with no monitor, a buddy added arrives when one comes back, as the last sy
   }
 });
 
-test('with no monitor, what a buddy is asked to do waits for one to come back', () => {
+test('with no monitor, what a buddy is asked to do is dropped, then and when one comes back', () => {
   for (const gone of GONE) for (const all of [false, true]) {
     const w = world(TWO()), pet = w.add(BUDDY());
     assert.ok(w.until(() => pet.P.surf === 'floor' && pet.P.state !== 'land', 2000));
+    pet.go('sit'); pet.P.dur = 1e9; pet.P.chatT = 1e9; w.frame();
     w.sim.setRects(gone);
-    const was = pet.P.state;
     /* each needs her monitor's edges at once */
     for (const a of ['walk', 'climb', 'hop', 'drop', 'sprawl']) { if (all) w.sim.actAll(a); else w.sim.act(pet.id, a); }
-    assert.strictEqual(pet.P.state, was, 'nothing done with no monitor');
+    assert.strictEqual(pet.P.state, 'sit', 'nothing done with no monitor');
     w.sim.setRects(TWO());
-    assert.notStrictEqual(pet.P.state, was, 'done once one is back');
+    assert.strictEqual(pet.P.state, 'sit', 'nor once one is back');
     w.run(60);
     assert.ok(Number.isFinite(pet.P.x) && Number.isFinite(pet.P.y));
+  }
+});
+
+/* Astra's: what was asked with no monitor was done on footing from before it. A leap off the
+   window she stood on, after the window closed: its owner was gone. Hanging from a ceiling over a
+   monitor that came back below her feet: a jump the square root of a negative height. */
+test('asked to leap off her window or hang with no monitor, nothing breaks when the monitors come back otherwise', () => {
+  {
+    const w = world([...TWO(), windowRect('w', 400, 500, 600, 300, 1)]), pet = w.add(BUDDY());
+    w.run(2);
+    const top = w.terrain.surfaces().find(s => s.owner === 'w' && s.kind === 'floor')!;
+    pet.P.on = { surface: top, t: 300 }; const p = w.terrain.pointOn(top, 300); pet.P.x = p.x; pet.P.y = p.y; pet.P.vx = pet.P.vy = 0;
+    pet.go('walk'); w.frame();
+    w.sim.setRects([]);
+    w.sim.act(pet.id, 'leapOff');
+    w.sim.setRects(TWO());
+    w.run(120);
+    assert.ok(Number.isFinite(pet.P.x) && Number.isFinite(pet.P.y), `${pet.P.x}, ${pet.P.y}`);
+  }
+  {
+    const w = world(TWO()), pet = w.add(BUDDY());
+    assert.ok(w.until(() => pet.P.surf === 'floor' && pet.P.state !== 'land', 2000));
+    w.sim.setRects([]);
+    w.sim.act(pet.id, 'hang');
+    w.sim.setRects([screen('a', 0, 1000, 1600, 900), screen('b', 1600, 1000, 1600, 900)]);
+    w.run(120);
+    assert.ok(Number.isFinite(pet.P.x) && Number.isFinite(pet.P.y) && Number.isFinite(pet.P.vy), `${pet.P.x}, ${pet.P.y}, ${pet.P.vy}`);
   }
 });
 
@@ -433,14 +460,18 @@ test('whatever moves her, some overlay shows her: on a window dragged over a gap
   });
   /* the window dragged 8 px a tick, so she's carried, its top to each place in turn: her feet in
      the gap, past it, far below, far to each side; checked every tick */
-  let at = { x: 600, y: 500 };
+  let at = { x: 600, y: 500 }, left = -1;
   for (const [x, y] of [[600, 905], [600, 930], [600, 950], [600, 975], [600, 1100], [600, 2400], [-1200, 2400], [-1200, -800], [2600, -800]]) {
     while (at.x !== x || at.y !== y) {
       at = { x: at.x + Math.max(-8, Math.min(8, x! - at.x)), y: at.y + Math.max(-8, Math.min(8, y! - at.y)) };
       w.sim.setRects([...mons, win(at.x, at.y)]); w.frame();
-      if (pet.P.on?.surface.owner !== 'w') { out.push(`${at.x}, ${at.y}: not on the window`); break; }
-      if (!seen()) { out.push(`${at.x}, ${at.y}: shown on no overlay`); break; }
+      if (pet.P.on?.surface.owner !== 'w') { if (left < 0) left = w.sim.world.tick; continue; }
+      if (!seen()) out.push(`${at.x}, ${at.y}: shown on no overlay`);
     }
   }
   assert.deepStrictEqual(out, []);
+  /* Two seconds over no monitor's area (body.ts, kept), she's put back above the nearest */
+  assert.ok(left > 0, 'kept on the window all the way');
+  w.run(240);
+  assert.ok(pet.P.on && w.terrain.rectById(pet.P.on.surface.owner)!.kind === 'screen', `on ${pet.P.on?.surface.id}, at ${pet.P.x}, ${pet.P.y}`);
 });

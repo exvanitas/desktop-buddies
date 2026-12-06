@@ -9,6 +9,11 @@ import type { Voice } from './voice';
 import type { WorldState } from './world';
 
 const clamp = (n: number, a: number, b: number) => Math.min(b, Math.max(a, n));
+/* clamped between two edges, or midway between them where they cross: a buddy wider than the
+   room she's kept in is kept in its middle, overhanging both sides */
+const within = (n: number, a: number, b: number) => a > b ? (a + b) / 2 : clamp(n, a, b);
+/* frames, at 60 Hz, a buddy can be over no monitor before she's put back on one (kept) */
+const LOST = 120;
 /* A throw this hard (px per frame, up or down) breaks through one floor or ceiling, where a stacked monitor is beyond it. */
 const BREAK_VY = 26;
 export const breaks = (vy: number, k: number) => Math.abs(vy) > BREAK_VY * k;
@@ -199,12 +204,29 @@ export function createBody(world: WorldState, me: Character, P: PetState, { betw
   function fall() { leaving(here()); P.on = null; P.vx = 0; P.vy = 0; P.thrown = P.catches = false; P.hard = false; emit('lost'); }
   /* Nothing below and nowhere to land: back above the nearest screen, and let it fall. */
   function recover() {
+    if (!Number.isFinite(P.x) || !Number.isFinite(P.y)) { const r = terrain.primary().rect; P.x = r.x + r.w / 2; P.y = r.y; }
     const home = terrain.nearest(P), r = home.rect;
     P.home = home.id; P.k = home.scale; P.on = null;
-    P.x = clamp(P.x, r.x + bw(), r.x + r.w - bw()); P.y = r.y - bh(); P.placed++;
+    P.x = within(P.x, r.x + bw(), r.x + r.w - bw()); P.y = r.y - bh(); P.placed++;
     P.vx = 0; P.vy = 0; P.thrown = P.catches = false; P.hard = false; P.aim = null; P.next = null; P.pierce = false; P.bound = { id: home.id, up: false };
     P.ease = { n: 0 };
     emit('lost');
+  }
+  /* Never lost for good, checked every tick at the sim's edge (sim.ts): a place that isn't a
+     number, or her body over no monitor's area for LOST frames on end, and she's back above the
+     nearest. Two seconds is longer than any honest trip off them: an arrival or a bring drops in
+     from at most 200 px and her height above a monitor, under 50 frames at any size and scale,
+     a screen's ceiling stops a throw going up, and a window dragged past a step took her off them
+     for at most 49 frames in the corner sweep. Held, she's where the cursor is. */
+  let away = 0;
+  function kept(dt: number) {
+    if (P.state === 'held' || !terrain.screens().length) { away = 0; return; }
+    if (![P.x, P.y, P.vx, P.vy].every(Number.isFinite)) { away = 0; return recover(); }
+    /* her body round the point she stands at, whichever way she's turned */
+    const d = Math.max(bw(), bh());
+    const over = terrain.screens().some(({ rect: r }) => P.x + d > r.x && P.x - d < r.x + r.w && P.y + d > r.y && P.y - d < r.y + r.h);
+    away = over ? 0 : away + dt;
+    if (away >= LOST) { away = 0; recover(); }
   }
   /* A carried buddy keeps its grip only so far. These are per 40 ms tick, in px. */
   const GRIP = { side: 80, down: 20, up: 80, wall: 80 };
@@ -233,7 +255,7 @@ export function createBody(world: WorldState, me: Character, P: PetState, { betw
   }
 
   /* Where a screen's walls and ceiling leave a body that went past them. */
-  const inside = (r: Bounds, m: number, h: number, p: Point = P) => ({ x: clamp(p.x, r.x + m, r.x + r.w - m), y: Math.max(p.y, r.y + h) });
+  const inside = (r: Bounds, m: number, h: number, p: Point = P) => ({ x: within(p.x, r.x + m, r.x + r.w - m), y: Math.max(p.y, r.y + h) });
   /* On the way to a screen until inside it, or until a rise runs out of height: whether that's over,
      and her home for the step. */
   function bound(from: Point) {
@@ -359,7 +381,7 @@ export function createBody(world: WorldState, me: Character, P: PetState, { betw
     leapOff() { const s = here(); if (s && s.kind === 'floor' && onWindow(s)) leapOff(); },
     jump() { jump(-between(10, 14) * P.k, P.dir * between(1, 3) * P.k); },
     /* a leap, not a throw: it shows Jump and Fall, and catches what it meets as a throw does */
-    ceilGo() { P.dir = random() < .5 ? -1 : 1; const c = terrain.ceilingAbove(P), top = c ? c.at : zone().y; jump(-Math.sqrt(2 * GRAV * P.k * (P.y - top)) * 1.08, P.dir * between(.5, 1.5) * P.k); P.catches = true; },
+    ceilGo() { P.dir = random() < .5 ? -1 : 1; const c = terrain.ceilingAbove(P), top = c ? c.at : zone().y; jump(-Math.sqrt(2 * GRAV * P.k * Math.max(0, P.y - top)) * 1.08, P.dir * between(.5, 1.5) * P.k); P.catches = true; },
     drop() {
       if (P.surf === 'floor') { const r = zone(); P.on = null; P.bound = { id: P.home, up: false }; P.y = r.y - bh() * .2; P.x = clamp(P.x, r.x + bw(), r.x + r.w - bw()); P.placed++; P.vx = 0; P.vy = 0; P.thrown = P.catches = P.hard = false; emit('airborne'); }
       else if (P.surf !== 'air') dropDown();
@@ -372,7 +394,7 @@ export function createBody(world: WorldState, me: Character, P: PetState, { betw
   function bring(at: Point) {
     const home = terrain.home(at), r = home.rect;
     P.home = home.id; P.k = home.scale; P.on = null; P.bound = { id: home.id, up: false };
-    P.x = clamp(at.x, r.x + bw(), r.x + r.w - bw()); P.y = r.y - bh() * .2; P.placed++;
+    P.x = within(at.x, r.x + bw(), r.x + r.w - bw()); P.y = r.y - bh() * .2; P.placed++;
     P.vx = 0; P.vy = 0; P.thrown = P.catches = false; P.hard = false; P.aim = null; P.next = null; P.pierce = false;
     P.ease = { n: 0 };
     emit('airborne');
@@ -384,7 +406,7 @@ export function createBody(world: WorldState, me: Character, P: PetState, { betw
   }
 
   return {
-    moves, arrive, bring, place, footing, fit, fly, drawnAt, hops, walks, free, hopFor, setOff,
+    moves, arrive, bring, place, footing, fit, kept, fly, drawnAt, hops, walks, free, hopFor, setOff,
     bw, bh, wallExt, here, onSurface, settle, blocked, len, linkAt, cross, round, zone, floorY, stretch, move, jump,
     stackedBelow: floorBelowMe, stackedAbove: roofOverMe
   };

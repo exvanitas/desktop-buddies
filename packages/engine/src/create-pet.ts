@@ -63,10 +63,12 @@ export function createPet(world: WorldState, data: BuddyData) {
 
   runner.go('air');
   return {
-    id: data.id, P, update, tick, act: runner.act, say: voice.say, go: runner.go, fit: body.fit, frame: look.frame, line: voice.line, here: body.here,
+    id: data.id, P, update, tick, act: runner.act, say: voice.say, go: runner.go, fit: body.fit, kept: body.kept, frame: look.frame, line: voice.line, here: body.here,
     pressed: hands.pressed, moved: hands.moved, released: hands.released, entered: hands.entered, left: hands.left,
     bw: body.bw, calm: runner.calm, center: look.center,
     faceTo(x: number) { P.dir = x < P.x ? -1 : 1; },
+    /* drawn again where she is, with no time passing: a paused world's monitors moved */
+    redraw() { look.render(runner.pose(), runner.anim(), runner.once(), 0, runner.entry(), runner.end()); },
     /* Drawn where she lands at once, so a paused world shows her there too. */
     bring(at: { x: number; y: number }) { hands.drop(); body.bring(at); look.render(runner.pose(), runner.anim(), runner.once(), 0, runner.entry(), runner.end()); },
     /* Wave says its own hello, so bye comes after. A host removes the pet GOODBYE_MS later. */

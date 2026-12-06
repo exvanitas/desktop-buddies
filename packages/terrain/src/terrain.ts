@@ -17,8 +17,8 @@ export interface Bounds { x: number; y: number; w: number; h: number }
 /* `cut` names a window's edges that aren't really edges, such as where it was cut off at a monitor.
    They give no surface. */
 /* `view`: a screen's overlay window, where it draws, when that isn't `rect` (the work area): it can
-   reach over a taskbar. */
-export interface Rectangle { id: string; kind: 'screen' | 'window'; rect: Bounds; z: number; terrain: boolean; scale: number; cut?: ('top' | 'bottom' | 'left' | 'right')[]; view?: Bounds }
+   reach over a taskbar. null: its overlay isn't open yet, so it draws nothing. */
+export interface Rectangle { id: string; kind: 'screen' | 'window'; rect: Bounds; z: number; terrain: boolean; scale: number; cut?: ('top' | 'bottom' | 'left' | 'right')[]; view?: Bounds | null }
 export type SurfaceKind = 'floor' | 'wall' | 'ceil';
 export interface Surface { id: string; owner: string; kind: SurfaceKind; normal: Point; from: number; to: number; at: number; next: string | null; prev: string | null }
 /* the body around a point at the feet. With `k`, the scale it is that size at, a check of where she

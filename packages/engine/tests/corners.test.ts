@@ -671,3 +671,17 @@ test('a window moved mid-turn is looked at again: the rest of the way goes less 
   for (let i = 1; i < seq.length; i++) step = Math.max(step, Math.hypot(seq[i]!.c.x - seq[i - 1]!.c.x - (i <= 5 ? 20 : 0), seq[i]!.c.y - seq[i - 1]!.c.y));
   assert.ok(step < 1.3 * 33, `moved ${step.toFixed(1)} px in a tick, relative to the window`);
 });
+
+/* Astra's: the sweep's window moved on a schedule from the first tick a turn was drawn eased, so
+   where 7c2e3c7 drew her round a corner at once it never moved, and was compared still. It moves
+   from the tick she's onto the side she's going round to, however she's drawn there. */
+test('a dragged window moves on the same ticks whether she\'s drawn going round or put there at once', () => {
+  const c: Corner = { way: 'top-side', side: 'right', size: 120, shape: 'tall', art: 'main', gap: 600, above: 600, below: 600 };
+  const move = { by: { x: 2, y: 0 }, after: 3, ticks: 10 };
+  const first = (r: Run) => r.frames.findIndex(f => f.dx || f.dy) - r.at;
+  const eased = run(c, { easing: seen, move }), atOnce = run(c, { move });
+  assert.ok(eased.went && atOnce.went);
+  assert.strictEqual(eased.carried, move.ticks);
+  assert.strictEqual(atOnce.carried, move.ticks);
+  assert.strictEqual(first(atOnce), first(eased));
+});

@@ -133,20 +133,21 @@ export function run(c: Corner, o: { w?: (rects: Rectangle[]) => TestWorld; easin
   /* Each overlay draws her from the frame it's given, at its own scale: every overlay draws her the
      same size in its own pixels, so on a 150% monitor her box is half as big again. Measured as the
      overlay of the monitor under her middle draws her; seen where some overlay shows enough of her
-     on its own monitor, by its own drawing. */
+     on its own monitor, by its own drawing of the frame's own art, and doesn't cull her (each
+     viewport is given its size, as the host gives it). */
   const drawnBy = (m: Rect & { scale?: number }) => {
-    const k = m.scale ?? 1, f = pet.frame({ x: m.x, y: m.y, scale: k }), o = outline(f, bbs.get(f.src!)!);
-    return { pts: o.pts.map(p => ({ x: m.x + p.x * k, y: m.y + p.y * k })), rot: o.rot, k };
+    const k = m.scale ?? 1, f = pet.frame({ x: m.x, y: m.y, scale: k, w: m.w / k, h: m.h / k }), o = outline(f, bbs.get(f.src!)!);
+    return { pts: o.pts.map(p => ({ x: m.x + p.x * k, y: m.y + p.y * k })), rot: o.rot, k, off: f.off };
   };
   const look = () => {
     const all = mons.map(drawnBy), one = outline(pet.frame({ x: 0, y: 0, scale: 1 }), bbs.get(pet.frame({ x: 0, y: 0, scale: 1 }).src!)!);
     const mx = one.pts.reduce((a, p) => a + p.x, 0) / 4, my = one.pts.reduce((a, p) => a + p.y, 0) / 4;
     const i = mons.reduce((a, b, j) => (gap(b, mx, my) < gap(mons[a]!, mx, my) ? j : a), 0), d = all[i]!;
-    return { pts: d.pts, rot: d.rot, k: d.k, win: depthInto(d.pts, wr), off: outOfAll(d.pts, mons), shown: all.some((a, j) => shows(a.pts, mons[j]!, SHOWS * a.k)), surf: pet.P.surf as string };
+    return { pts: d.pts, rot: d.rot, k: d.k, win: depthInto(d.pts, wr), off: outOfAll(d.pts, mons), shown: all.some((a, j) => !a.off && shows(a.pts, mons[j]!, SHOWS * a.k)), surf: pet.P.surf as string };
   };
   const frames: Seen[] = [];
   let at = -1;
-  let done = -1, tip = false, began = -1, carried = 0, ease: object | null = null, eased = 0, want = 0;
+  let done = -1, tip = false, carried = 0, ease: object | null = null, eased = 0, want = 0;
   /* the move each tick going round was drawn by, how many ticks each drew, and how long each was to take */
   const drew = new Map<object, { n: number; due: number }>();
   for (let i = 0; i < 2000 && (at < 0 || (o.easing ? done < 0 || i < done + 45 : i < at + Math.max(30, Math.ceil(.15 * S) + 20) + 15)); i++) {
@@ -154,7 +155,9 @@ export function run(c: Corner, o: { w?: (rects: Rectangle[]) => TestWorld; easin
     /* toward the corner till she's round it, so a turn back at the end doesn't keep her off it */
     if (at < 0 && (pet.P.state === 'climb' || pet.P.state === 'crawl')) pet.P.dir = dir;
     let dx = 0, dy = 0;
-    if (o.move && began >= 0 && i - began > o.move.after && i - began <= o.move.after + o.move.ticks) {
+    /* The window moves on a schedule from the tick she's onto the side she's going round to, which
+       is where she is, not how she's drawn: a turn drawn at once moves the window as one eased. */
+    if (o.move && at >= 0 && i - at > o.move.after && i - at <= o.move.after + o.move.ticks) {
       ({ x: dx, y: dy } = o.move.by); wr.x += dx; wr.y += dy; if (dx || dy) carried++;
       rects = rects.map(r => r.kind === 'window' ? { ...r, rect: { ...wr } } : r); w.sim.setRects(rects);
     }
@@ -162,7 +165,6 @@ export function run(c: Corner, o: { w?: (rects: Rectangle[]) => TestWorld; easin
     w.frame();
     const now = look(), e = o.easing?.corner ? o.easing.ease ?? null : null;
     frames.push({ frame: i, ...now, dx, dy, ends: o.easing?.ends ?? null, ease: e });
-    if (began < 0 && o.easing?.corner) began = i;
     if (e) { const d = drew.get(e) ?? { n: 0, due: o.easing!.due ?? 0 }; d.n++; drew.set(e, d); ease = e; }
     if (at < 0 && now.surf === to) at = frames.length - 1;
     /* A turn is drawn to its end when the move it ended with drew a tick for every tick of its

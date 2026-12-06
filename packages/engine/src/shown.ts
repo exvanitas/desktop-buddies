@@ -88,6 +88,15 @@ export function drawnOn(at: Pt, m: Pt, rot: number, z: { w: number; h: number },
   return boxAt({ x: at.x + (m.x - at.x) * f, y: at.y + (m.y - at.y) * f }, rot, { w: z.w * f, h: z.h * f });
 }
 
+/* A frame as drawn: placed at `at`, the middle m of that frame's own art, turned rot, its art's
+   size z at her scale k. */
+export interface Art { at: Pt; m: Pt; rot: number; z: { w: number; h: number }; k: number }
+/* What overlay o draws of a frame: its art's box at o's scale (artOn), drawn only where it shares
+   some area with o's window (drawnBy); everything else is culled (look.ts, frame). The one measure
+   of what's drawn: the cull and keptShown both use it. */
+export const artOn = (o: Overlay, a: Art): Pt[] => drawnOn(a.at, a.m, a.rot, a.z, a.k, o.scale);
+export const drawnBy = (o: Overlay, a: Art): boolean => o.rect.w > 0 && o.rect.h > 0 && overlaps(artOn(o, a), o.rect);
+
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 /* a segment ab and a rectangle meet (touching counts) */
 function meets(a: Pt, b: Pt, r: Rect) {
@@ -146,14 +155,18 @@ export function asOne(os: Overlay[]): boolean {
 
 /* The one place she's kept seen, after everything else: the shortest move of her drawing, placed at
    `at` with her middle m, turned rot, her size z at her scale k, so at least SHOWS CSS px of it
-   along each of her sides shows on one overlay, the nearest; none when it does already. It moves
+   along each of her sides shows on one overlay, the nearest; none when it does already. Shown
+   that much, she shares area with its window, so that overlay draws her (drawnBy). It moves
    the point she's placed at, so every overlay's drawing moves by as much. Half a CSS px more, so
    the drawing shows that much however a frame's numbers are rounded (look.ts, frame). */
 export function keptShown(at: Pt, m: Pt, rot: number, z: { w: number; h: number }, k: number, overlays: Overlay[]): Pt {
   let best: Pt | null = null, d = Infinity, s = 1;
   for (const o of overlays) {
     if (!(o.rect.w > 0 && o.rect.h > 0 && o.scale > 0)) continue;
-    const t = toShow(drawnOn(at, m, rot, z, k, o.scale), o.rect, SHOWS * o.scale);
+    const pts = artOn(o, { at, m, rot, z, k }), r = o.rect;
+    /* all of her drawn inside it shows all of her: nothing to work out, as on most ticks */
+    if (pts.every(p => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h)) return { x: 0, y: 0 };
+    const t = toShow(pts, r, SHOWS * o.scale);
     if (!t) continue;
     const l = Math.hypot(t.x, t.y);
     if (l <= 1e-9) return { x: 0, y: 0 };

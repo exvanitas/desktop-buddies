@@ -415,7 +415,8 @@ test('overlays are told when the world goes still and when it runs again, and on
 
 test('still, Show names off is drawn at once, without a tick', () => {
   const d = desk(); d.tick(200);
-  const frames = () => [d.top, d.low].flatMap(p => p.out.filter(m => m.k === 'frame'));
+  /* the overlay she's on: the other one doesn't draw her, nor her name */
+  const frames = () => d.top.out.filter(m => m.k === 'frame');
   const tagHidden = () => (frames().pop()! as unknown as { frame: Frame }).frame.pets[0]!.tag.hidden;
   assert.strictEqual(tagHidden(), false);
   d.send(d.hub, { k: 'pause', on: true });
@@ -552,6 +553,22 @@ test('an overlay that joins before the world starts gets its place when it does'
   assert.deepStrictEqual(p.out, []);
   host.message(hub, { k: 'start', all: AREAS, pets: [] });
   assert.deepStrictEqual((p.out as { area?: Area }[])[0]!.area, AREAS[0]);
+});
+
+/* Astra's: before an overlay joins, it draws nothing, so the world doesn't count on it to show her;
+   once it has, it does, and once it closes, it doesn't again. */
+test('the world counts a monitor\'s overlay as drawing only while it\'s open', () => {
+  const d = desk(), views = () => d.host.sim!.world.terrain.screens().map(s => s.view === null ? 'shut' : 'open');
+  assert.deepStrictEqual(views(), ['open', 'open']);
+  d.send(d.hub, { k: 'leave', i: AREAS[1]!.i, n: 1 });
+  assert.deepStrictEqual(views(), ['open', 'shut']);
+  const back: FakePort = { out: [], postMessage(m) { this.out.push(JSON.parse(JSON.stringify(m))); } };
+  d.host.connect(back);
+  d.send(back, { k: 'join', me: AREAS[1]!, n: 2 });
+  assert.deepStrictEqual(views(), ['open', 'open']);
+  const late = createHost({ random: mulberry32(5), now: () => 0, note() {}, after: () => 0, cancel() {}, every() {} }), hub: FakePort = { out: [], postMessage() {} };
+  late.connect(hub); late.message(hub, { k: 'start', all: AREAS, pets: [] });
+  assert.deepStrictEqual(late.sim!.world.terrain.screens().map(s => s.view === null ? 'shut' : 'open'), ['shut', 'shut']);
 });
 
 test('nothing is lost when an overlay joins before the hub has started the world', () => {
@@ -779,9 +796,11 @@ test('brought while paused, every overlay is shown where she landed', () => {
   d.send(d.top, { k: 'cursor', x: 1500, y: 300, down: false });
   d.send(d.hub, { k: 'bring', id: 'b0' });
   d.tick(2);
+  /* brought, she drops in from just above the monitor, so till the world goes on its overlay
+     places her there but draws none of her (none of her is in its window) */
   const seen = lastFrame(d.top).pets[0]!;
-  assert.strictEqual(seen.off, false, 'on the monitor she was brought to');
-  assert.strictEqual(seen.box.l + seen.box.ox, 1500);
+  assert.strictEqual(seen.box.l + seen.box.ox, 1500, 'placed on the monitor she was brought to');
+  assert.ok(seen.box.t + seen.box.size <= 0);
   assert.strictEqual(lastFrame(d.low).pets[0]!.off, true, 'and gone from the one she left');
   const P = JSON.stringify([pet.P.x, pet.P.y]);
   d.tick(30);
