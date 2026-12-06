@@ -57,7 +57,7 @@ describe('the records', () => {
     expect(fileName('../..')).toBe('buddy.buddy');
     expect(mb(4749851)).toBe('4.7 MB');
     expect(mb(204)).toBe('1 KB');
-    expect([needs(2), needs(3)]).toEqual(['1.0.0', '1.0.1']);
+    expect([needs(2), needs(3), needs(4)]).toEqual(['1.0.0', '1.0.1', '1.1.0']);
   });
 });
 

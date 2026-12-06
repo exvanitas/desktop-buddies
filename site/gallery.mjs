@@ -115,7 +115,8 @@ ${SHARE()}
   };
 }
 
-const NEEDS = { 2: '1.0.0', 3: '1.0.1' };
+/* The first release that opens each file version: 4 has pose hints (a blink, a seat line). */
+const NEEDS = { 2: '1.0.0', 3: '1.0.1', 4: '1.1.0' };
 export const needs = version => NEEDS[version] || '1.0.1';
 
 export function buddyPage(b, report, takedown = TAKEDOWN) {
