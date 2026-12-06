@@ -37,7 +37,7 @@ export interface ViewIO {
   onScale(f: () => void): void;
 }
 
-const WAITING: HubState = { ready: false, buddies: [], hidden: false, paused: false, autostart: false, packaged: false, files: false, walk: true, exclude: [], apps: [], names: true, talk: true, maker: false, failures: [], api: { on: false, apps: [], asking: [] }, replacing: [], look: null };
+const WAITING: HubState = { ready: false, buddies: [], hidden: false, paused: false, autostart: false, packaged: false, files: false, walk: true, exclude: [], apps: [], names: true, talk: true, maker: false, failures: [], api: { on: false, apps: [], asking: [], bindings: [], binds: [] }, replacing: [], look: null };
 /* How long a note says what just happened. */
 export const NOTE_MS = 5000;
 
@@ -130,8 +130,11 @@ export function mountView(root: HTMLElement, client: ManagerClient, io: ViewIO) 
   const files = createFilesSetting(on => act(() => client.setFiles(on)));
   const credits = creditsLine(APP_VERSION, io.openLink);
   const nameTalk = createLookSetting({ names: on => act(() => client.setNames(on)), talk: on => act(() => client.setTalk(on)) });
-  const apiSetting = createApiSetting({ setOn: on => act(() => client.setApi(on)), forget: app => act(() => client.forgetApp(app)) });
-  const asking = createAsking({ answer: (app, allow) => act(() => client.answerApp(app, allow)) });
+  const apiSetting = createApiSetting({
+    setOn: on => act(() => client.setApi(on)), forget: app => act(() => client.forgetApp(app)),
+    scope: (app, scope, on) => act(() => client.setScope(app, scope, on)), unbind: buddy => act(() => client.unbind(buddy)), badge: (buddy, on) => act(() => client.setBadge(buddy, on))
+  });
+  const asking = createAsking({ answer: (app, allow) => act(() => client.answerApp(app, allow)), bind: (ask, buddy) => act(() => client.answerBind(ask, buddy)) });
   /* After Replace, a note says she was. After Keep both, the new one is brought into view. A
      failure lands in the misprints, and a disk that wouldn't take it asks again. */
   const replacing = createReplacing({
@@ -210,9 +213,10 @@ export function mountView(root: HTMLElement, client: ManagerClient, io: ViewIO) 
     walk.update(state);
     nameTalk.update({ names: state.names, talk: state.talk, ready });
     files.update({ files: state.files === true, packaged: state.packaged === true, ready });
-    asking.update({ ...state.api, ready });
+    const named = buddies.map(b => ({ id: b.id, name: b.name }));
+    asking.update({ ...state.api, ready, buddies: named });
     replacing.update(state.replacing ?? []);
-    apiSetting.update({ ...state.api, ready });
+    apiSetting.update({ ...state.api, ready, buddies: named });
     popover.place();
     win.dataset.ready = String(ready);
   }

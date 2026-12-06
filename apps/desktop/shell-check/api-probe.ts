@@ -84,7 +84,8 @@ async function overlay() {
     tags: (seen, of) => { void say(`TAGS ${seen} ${of}`); },
     up: (from, line, at) => { void say(lineUp(from, line, at)); },
     gone: (from, line, at) => { void say(lineGone(from, line, at)); },
-    poseOf: name => { refresh(); return poses.get(name) ?? (name ? 'unknown' : 'none'); }
+    poseOf: name => { refresh(); return poses.get(name) ?? (name ? 'unknown' : 'none'); },
+    shown: pose => { void say(`SHOWN ${ascii(pose)}`); }
   });
   /* What changes outside the overlay's elements, or an animation ending, is seen at the next look. */
   setInterval(w.recheck, 1000);

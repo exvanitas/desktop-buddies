@@ -131,6 +131,10 @@ export const gone = (id: string): Problem => ({
 export const tooMany = (name: string, most: number): Problem => ({
   kind: 'other', file: name, title: `No more copies of ${name}`, why: `${most} is the most at once.`, fix: 'Dismiss a copy first.'
 });
+/* A change to settings the disk didn't take: it isn't shown done, and the next write tries again. */
+export const settingsNotSaved = (): Problem => ({
+  kind: 'other', file: 'Desktop Buddies', title: "That change isn't saved yet", why: "Your settings couldn't be written to disk.", fix: 'It keeps trying. Check your disk has room.'
+});
 export const notReady = (): Problem => ({
   kind: 'other', file: 'Desktop Buddies', title: 'Still getting ready', why: 'Try again in a moment.', fix: ''
 });

@@ -870,7 +870,7 @@ test('a window can open while the old one\'s command is still running, and both 
 
 test('a hub that never answers: the command gives up with a failure a person can read', async () => {
   const bus = createBus<Said>(), hub = bus.wire(), clocks: { ms: number; f: () => void }[] = [];
-  hub.listen(m => { if (m.k === 'hello') hub.post({ k: 'state', state: { ready: true, buddies: [], hidden: false, paused: false, autostart: false, packaged: false, files: false, walk: true, exclude: [], apps: [], names: true, talk: true, maker: false, failures: [], api: { on: false, apps: [], asking: [] }, replacing: [], look: null } }); });
+  hub.listen(m => { if (m.k === 'hello') hub.post({ k: 'state', state: { ready: true, buddies: [], hidden: false, paused: false, autostart: false, packaged: false, files: false, walk: true, exclude: [], apps: [], names: true, talk: true, maker: false, failures: [], api: { on: false, apps: [], asking: [], bindings: [], binds: [] }, replacing: [], look: null } }); });
   const c = createManagerClient({ wire: bus.wire(), session: 'w', after: (ms, f) => { const x = { ms, f }; clocks.push(x); return () => {}; }, shimeji: async () => null, closeWindow: async () => {} });
   await tick(); await tick();
   const going = c.setPaused(true);
@@ -977,19 +977,28 @@ test('a command while the library is recovering doesn\'t forget who was out but 
   assert.deepStrictEqual(r.worldIds(), ['c2']);
 });
 
+/* Local API round 3, rule 2: nothing is written to settings before start-up is complete, so the
+   dismiss waits for the recovery, and then for a save that works. */
 test('a dismiss during a failing save isn\'t undone when the library finishes recovering', async () => {
   const r = await setup({}, waitingCopy), { client, s } = await r.open();
-  r.exe.failNext('data_write', 'disk busy');
   await client.dismiss('c1');
+  assert.strictEqual(settings(r.exe).out.includes('c1'), true, 'not written before the recovery');
+  r.exe.failNext('data_write', 'disk busy', ((b: Uint8Array) => text(b).includes('"out"')) as never);
+  await r.retry();
+  assert.strictEqual(settings(r.exe).out.includes('c1'), true, 'that write failed');
   await r.retry();
   assert.strictEqual(row(s(), 'c1').status, 'home');
   assert.strictEqual(settings(r.exe).out.includes('c1'), false);
 });
 
-test('an import while the library is recovering doesn\'t disturb what it\'s putting back', async () => {
+/* Local API round 3, rule 2: an import waits for start-up to be complete. */
+test('an import while the library is recovering waits for it, and doesn\'t disturb what it\'s putting back', async () => {
   const r = await setup({}, waitingCopy), { client, s } = await r.open();
-  assert.ok((await client.importFiles([buddyFile('c3')]))[0]!.ok);
+  const imported = client.importFiles([buddyFile('c3')]);
+  await r.done();
+  assert.ok(!r.exe.files.has('library/c3/buddy.json'), 'not before the recovery');
   await r.retry();
+  assert.ok((await imported)[0]!.ok);
   assert.deepStrictEqual(s().buddies.map(b => b.id).sort(), ['c1', 'c2', 'c3']);
   assert.ok(![...r.exe.files.keys()].some(k => k.includes('.outgoing')));
 });
@@ -1070,8 +1079,9 @@ test('a double-clicked file that can\'t be read back shows the Manager, and come
 test('a recovery that finishes while one still waits to be read doesn\'t forget it was called', async () => {
   const r = await setup({}, waitingCopy), { client, s } = await r.open();
   const stop = r.exe.failUntil('data_read', 'busy', manifestIn('library/c3'));
-  await client.importFiles([buddyFile('c3')], { call: true });
+  const imported = client.importFiles([buddyFile('c3')], { call: true });
   await r.retry();
+  await imported;
   assert.strictEqual(s().ready, true);
   stop();
   await r.retry();
@@ -1234,17 +1244,17 @@ test('settings read but the library can\'t be listed: the step isn\'t done, and 
   const { client, s } = await r.open();
   stop();
   const before = writes(r.exe);
-  const [a] = await client.importFiles([buddyFile('c3')], { call: true });
-  assert.ok(a!.ok, 'it comes in');
-  assert.strictEqual(row(s(), 'c3').status, 'home', 'but nobody comes out yet');
-  assert.ok(!(await client.call('c3')).ok);
+  /* Local API round 3, rule 2: an import waits for start-up to be complete */
+  const imported = client.importFiles([buddyFile('c3')], { call: true });
+  await r.done();
+  assert.strictEqual(writes(r.exe), before, 'nothing written, the import included');
   assert.deepStrictEqual(settings(r.exe).out, ['c2', 'c2'], 'the file is safe');
-  assert.ok(writes(r.exe) > before, 'the import itself did write');
   await r.retry();
+  const [a] = await imported;
+  assert.ok(a!.ok, 'then it comes in');
   assert.strictEqual(row(s(), 'c2').copies, 2, 'and the roster is restored whole');
-  assert.deepStrictEqual(settings(r.exe).out, ['c2', 'c2']);
-  assert.ok((await client.call('c3')).ok);
-  assert.deepStrictEqual(settings(r.exe).out.slice().sort(), ['c2', 'c2', 'c3']);
+  await r.done();
+  assert.deepStrictEqual(settings(r.exe).out.slice().sort(), ['c2', 'c2', 'c3'], 'and called, as asked');
 });
 
 test('no settings write of any kind happens before the step finishes', async () => {
@@ -1272,15 +1282,19 @@ test('a tray item for a buddy does nothing until then, and puts the menu right',
   assert.strictEqual(row(s(), 'c1').status, 'home');
 });
 
-test('a double-clicked file before then comes in without being called', async () => {
+/* Local API round 3, rule 2: a file opened before settings are read waits for them, so its import can
+   drop a binding saved to her id (api2-hub.test.ts has that case). */
+test('a double-clicked file before then waits for settings, then comes in without being called', async () => {
   const r = await setup({}, async e => { await twoOut(e); e.failNext('data_read', 'sharing violation', settingsFile); });
   r.exe.emit('open-file', { name: 'c3.buddy', content: write(small('c3')) }); await r.done();
-  assert.ok(r.exe.files.has('library/c3/buddy.json'));
+  assert.ok(!r.exe.files.has('library/c3/buddy.json'), 'not before settings are read');
   assert.deepStrictEqual(settings(r.exe).out, ['c2', 'c2']);
-  await r.retry();
+  await r.retry(); await r.done();
+  assert.ok(r.exe.files.has('library/c3/buddy.json'));
   const { s } = await r.open();
   assert.strictEqual(row(s(), 'c3').status, 'home');
   assert.strictEqual(row(s(), 'c2').copies, 2);
+  assert.deepStrictEqual(settings(r.exe).out, ['c2', 'c2']);
 });
 
 test('hide, pause and export don\'t touch who\'s out, so they work meanwhile', async () => {

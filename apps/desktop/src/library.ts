@@ -39,13 +39,21 @@ export function createLibrary(shell: Shell, note: (line: string) => void, now: (
     return { id, name: b.name || 'Buddy', buddy: located(b, name => `${ROOT}/${id}/${name}`) };
   }
 
+  /* Each folder a listing couldn't read, with why, so a broken one is logged once, and again only
+     when why changes, however often the library is listed. */
+  const broken = new Map<string, string>();
   /* One bad folder doesn't lose the rest. `skipped` hears each one that couldn't be read. */
   async function list(skipped: (id: string) => void = () => {}): Promise<Shelved[]> {
     const out: Shelved[] = [];
     for (const e of await entries()) {
       if (!e.dir || e.name.startsWith('.')) continue;
-      try { out.push(await get(e.name)); }
-      catch (err) { note(`library: skipped ${e.name}: ${errorKind(err)}`); skipped(e.name); }
+      try { out.push(await get(e.name)); broken.delete(e.name); }
+      catch (err) {
+        const why = errorKind(err);
+        if (broken.get(e.name) !== why) note(`library: skipped ${e.name}: ${why}`);
+        broken.set(e.name, why);
+        skipped(e.name);
+      }
     }
     return out;
   }

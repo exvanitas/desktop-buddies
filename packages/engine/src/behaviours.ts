@@ -81,7 +81,11 @@ export const BOOK: Book = {
       }
     },
     land: { on: ['floor'], main: { pose: 'land', hold: 'land', alt: { big: 'landBig' }, anim: 'squash' }, then: 'queued' },
-    held: { on: ['air'], main: { pose: 'drag', motion: 'held', say: 'held', odds: .5, anim: 'swing' } }
+    held: { on: ['air'], main: { pose: 'drag', motion: 'held', say: 'held', odds: .5, anim: 'swing' } },
+
+    /* Held in a pose by another app, for as long as its lease lasts: the motion shows the pose. It never
+       ends by itself; the app's release, or the person, ends it. */
+    posed: { on: ['floor'], main: { pose: 'stand', motion: 'posed' } }
   },
   picks: {
     floor: [

@@ -174,9 +174,11 @@ test('a look the file has is the look as soon as who\'s out is restored, and a c
   const s = await run(exe, { pageTheme: () => null });
   assert.deepStrictEqual(s.state().look, { palette: 'warm', mode: 'system' }, 'restored though the recovery waits');
   assert.ok((await s.client.setWalk(false)).ok);
-  assert.deepStrictEqual(s.settings(), { out: [], walk: false, look: { palette: 'warm', mode: 'system' } });
+  /* Local API round 3, rule 2: written once start-up is complete, not before */
+  assert.deepStrictEqual(s.settings(), { out: [], look: { palette: 'warm', mode: 'system' } });
   stuck = false;
   await s.retry();
+  assert.deepStrictEqual(s.settings(), { out: [], walk: false, look: { palette: 'warm', mode: 'system' } });
   assert.deepStrictEqual(s.state().look, { palette: 'warm', mode: 'system' });
 });
 
@@ -234,7 +236,7 @@ test('an empty settings.json, as a cut-off write can leave, is damaged: kept asi
 });
 
 test('readSettings keeps each field that reads, drops one that doesn\'t, and says damaged when the file or who\'s out makes no sense', () => {
-  assert.deepStrictEqual(readSettings(JSON.stringify({ out: ['a'], walk: 'no', names: false, noSeed: false })), { s: { out: ['a'], noSeed: false, names: false, exclude: [], api: false, apiApps: [], quiet: [] }, damaged: false });
+  assert.deepStrictEqual(readSettings(JSON.stringify({ out: ['a'], walk: 'no', names: false, noSeed: false })), { s: { out: ['a'], noSeed: false, names: false, exclude: [], api: false, apiApps: [], apiBound: [], quiet: [] }, damaged: false });
   assert.deepStrictEqual(readSettings(JSON.stringify({ out: 5, talk: false })).damaged, true);
   for (const body of ['[]', 'null', '', '{']) assert.deepStrictEqual(readSettings(body), { s: {}, damaged: true }, body);
 });

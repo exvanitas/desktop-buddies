@@ -95,15 +95,58 @@ export function cleanLine(text: string): { ok: true; text: string } | { ok: fals
   return { ok: true, text: line };
 }
 
-/* Strict: JSON of a plain object, at most LIMITS.bytes, with exactly the keys its action takes. */
-export function parseRequest(raw: string): Parsed {
-  if (typeof raw !== 'string') return { ok: false, error: 'bad-request' };
-  if (raw.length > LIMITS.bytes || new TextEncoder().encode(raw).length > LIMITS.bytes) return { ok: false, error: 'too-big' };
+/* Whether the JSON text of an object has a key twice at its top level, which JSON.parse would quietly
+   settle by keeping the last. Keys are compared as JSON reads them, escapes and all. */
+const COLON = /[ \t\r\n]*:/y;
+export function twiceKeyed(raw: string): boolean {
+  const seen = new Set<string>();
+  let depth = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i];
+    if (c === '"') {
+      let j = i + 1;
+      while (j < raw.length && raw[j] !== '"') j += raw[j] === '\\' ? 2 : 1;
+      const token = raw.slice(i, j + 1);
+      COLON.lastIndex = j + 1;
+      if (depth === 1 && COLON.test(raw)) {
+        let k: string;
+        try { k = JSON.parse(token) as string; } catch { return true; }
+        if (seen.has(k)) return true;
+        seen.add(k);
+      }
+      i = j;
+    } else if (c === '{' || c === '[') depth++;
+    else if (c === '}' || c === ']') depth--;
+  }
+  return false;
+}
+
+/* Every request, version 1 or 2, is read here once, and only here: JSON of a plain object, at most
+   LIMITS.bytes as UTF-8, each key once. A key twice is refused before the version is even looked at,
+   so no duplicate can steer a request from one version to the other. `v` is the version it's
+   answered in: 2 for one that says so, else 1, which refuses anything it doesn't read, as it always
+   has. `id`: one that can be replied to. */
+export type Read =
+  | { ok: true; v: 1 | 2; o: Record<string, unknown>; id?: string }
+  | { ok: false; v: 1 | 2; error: 'bad-request' | 'too-big'; id?: string };
+export function readRequest(raw: unknown): Read {
+  if (typeof raw !== 'string') return { ok: false, v: 1, error: 'bad-request' };
+  if (raw.length > LIMITS.bytes || new TextEncoder().encode(raw).length > LIMITS.bytes) return { ok: false, v: 1, error: 'too-big' };
   let o: unknown;
-  try { o = JSON.parse(raw); } catch { return { ok: false, error: 'bad-request' }; }
-  if (o === null || typeof o !== 'object' || Array.isArray(o)) return { ok: false, error: 'bad-request' };
+  try { o = JSON.parse(raw); } catch { return { ok: false, v: 1, error: 'bad-request' }; }
+  if (o === null || typeof o !== 'object' || Array.isArray(o)) return { ok: false, v: 1, error: 'bad-request' };
   const r = o as Record<string, unknown>;
-  const id = has(r, 'id') && typeof r.id === 'string' && ID.test(r.id) ? r.id : undefined;
+  const id = has(r, 'id') && typeof r.id === 'string' && ID.test(r.id) ? { id: r.id } : {};
+  /* Before `v` is looked at: a request with a key twice says nothing about its version, so it's
+     version 1's to refuse, at version 1's door, whatever either `v` said. */
+  if (twiceKeyed(raw)) return { ok: false, v: 1, error: 'bad-request', ...id };
+  return { ok: true, v: r.v === 2 ? 2 : 1, o: r, ...id };
+}
+
+/* Strict: version 1, with exactly the keys its action takes. From what readRequest read. */
+export function parseRead(read: Read): Parsed {
+  if (!read.ok) return { ok: false, error: read.error, ...(read.id ? { id: read.id } : {}) };
+  const r = read.o, id = read.id;
   const no = (error: ApiError): Parsed => ({ ok: false, error, ...(id ? { id } : {}) });
   if (!id || r.v !== 1 || !validApp(r.app)) return no('bad-request');
   if (!isDo(r.do)) return no(typeof r.do === 'string' ? 'unknown-action' : 'bad-request');
@@ -122,6 +165,7 @@ export function parseRequest(raw: string): Parsed {
   if (!line.ok) return no(line.error);
   return { ok: true, req: { id, app, do: 'say', buddy: r.buddy, text: line.text } };
 }
+export const parseRequest = (raw: string): Parsed => parseRead(readRequest(raw));
 
 /* The request after `--api`, or null for a launch that isn't one. A missing one is empty, which
    parses as nothing. */
@@ -164,6 +208,8 @@ export interface ApiHost {
   paused(): boolean;
   hidden(): boolean;
   consent(app: string): Consent;
+  /* The person can turn an allowed app's lines and waves off, and back on, in Settings. */
+  talks?(app: string): boolean;
   /* Ask the person about a new app: asked, or busy with too many waiting, or full with as many
      answers as are kept. */
   ask(app: string): 'asked' | 'busy' | 'full';
@@ -192,6 +238,7 @@ export function createLocalApi(host: ApiHost) {
     const key = app.toLowerCase();
     if (!rate.take('app ' + key, LIMITS.perApp)) return reply(id, 'rate-limited');
     if (req.do === 'list') return done(id, host.buddies());
+    if (host.talks && !host.talks(app)) return reply(id, 'not-allowed');
     const b = host.buddies().find(x => x.id === req.buddy);
     if (!b) return reply(id, 'no-buddy');
     if (!b.out) return reply(id, 'not-out');
@@ -206,27 +253,34 @@ export function createLocalApi(host: ApiHost) {
     return done(id);
   }
 
+  function handleRead(read: Read): Reply | null {
+    const p = parseRead(read), id = p.ok ? p.req.id : p.id;
+    if (!rate.take('all', LIMITS.all)) {
+      host.note('api: refused rate-limited, everyone');
+      return id ? reply(id, 'rate-limited') : null;
+    }
+    if (!p.ok) {
+      host.note(`api: refused ${p.error}${p.id ? '' : ', no reply'}`);
+      return p.id ? reply(p.id, p.error) : null;
+    }
+    const r = decide(p.req);
+    host.note(`api ${p.req.do}: ${r.ok ? 'done' : r.error}`);
+    return r;
+  }
+
   return {
     get buckets() { return rate.size; },
-    handle(raw: string): Reply | null {
-      const p = parseRequest(raw), id = p.ok ? p.req.id : p.id;
-      if (!rate.take('all', LIMITS.all)) {
-        host.note('api: refused rate-limited, everyone');
-        return id ? reply(id, 'rate-limited') : null;
-      }
-      if (!p.ok) {
-        host.note(`api: refused ${p.error}${p.id ? '' : ', no reply'}`);
-        return p.id ? reply(p.id, p.error) : null;
-      }
-      const r = decide(p.req);
-      host.note(`api ${p.req.do}: ${r.ok ? 'done' : r.error}`);
-      return r;
-    }
+    handle: (raw: string) => handleRead(readRequest(raw)),
+    /* A request readRequest read: the one way in for the hub. */
+    handleRead
   };
 }
 
-/* The reply for a launch that started the app, which then quits. */
-export function notRunning(raw: string): Reply | null {
-  const p = parseRequest(raw), id = p.ok ? p.req.id : p.id;
-  return id ? { v: 1, id, ok: false, error: 'not-running', message: MESSAGES['not-running'] } : null;
+/* The reply for a launch that started the app, which then quits: what readRequest refused is refused
+   as it would be with the app running, and anything else wasn't run. */
+export function notRunning(read: Read): Reply | null {
+  const id = read.id;
+  if (!id) return null;
+  const error = read.ok ? 'not-running' : read.error;
+  return { v: 1, id, ok: false, error, message: MESSAGES[error] };
 }

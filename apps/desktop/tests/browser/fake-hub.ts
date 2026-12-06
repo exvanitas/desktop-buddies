@@ -24,6 +24,9 @@ export interface Boot {
   dataRows?: number;
   /* the apps with a window open */
   apps?: string[];
+  /* the local API on, these apps allowed, these buddies bound (by name), and these bind questions
+     asked once it's up, each from its app by a version 2 request */
+  api?: { allowed: string[]; bound?: { app: string; label: string; buddy: string; badge?: false }[]; asks?: { app: string; label: string; buddy?: string }[]; off?: { app: string; scope: 'talk' | 'events' | 'bind' }[] };
 }
 
 const monitor = { i: 0, name: 'A', primary: true, scale: 1, x: 0, y: 0, w: 1920, h: 1040, full: { x: 0, y: 0, w: 1920, h: 1080 } };
@@ -45,7 +48,12 @@ async function boot(o: Boot) {
     for (let i = 0; i < (s.out || 0); i++) out.push(character);
     ids[s.name] = character;
   }
-  if (!o.firstRun) await exe.shell.dataWrite('settings.json', JSON.stringify({ out, noSeed: true }));
+  const api = o.api ? {
+    api: true,
+    apiApps: o.api.allowed.map(name => ({ name, allow: true, ...Object.fromEntries((o.api!.off ?? []).filter(x => x.app === name).map(x => [x.scope, false])) })),
+    apiBound: (o.api.bound ?? []).map(b => ({ ...b, buddy: ids[b.buddy] }))
+  } : {};
+  if (!o.firstRun) await exe.shell.dataWrite('settings.json', JSON.stringify({ out, noSeed: true, ...api }));
   const unstick = o.stuck ? exe.failUntil('data_list', 'the disk is busy', () => true) : () => {};
 
   const real = broadcastWire<Said>();
@@ -68,6 +76,11 @@ async function boot(o: Boot) {
   const hub = createHub({ shell: exe.shell, send: () => {}, seed: async () => (await fetch('/__sample.json')).text(), after: (ms, f) => { setTimeout(f, ms); }, wire, menuWire: broadcastWire<Said>(MENU_CHANNEL) });
   exe.setWindows((o.apps || []).map((exe, i) => ({ id: i + 1, x: 200, y: 300, w: 800, h: 500, z: i, max: false, topmost: false, tool: false, layered: false, class: 'App', exe })));
   await hub.start();
+  let n = 0;
+  for (const a of o.api?.asks ?? []) {
+    exe.emit('second-launch', { args: ['--api', JSON.stringify({ v: 2, id: `browser-ask-${++n}`, app: a.app, do: 'bind', label: a.label, ...(a.buddy ? { buddy: ids[a.buddy] } : {}) })] });
+    await hub.settled;
+  }
   const client = createManagerClient({
     wire: broadcastWire<Said>(), session: 'harness' + Math.random(),
     after: (ms, f) => { const t = setTimeout(f, ms); return () => clearTimeout(t); },

@@ -205,6 +205,15 @@ const STATES = {
   'drag-empty': { library: LIBRARY.none, async act({ page }) { await dropEvent(page, 'dragenter'); } },
   settings: { library: LIBRARY.few, async act({ page }) { await page.getByRole('button', { name: 'Settings' }).click(); } },
   'settings-apps': { library: LIBRARY.few, extra: { apps: APPS }, async act({ page }) { await page.getByRole('button', { name: 'Settings' }).click(); } },
+  /* version 2 of the local API: a bind question waiting, and an app's switches and buddies in Settings */
+  'bind-ask': { library: LIBRARY.few, extra: { api: { allowed: ['Familiar', 'Notes Helper'], bound: [{ app: 'Notes Helper', label: 'Scribe', buddy: 'Pip' }], asks: [{ app: 'Familiar', label: 'Antares', buddy: 'Olive' }] } } },
+  'settings-bound': { library: LIBRARY.few, extra: { api: {
+    allowed: ['Familiar', 'Notes Helper'], off: [{ app: 'Notes Helper', scope: 'events' }],
+    bound: [{ app: 'Familiar', label: 'Antares', buddy: 'Olive' }, { app: 'Familiar', label: 'Vega', buddy: 'Sprout', badge: false }, { app: 'Notes Helper', label: 'Scribe', buddy: 'Pip' }]
+  } }, async act({ page }) {
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await page.locator('.api-app').first().evaluate(e => e.scrollIntoView({ block: 'start' }));
+  } },
   replace: { library: LIBRARY.few, act: r => replacing(r) },
   'replace-renamed': { library: LIBRARY.few, act: r => replacing(r, { name: 'Pip, the new one with a much longer name', also: true }).then(() => r.page.waitForFunction(() => / 1 more/.test(document.querySelector('.replace')?.textContent || ''))) },
   'replace-done': { library: LIBRARY.few, async act(r) {

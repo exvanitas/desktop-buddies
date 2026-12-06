@@ -1,7 +1,7 @@
 /* The desktop host's world: one simulation for every overlay. It knows nothing of workers or
  windows. The hub starts it, feeds it the cursor and tells it what changes. Overlays join it, and
  it sends each one a frame for its own viewport. World units are physical pixels. */
-import { GOODBYE_MS, createSim, lively, type BuddyData, type Frame, type Sim, type Viewport } from '@buddies/engine';
+import { GOODBYE_MS, HOLD, createSim, lively, type AppLine, type BuddyData, type Frame, type Sim, type Told, type Viewport } from '@buddies/engine';
 import { createTerrain, type Rectangle } from '@buddies/terrain';
 import type { Rect, WindowEntry } from './shell';
 import { overlayRect } from './overlay-rect';
@@ -25,7 +25,15 @@ export type Message =
 | { k: 'dismiss'; id: string }
 | { k: 'bring'; id: string } /* to the monitor under the cursor */
 | { k: 'pause'; on: boolean }
-| { k: 'say'; id: string; text: string; from: string } /* a line another app asked for, marked with its name */
+| { k: 'say'; id: string; text: string; from: string; o?: AppLine } /* a line another app asked for, marked with its name */
+| { k: 'unsay'; id: string; from: string; key?: string } /* that app's line taken back */
+/* Another app's, by her library id, for every copy of her: holding her in a pose or letting go, a
+   pose played once under her generation then, and a new generation, under which nothing asked before
+   goes on (Pet.drop) */
+| { k: 'hold'; id: string; pose: string | null }
+| { k: 'pose'; id: string; a: string; gen: number }
+| { k: 'drop'; id: string; gen: number }
+| { k: 'where'; n: number; ids: string[] } /* where these copies are: answered with `where` */
 | ({ k: 'look' } & Look)
 | ({ k: 'cursor' } & Cursor)
 /* from an overlay */
@@ -41,6 +49,12 @@ export type Message =
 export interface Look { names: boolean; talk: boolean; quiet: string[] }
 export const LOOK: Look = { names: true, talk: true, quiet: [] };
 export interface Port { postMessage(m: unknown): void }
+/* What the world tells whoever started it: a note for the log, what the person did to a copy, and
+   where copies are. Only ever ids, names of what happened, and numbers. */
+export interface Spot { doing: string; monitor: number; x: number; y: number; w: number; h: number }
+export type FromWorld = { k: 'note'; text: string }
+| { k: 'heard'; id: string; what: Told; where?: Spot }
+| { k: 'where'; n: number; list: ({ id: string } & Spot)[] };
 /* What an overlay hears from the world: its place, a frame with its tick's time, and whether the world is still. */
 export type ToOverlay = { k: 'area'; area: Area } | { k: 'frame'; frame: Frame; t: number } | { k: 'still'; on: boolean };
 export interface HostIO {
@@ -49,6 +63,8 @@ after(ms: number, f: () => void): number; cancel(id: number): void;
 /* A timer that runs every `ms`, and what stops it. One that gives nothing back can't be stopped, and runs on. */
 every(ms: number, f: () => void): (() => void) | void;
 note(text: string): void;
+/* to whoever started the world */
+tell?(m: FromWorld): void;
 }
 interface Overlay { i: number | null; n: number | null; vp: Viewport | null; sent: Map<string, string | null | undefined>; last: Frame | null; over: string | null }
 
@@ -113,12 +129,39 @@ export function createHost(io: HostIO) {
   let windows: Extract<Message, { k: 'windows' }> | null = null, windowsStale = false;
   const homes = new Map<string, string>(), leaving = new Map<string, number>(); /* who's saying goodbye, and the timer that ends it */
   const world = () => sim!;
+  /* The person wins here, where she lives. Which buddies another app holds, and in what pose, by
+     library id: every copy of her that's here and not saying goodbye holds it, one called out later
+     too. Sending a copy home ends its hold (Pet.farewell); picking one up ends the hold on all of
+     them, before the hub has heard. */
+  const held = new Map<string, string>();
+  const buddyOf = (id: string) => id.split('~')[0]!;
+  const copiesHere = (buddy: string) => [...world().pets.values()].filter(p => buddyOf(p.id) === buddy);
+  function holdNow() {
+    for (const p of world().pets.values()) {
+      const pose = held.get(buddyOf(p.id));
+      if (pose !== undefined && !leaving.has(p.id) && p.P.hold !== pose) p.hold(pose);
+    }
+  }
+  function appHold(buddy: string, pose: string | null) {
+    if (pose === null) { held.delete(buddy); for (const p of copiesHere(buddy)) p.hold(null); return; }
+    held.set(buddy, pose);
+    holdNow();
+  }
+  /* What the person did to a copy, told to the hub after the tick it happened in, so where she came
+     down is where she's drawn. */
+  const told: FromWorld[] = [];
+  function heard(id: string, what: Told) {
+    if ((what === 'picked-up' || what === 'hold-ended') && held.has(buddyOf(id))) appHold(buddyOf(id), null);
+    if (!told.length) queueMicrotask(() => { for (const m of told.splice(0)) io.tell?.(m.k === 'heard' && m.what === 'landed' ? { ...m, ...spot(m.id) ?? {} } : m); });
+    told.push({ k: 'heard', id, what });
+  }
 
   function sync(next: BuddyData[]) {
     pets = next;
     const quiet = new Set(look.quiet);
     world().sync({ pets, bubbles: true, names: look.names, chatter: 'normal', talk: look.talk, quiet: pets.filter(p => quiet.has(p.id.split('~')[0]!)).map(p => p.id) });
     if (drag && !world().pets.has(drag.id)) { drag = null; hold.end(); }
+    if (held.size) holdNow();
   }
 
   /* The hub's list. A buddy called back in time stays, and one still saying goodbye to a list that
@@ -140,7 +183,8 @@ export function createHost(io: HostIO) {
     areas = m.all;
     sim = createSim({
       terrain: createTerrain(m.all.map(toRect)), pace: lively,
-      random: io.random, now: io.now, after: later, cancel: io.cancel
+      random: io.random, now: io.now, after: later, cancel: io.cancel,
+      heard
     });
     sync(m.pets);
     for (const [port, s] of ports) place(port, s);
@@ -247,6 +291,16 @@ export function createHost(io: HostIO) {
     io.note(`brought ${id}`);
   }
 
+  /* Where a copy is and what she's doing, for another app: her box in physical pixels, and the monitor
+     her middle is on. */
+  function spot(id: string): { where: Spot } | null {
+    const p = world().pets.get(id);
+    if (!p) return null;
+    const c = p.center(), side = Math.round(c.s * c.k), x = Math.round(c.x - side / 2), y = Math.round(c.y - side / 2);
+    const on = areas.find(a => c.x >= a.full.x && c.x < a.full.x + a.full.w && c.y >= a.full.y && c.y < a.full.y + a.full.h) ?? areas[0];
+    return { where: { doing: p.P.state === HOLD ? 'holding' : p.P.state, monitor: on ? on.i : 0, x, y, w: side, h: side } };
+  }
+
   function press(m: Extract<Message, { k: 'down' }>) { drag = { id: m.id }; hold.press(); world().input.down(m.id, m.x, m.y); io.note(`press ${m.id} from overlay ${m.from}`); }
   function release() { const { id } = drag!; drag = null; hold.end(); world().input.up(id); const P = world().pets.get(id)!.P; io.note(`release ${id} state=${P.state} vx=${P.vx.toFixed(1)} vy=${P.vy.toFixed(1)}`); }
   function cursor(c: Cursor) {
@@ -297,7 +351,12 @@ export function createHost(io: HostIO) {
     else if (m.k === 'up') { if (drag && drag.id === m.id) release(); }
     else if (m.k === 'over') over(port, m.id);
     else if (m.k === 'act') world().act(m.id, m.a);
-    else if (m.k === 'say') world().say(m.id, m.text, m.from);
+    else if (m.k === 'say') world().say(m.id, m.text, m.from, m.o);
+    else if (m.k === 'unsay') world().unsay(m.id, m.from, m.key);
+    else if (m.k === 'hold') appHold(m.id, m.pose);
+    else if (m.k === 'pose') { for (const p of copiesHere(m.id)) if (!leaving.has(p.id)) p.act(m.a, m.gen); }
+    else if (m.k === 'drop') { held.delete(m.id); for (const p of copiesHere(m.id)) p.drop(m.gen); }
+    else if (m.k === 'where') io.tell?.({ k: 'where', n: m.n, list: m.ids.flatMap(id => { const s = spot(id); return s ? [{ id, ...s.where }] : []; }) });
     else if (m.k === 'act-all') world().actAll(m.a);
   }
 }

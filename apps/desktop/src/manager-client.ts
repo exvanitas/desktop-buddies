@@ -7,7 +7,7 @@
 import { LIMIT, newCharacter, write, type Buddy } from '@buddies/buddy-file';
 import { badFile, badShime, noShime1, reason, silent, type Failure, type Problem } from './failures';
 import { sortHanded, type Handed, type Job } from './handed';
-import type { Answer, Command, Exported, HubState, Imported, ReplaceHow, Said } from './manager-api';
+import type { Answer, Command, Exported, HubState, Imported, ReplaceHow, Said, Scope } from './manager-api';
 import { MANAGER } from './manager-window';
 import type { Wire } from './wire';
 import type { Look } from '@buddies/peel/theme';
@@ -144,6 +144,12 @@ export function createManagerClient(io: ClientIO) {
     setApi: (on: boolean) => send({ k: 'api', on }),
     answerApp: (app: string, allow: boolean) => send({ k: 'api-answer', app, allow }),
     forgetApp: (app: string) => send({ k: 'api-forget', app }),
+    /* Version 2: one of an allowed app's switches; a bind question answered with the buddy picked or
+       confirmed, or null for Not now; a buddy freed; the badge on a bound buddy's lines. */
+    setScope: (app: string, scope: Scope, on: boolean) => send({ k: 'api-scope', app, scope, on }),
+    answerBind: (ask: string, buddy: string | null) => send({ k: 'api-bind', ask, buddy }),
+    unbind: (buddy: string) => send({ k: 'api-unbind', buddy }),
+    setBadge: (buddy: string, on: boolean) => send({ k: 'api-badge', buddy, on }),
 
     /* The Maker's hook. `state.maker` says whether it's there yet. */
     newBuddy: () => send({ k: 'maker' }),

@@ -14,6 +14,9 @@
 #   quiet: Buddies talk off, then her own Talks off: an app's line still shows with its badge each
 #   time. names: Show names off hides her name tag in the overlay, and on shows it. Both back to the
 #   defaults, which write nothing to settings.json
+#   v2: version 2 beside it: hello, a bind asked for and answered by the Manager's own select and
+#   Bind button, list with her poses and where she is, a hold seen in list and ended by its lease, the
+#   events file read back in order, release, another app refused, a talk switch, and Unbind
 #   files: Open .buddy files turned on in Settings writes this user's .buddy keys, a shell open of a
 #   fresh .buddy imports her into the running app, and off removes both keys. Left alone if this
 #   user already has .buddy keys, so a PC's own are never touched.
@@ -212,7 +215,17 @@ try {
     }
     $badFields = [System.Collections.Generic.List[string]]::new()
     # Every reply read is checked against what a reply may hold, docs/local-api.md, Reply.
+    # Version 2's keys, anywhere in a reply: REPLY_KEYS in src/api2/schema.ts.
+    $replyKeys2 = @('v', 'id', 'ok', 'error', 'message', 'api', 'phase', 'can', 'bindings', 'events', 'poses', 'buddies', 'bound', 'asked', 'lease', 'cleared', 'name', 'out', 'copies', 'label', 'buddy', 'where', 'copy', 'doing', 'monitor', 'x', 'y', 'w', 'h')
+    function Keys-Outside($o, $allowed) {
+      $bad = @()
+      if ($o -is [System.Management.Automation.PSCustomObject]) {
+        foreach ($p in $o.PSObject.Properties) { if ($allowed -notcontains $p.Name) { $bad += $p.Name }; $bad += Keys-Outside $p.Value $allowed }
+      } elseif ($o -is [System.Collections.IEnumerable] -and $o -isnot [string]) { foreach ($x in $o) { $bad += Keys-Outside $x $allowed } }
+      return $bad
+    }
     function Fields($r) {
+      if ($r.v -eq 2) { $bad = @(Keys-Outside $r $replyKeys2); if ($bad.Count) { $badFields.Add("v2 $($bad -join ',') in $($r.id)") }; return }
       $k = Keys $r
       $fine = ($k -eq 'id,ok,v') -or ($k -eq 'buddies,id,ok,v') -or ($k -eq 'error,id,message,ok,v')
       if ($k -eq 'buddies,id,ok,v') { foreach ($b in @($r.buddies)) { if ((Keys $b) -ne 'can,copies,id,name,out') { $fine = $false } } }
@@ -436,6 +449,112 @@ try {
     $r = Send $asker 'list'
     Expect 'refused.nothing_wedged' ((Err $r) -eq 'ok') (Err $r)
 
+    # ---------- v2: version 2 beside version 1, on the same road
+    $driver = 'E2E Driver'
+    function Req2($id, $who, $what, $extra = '') { return '{"v":2,"id":' + (J $id) + ',"app":' + (J $who) + ',"do":' + (J $what) + $extra + '}' }
+    function Send2($who, $what, $extra = '') { $id = New-Id; Ask (Req2 $id $who $what $extra); return Reply-For $id }
+    # The app's events file, as hello names it, or $null.
+    function Events-Of($path) {
+      $f = Join-Path $data ($path -replace '/', '\')
+      if (-not (Test-Path -LiteralPath $f)) { return $null }
+      try { return [IO.File]::ReadAllText($f, [Text.Encoding]::UTF8) | ConvertFrom-Json } catch { return $null }
+    }
+    function Said-Events($path) { $e = Events-Of $path; if (-not $e) { return @() }; return @($e.events | ForEach-Object { "$($_.e)$(if ($_.why) { ':' + $_.why })" }) }
+    function Mine($r, $id) { if (-not $r -or -not $r.ok) { return $null }; return @($r.buddies | Where-Object { $_.id -eq $id })[0] }
+    $r = Send2 $driver 'hello'
+    Expect 'v2.new_app_waits' ((Err $r) -eq 'waiting' -and $r.v -eq 2) "$(Err $r) v$($r.v)"
+    if (Task 'v2_allow' @{ 'do' = 'answer'; app = $driver; allow = $true }) {
+      $h = Send2 $driver 'hello'
+      $evPath = "$($h.events)"
+      Expect 'v2.hello' ((Err $h) -eq 'ok' -and $h.api -eq 2 -and $h.phase -eq 'a' -and @($h.can) -contains 'hold' -and $evPath -match '^api/events/[0-9a-f]+\.json$') "$(Err $h) api $($h.api) phase $($h.phase) events $evPath can $(@($h.can) -join '+')"
+      $r = Send2 $driver 'hold' ($bj + ',"pose":"wave"')
+      Expect 'v2.unbound_refused' ((Err $r) -eq 'not-bound') (Err $r)
+      $r = Send2 $driver 'bind' (',"label":"Antares","buddy":' + (J $her.id))
+      Expect 'v2.bind_asks' ((Err $r) -eq 'ok' -and $r.asked) (Err $r)
+      Expect 'v2.manager_up_to_ask' (Wait-For 'the Manager' { Manager-Up } 10)
+      if (Task 'v2_bind' @{ 'do' = 'bind'; app = $driver; label = 'Antares'; buddy = $her.id }) {
+        Expect 'v2.bound_saved' (Wait-For 'settings.json' { $s = Settings; $s -and @($s.apiBound | Where-Object { $_.buddy -eq $her.id -and $_.label -eq 'Antares' }).Count -eq 1 } 10)
+        Expect 'v2.bound_event' (Wait-For 'the events file' { (Said-Events $evPath) -contains 'bound' } 5) ((Said-Events $evPath) -join ' ')
+        $l = Send2 $driver 'list'
+        $mine = Mine $l $her.id
+        $poses = @(if ($mine) { $mine.poses })
+        Expect 'v2.list_bound' ($mine -and $mine.bound -and $mine.label -eq 'Antares' -and @($mine.where).Count -ge 1 -and $null -ne $mine.where[0].w) "$(Err $l): $(if ($mine) { $mine | ConvertTo-Json -Compress -Depth 4 })"
+        $other = Mine (Send $asker 'list') $her.id
+        Expect 'v2.v1_list_unchanged' ($other -and (Keys $other) -eq 'can,copies,id,name,out') "$(if ($other) { Keys $other })"
+        $pose = @($poses | Where-Object { $_ -ne 'wave' })[0]
+        if (-not $pose) { $pose = @($poses)[0] }
+        if (-not $pose) {
+          Note "v2 hold skipped: she has no art of her own for any pose an app may ask for"
+        } else {
+          $mark = (Read-Log $log).Length
+          $r = Send2 $driver 'hold' ($bj + ',"pose":' + (J $pose) + ',"lease":5')
+          Expect 'v2.hold' ((Err $r) -eq 'ok' -and $r.lease -eq 5) "$(Err $r) $pose"
+          Expect 'v2.holding_in_list' (Wait-For 'her hold' { $m = Mine (Send2 $driver 'list') $her.id; $m -and @($m.where | Where-Object { $_.doing -eq 'holding' }).Count -gt 0 } 6) $pose
+          # What the overlay draws: her decoded image, seen, from the pose she's held in.
+          $shownRecord = 'PROBE SHOWN "' + $pose + '"'
+          Expect 'v2.hold_drawn' (Wait-For 'the held pose drawn' { $t = Read-Log $log; $t.Length -gt $mark -and $t.Substring($mark).Contains($shownRecord) } 6) "want $shownRecord$(if ((Read-Log $log).Substring($mark) -match 'PROBE SHOWN [^\r\n]*') { '; last: ' + $Matches[0] })"
+          Expect 'v2.lease_ends_it' (Wait-For 'the lease' { (Said-Events $evPath) -contains 'hold-ended:lease' } 15) ((Said-Events $evPath) -join ' ')
+          # And what's drawn says so too: after the hub logged that the lease ran out (it logs that before
+          # the world hears), the overlay draws her in another pose. Only a draw logged after that line
+          # counts, so one from before the expiry, or the held pose staying up, can't pass.
+          $endedRecord = 'api 2: a hold ended: lease'
+          $afterExpiry = {
+            $t = (Read-Log $log).Substring($mark)
+            $at = $t.IndexOf($endedRecord)
+            if ($at -lt 0) { return $false }
+            $later = [regex]::Matches($t.Substring($at + $endedRecord.Length), 'PROBE SHOWN "([^"]*)"')
+            return @($later | Where-Object { $_.Groups[1].Value -ne $pose }).Count -gt 0
+          }
+          $story = 'PROBE SHOWN "[^"]*"|api 2: a hold ended: [a-z]+'
+          Expect 'v2.lease_ends_drawn' (Wait-For 'her own pose drawn after the expiry' $afterExpiry 10) "held $pose; since the hold:$(([regex]::Matches((Read-Log $log).Substring($mark), $story) | ForEach-Object { ' ' + $_.Value }) -join '')"
+
+          $r = Send $asker 'act' ($bj + ',"action":"wave"')
+          Expect 'v2.v1_wave_still_works' ((Err $r) -eq 'ok') (Err $r)
+          $r = Send2 $asker 'hold' ($bj + ',"pose":' + (J $pose))
+          Expect 'v2.other_app_refused' ((Err $r) -eq 'bound-elsewhere' -and -not ("$($r | ConvertTo-Json -Compress)" -match 'Driver')) (Err $r)
+          $r = Send2 $driver 'hold' ($bj + ',"pose":' + (J $pose))
+          $r2 = Send2 $driver 'release' $bj
+          Expect 'v2.release' ((Err $r) -eq 'ok' -and (Err $r2) -eq 'ok' -and (Wait-For 'the events file' { (Said-Events $evPath) -contains 'hold-ended:released' } 5)) "$(Err $r) $(Err $r2): $((Said-Events $evPath) -join ' ')"
+        }
+        $line = 'From version 2'
+        $r = Send2 $driver 'say' ($bj + ',"text":' + (J $line) + ',"bubble":"status","seconds":6')
+        $shown = Wait-For 'her bubble' { Has-Said $driver $line } 6
+        Expect 'v2.say_shown' ((Err $r) -eq 'ok' -and $shown) "$(Err $r)$(if (-not $shown) { '; ' + (Line-Story $driver $line) })"
+        $ev = Events-Of $evPath
+        $ns = @($ev.events | ForEach-Object { [int]$_.n })
+        Expect 'v2.events_numbered' ($ev -and $ev.v -eq 2 -and $ev.run -and $ns.Count -ge 2 -and $ev.first -eq $ns[0] -and $ev.last -eq $ns[-1] -and (@(for ($i = 1; $i -lt $ns.Count; $i++) { if ($ns[$i] -ne $ns[$i - 1] + 1) { 1 } }).Count -eq 0)) "$($ns -join ',')"
+        Expect 'v2.events_no_other_app' (-not ([IO.File]::ReadAllText((Join-Path $data ($evPath -replace '/', '\')), [Text.Encoding]::UTF8) -match 'E2E Check|library\\|\.png')) ''
+        # Each event goes where it belongs: every one about a buddy in the driver's file is about hers,
+        # and the other app, which asked in version 2 too, so has a file this run, hears nothing of her.
+        $foreign = @($ev.events | Where-Object { $null -ne $_.buddy -and $_.buddy -ne $her.id })
+        $askerPath = 'api/events/' + (Hex $asker.ToLowerInvariant()) + '.json'
+        $askerEv = Events-Of $askerPath
+        $leaked = @(if ($askerEv) { $askerEv.events | Where-Object { $null -ne $_.buddy } })
+        Expect 'v2.events_routed' ($foreign.Count -eq 0 -and $askerEv -and $leaked.Count -eq 0) "driver's about others: $($foreign.Count); other app's file: $(if ($askerEv) { 'there' } else { 'missing' }), about a buddy: $(@($leaked | ForEach-Object { $_.e }) -join ' ')"
+        # Readable by this user alone: every grant is to this user, SYSTEM or Administrators, by SID,
+        # whatever the names are in this Windows' language.
+        $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $okSids = @($me, 'S-1-5-18', 'S-1-5-32-544')
+        $acl = Get-Acl -LiteralPath (Join-Path $data ($evPath -replace '/', '\'))
+        $grants = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | Where-Object { $_.AccessControlType -eq 'Allow' })
+        $wide = @($grants | Where-Object { $okSids -notcontains $_.IdentityReference.Value })
+        Expect 'v2.events_user_only' ($grants.Count -gt 0 -and $wide.Count -eq 0) (@($wide | ForEach-Object { "$($_.IdentityReference.Value) $($_.FileSystemRights)" }) -join '; ')
+        if (Task 'v2_talk_off' @{ 'do' = 'scope'; app = $driver; scope = 'talk'; on = $false }) {
+          $r = Send2 $driver 'say' ($bj + ',"text":"quiet?"')
+          Expect 'v2.talk_off' ((Err $r) -eq 'talk-off') (Err $r)
+          [void](Task 'v2_talk_on' @{ 'do' = 'scope'; app = $driver; scope = 'talk'; on = $true })
+        }
+        if (Task 'v2_unbind' @{ 'do' = 'unbind'; buddy = $her.id }) {
+          Expect 'v2.unbound_event' (Wait-For 'the events file' { (Said-Events $evPath) -contains 'unbound' } 5) ((Said-Events $evPath) -join ' ')
+          $r = Send2 $driver 'hold' ($bj + ',"pose":"wave"')
+          Expect 'v2.unbound_after' ((Err $r) -eq 'not-bound') (Err $r)
+        }
+      }
+      if (Task 'v2_remove' @{ 'do' = 'forget'; app = $driver }) {
+        Expect 'v2.remove_deletes_events' (Wait-For 'the events file gone' { -not (Test-Path -LiteralPath (Join-Path $data ($evPath -replace '/', '\'))) } 10) ''
+      }
+    }
+
     # ---------- paused: everything refused, a new app too, and nobody asked about
     if (Task 'pause' @{ 'do' = 'pause'; on = $true }) {
       $got = @((Send $asker 'list'), (Send $asker 'act' ($bj + ',"action":"wave"')), (Send $asker 'say' ($bj + ',"text":"paused?"')), (Send 'E2E Paused' 'list'))
@@ -584,7 +703,7 @@ try {
     Expect 'app.still_up' (-not $script:appProc.HasExited) ''
     $text = Read-Log $log
     $plain = @($text -split "`r?`n" | Where-Object { $_ -notmatch 'PROBE ' })
-    $named = @($plain | Where-Object { $_ -cmatch 'E2E (Check|Other|Paused|Denied|MCP|Late)|Hello from the MCP|Quote "x"' })
+    $named = @($plain | Where-Object { $_ -cmatch 'E2E (Check|Other|Paused|Denied|MCP|Late|Driver)|Hello from the MCP|From version 2|Antares|Quote "x"' })
     if ($api -ge 2) { Expect 'log.no_apps_or_words' ($named.Count -eq 0) (($named | Select-Object -First 3) -join ' | ') }
     else { Note 'log.no_apps_or_words skipped: an API 1 exe logs every second launch''s arguments' }
     $bad = @($plain | Where-Object { $_ -match '\b(error|rejected|hub error|failed)\b' })

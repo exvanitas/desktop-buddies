@@ -10,7 +10,8 @@ const host = createHost({
   random: Math.random, now: () => performance.now(),
   after: (ms, f) => setTimeout(f, ms) as unknown as number, cancel: id => clearTimeout(id),
   every: (ms, f) => { const id = setInterval(f, ms); return () => clearInterval(id); },
-  note: text => hub?.postMessage({ k: 'note', text })
+  note: text => hub?.postMessage({ k: 'note', text }),
+  tell: m => hub?.postMessage(m)
 });
 scope.onconnect = e => {
   const port = e.ports[0]!;

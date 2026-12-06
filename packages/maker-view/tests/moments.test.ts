@@ -223,7 +223,7 @@ test('what the code does around those lines is what the captions say', () => {
   assert.match(sim, /a\.go\('wave'\); a\.say\(a\.line\('greet'\)\)/);
   assert.match(sim, /a\.go\('love', \{ line: a\.line\('hug'\) \}\)/);
   assert.match(sim, /a\.say\(a\.line\('bump'\)\); b\.say\(b\.line\('bumped'\)\); a\.go\('walk'/);
-  assert.match(source('create-pet'), /farewell\(\) \{ if \(P\.surf === 'floor'\) runner\.go\('wave'\); voice\.say\(voice\.line\('bye'\)\); \}/);
+  assert.match(source('create-pet'), /farewell\(\) \{ pet\.drop\(\); if \(P\.surf === 'floor'\) runner\.go\('wave'\); voice\.say\(voice\.line\('bye'\)\); \}/);
   const motions = source('motions');
   assert.match(motions, /pose: c => c\.P\.thrown && c\.hasArt\('thrown'\) \? 'thrown' : c\.P\.vy < 0 \? 'jump' : 'fall'/);
   assert.match(motions, /pose: c => c\.P\.swing > 10 \? 'dragL' : c\.P\.swing < -10 \? 'dragR' : 'drag'/);

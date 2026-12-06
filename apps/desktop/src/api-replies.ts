@@ -9,6 +9,7 @@
    Each slot has at most one write in flight, and a newer reply for a slot replaces one waiting, so
    there are never more than SLOTS waiting. Two ids in one slot only mean a caller may find the other
    reply there and time out, which docs/local-api.md tells callers to expect. */
+import type { Reply2 } from './api2/schema';
 import type { Reply } from './local-api';
 import type { Shell } from './shell';
 
@@ -24,10 +25,11 @@ export function slotOf(id: string) {
 }
 export const replyPath = (id: string) => `${REPLIES}/${slotOf(id)}.json`;
 
-export interface RepliesIO { shell: Pick<Shell, 'dataWrite'>; note(line: string): void }
+/* `stopped`: quitting, asked as each write is about to start; once it says yes, nothing more is written. */
+export interface RepliesIO { shell: Pick<Shell, 'dataWrite'>; note(line: string): void; stopped?(): boolean }
 
 export function createReplies(io: RepliesIO) {
-  const waiting = new Map<string, Reply>(), flying = new Map<string, Promise<void>>();
+  const waiting = new Map<string, Reply | Reply2>(), flying = new Map<string, Promise<void>>();
 
   /* Writes the newest reply waiting in one slot, then any that came meanwhile, until none has. It
      stops flying in the same step that finds nothing waiting, so a reply can't land in between. */
@@ -37,6 +39,7 @@ export function createReplies(io: RepliesIO) {
         const r = waiting.get(slot);
         if (!r) { flying.delete(slot); return; }
         waiting.delete(slot);
+        if (io.stopped?.()) continue;
         try { await io.shell.dataWrite(`${REPLIES}/${slot}.json`, JSON.stringify(r)); }
         catch (e) { io.note(`api: couldn't write a reply: ${e}`); }
       }
@@ -46,7 +49,8 @@ export function createReplies(io: RepliesIO) {
   }
 
   return {
-    write(r: Reply) {
+    /* Version 2's replies share the slots: docs/local-api.md, Version 2. */
+    write(r: Reply | Reply2) {
       const slot = slotOf(r.id);
       waiting.set(slot, r);
       return flying.get(slot) ?? fly(slot);

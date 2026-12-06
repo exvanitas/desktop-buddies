@@ -3,6 +3,7 @@
 import type { Failure, Problem } from './failures';
 import type { Rect } from './shell';
 import type { Look } from '@buddies/peel/theme';
+import type { BindAsk, Binding } from './api2/bindings';
 
 /* What the Manager can ask a buddy who's out to do, by the engine's names. */
 export const PLAYS = ['eat', 'chase'] as const;
@@ -33,7 +34,7 @@ export interface HubState {
   failures: Failure[];
   /* Other apps asking buddies to do things: on, the answer for each app that has asked, and the
      apps waiting for one, oldest first. */
-  api: { on: boolean; apps: ApiApp[]; asking: string[] };
+  api: ApiState;
   /* Files that would replace someone, waiting for the person to say, oldest first. */
   replacing: Replacing[];
   /* The palette and dark or light, for every window: in settings.json, so null only until that's read. */
@@ -44,8 +45,14 @@ export interface HubState {
 export interface Replacing { ask: string; id: string; name: string; called: string; file: string }
 /* Replace her, keep both by adding the file as a new buddy, or neither: the question was closed. */
 export type ReplaceHow = 'replace' | 'both' | 'none';
-/* An app's name as it gave it, and whether the person let it. */
-export interface ApiApp { name: string; allow: boolean }
+/* An app's name as it gave it, and whether the person let it. Its switches, only there when off:
+   `talk` its lines and waves, `events` what it hears back, `bind` asking for buddies to drive. */
+export interface ApiApp { name: string; allow: boolean; talk?: false; events?: false; bind?: false }
+export type Scope = 'talk' | 'events' | 'bind';
+/* `bindings`: which buddy each app drives, and the label it gave her; `binds`: apps asking for one,
+   waiting on the person, oldest first. */
+/* `live`: false in stress mode (--buddies), which has the API off entirely: nothing of it shows. */
+export interface ApiState { on: boolean; apps: ApiApp[]; asking: string[]; bindings: Binding[]; binds: BindAsk[]; live?: boolean }
 
 export type Command =
 | { k: 'call'; id: string }
@@ -74,6 +81,12 @@ export type Command =
 /* `app`, not `name`: the hub logs a name, and an app's stays out of the log */
 | { k: 'api-answer'; app: string; allow: boolean }
 | { k: 'api-forget'; app: string } /* asks again next time */
+| { k: 'api-scope'; app: string; scope: Scope; on: boolean } /* one of an app's switches */
+/* A bind question answered: the buddy the person picked or confirmed, or null for Not now. */
+/* A bind question answered, by its own id: a buddy, or null for Not now. */
+| { k: 'api-bind'; ask: string; buddy: string | null }
+| { k: 'api-unbind'; buddy: string } /* she's free again */
+| { k: 'api-badge'; buddy: string; on: boolean } /* the "From <app>" badge on a bound buddy's lines */
 | { k: 'maker'; id?: string } /* who to edit, or none for a new buddy */
 | { k: 'report'; problem: Problem } /* something a page found before the hub could */
 /* The Maker page. Nothing here is logged but `id`, or `name` if there's no id. */

@@ -34,7 +34,7 @@ import { APP_VERSION } from '../src/version';
 
 const tick = async () => { for (let i = 0; i < 6; i++) await new Promise(r => setTimeout(r)); };
 const row = (name: string, copies = 0, id = name.toLowerCase(), can: BuddyRow['can'] = []): BuddyRow => ({ id, name, image: `library/${id}/base.png`, status: copies ? 'out' : 'home', copies, can, rev: 1, talks: true });
-const BASE: HubState = { ready: true, buddies: [], hidden: false, paused: false, autostart: false, packaged: false, files: false, walk: true, exclude: [], apps: [], names: true, talk: true, maker: false, failures: [], api: { on: false, apps: [], asking: [] }, replacing: [], look: null };
+const BASE: HubState = { ready: true, buddies: [], hidden: false, paused: false, autostart: false, packaged: false, files: false, walk: true, exclude: [], apps: [], names: true, talk: true, maker: false, failures: [], api: { on: false, apps: [], asking: [], bindings: [], binds: [] }, replacing: [], look: null };
 const fail = (id: string, title: string, more: Partial<Failure> = {}): Failure => ({ id, kind: 'other', file: title, title, why: 'Why.', fix: 'Fix.', ...more });
 const LINE: Outline = rectangle(138, 138, 1.5);
 
@@ -1457,14 +1457,14 @@ test('a bake that throws still gets a line, and the next one still runs', async 
 
 /* Other apps asking */
 
-const API_ON = (more: Partial<HubState['api']> = {}): HubState['api'] => ({ on: true, apps: [], asking: [], ...more });
+const API_ON = (more: Partial<HubState['api']> = {}): HubState['api'] => ({ on: true, apps: [], asking: [], bindings: [], binds: [], ...more });
 
 test('the setting is off by default, in plain words, and sends what it should', async () => {
   const v = await scripted();
   await click(v.button('Settings'));
   const flip = v.button('Let other apps ask buddies to do things', '.panel');
   assert.strictEqual(checked(flip), 'false');
-  assert.ok(/They can wave and say a line, nothing else\./.test(v.one('.panel')!.textContent!));
+  assert.ok(/They can wave and say a line\. A buddy you bind to one, it can pose and hold in a pose\. Nothing else\./.test(v.one('.panel')!.textContent!));
   await click(flip);
   assert.deepStrictEqual(v.sent, [{ k: 'api', on: true }]);
   assert.strictEqual(checked(flip), 'false', 'nothing has changed yet');
@@ -1484,16 +1484,73 @@ test('an app waiting is asked about at the top of the sheet: Allow or Not now', 
 });
 
 test('with it off, nobody is asked about', async () => {
-  const v = await scripted({ api: { on: false, apps: [], asking: ['Claude Code'] } });
+  const v = await scripted({ api: { on: false, apps: [], asking: ['Claude Code'], bindings: [], binds: [] } });
   assert.deepStrictEqual(v.words('.ask b'), []);
 });
 
 test('answered apps are listed in Settings, each with Remove', async () => {
   const v = await scripted({ api: API_ON({ apps: [{ name: 'Claude Code', allow: true }, { name: 'Other', allow: false }] }) });
   await click(v.button('Settings'));
-  assert.deepStrictEqual(v.words('.api-apps .setting > span'), ['Claude Code Allowed', 'Other Not allowed']);
+  assert.deepStrictEqual(v.words('.api-apps > .api-app > .setting > span, .api-apps > .setting > span'), ['Claude Code Allowed', 'Other Not allowed']);
   await click(v.button('Remove Other', '.panel'));
   assert.deepStrictEqual(v.sent, [{ k: 'api-forget', app: 'Other' }]);
+});
+
+/* Version 2: binding a buddy to an app, and an allowed app's switches */
+
+const BIND = { ask: 'b7', app: 'Familiar', label: 'Antares' };
+test('a bind question asks at the top: pick or confirm a buddy, Bind or Not now', async () => {
+  const v = await scripted({ buddies: [row('Olive', 1), row('Pip')], api: API_ON({ apps: [{ name: 'Familiar', allow: true }], binds: [{ ...BIND, buddy: 'pip' }] }) });
+  assert.deepStrictEqual(v.words('.ask.bind b'), ['Familiar asks for a buddy to drive, as Antares']);
+  const pick = v.one('.bind-pick') as HTMLSelectElement;
+  assert.strictEqual(pick.value, 'pip', 'the one it would like, picked');
+  assert.deepStrictEqual([...pick.options].map(o => o.textContent), ['Olive', 'Pip']);
+  pick.value = 'olive'; pick.dispatchEvent(new Event('change'));
+  await click(v.button('Bind', '.ask.bind'));
+  assert.deepStrictEqual(v.sent, [{ k: 'api-bind', ask: 'b7', buddy: 'olive' }]);
+  await click(v.button('Not now', '.ask.bind'));
+  assert.deepStrictEqual(v.sent.at(-1), { k: 'api-bind', ask: 'b7', buddy: null });
+});
+
+test('a bind question says who has a buddy already, keeps the pick through a redraw, and goes when off', async () => {
+  const bindings = [{ app: 'Other', label: 'Helper', buddy: 'olive', badge: true }, { app: 'Familiar', label: 'Vega', buddy: 'pip', badge: true }];
+  const v = await scripted({ buddies: [row('Olive', 1), row('Pip'), row('Sprout')], api: API_ON({ apps: [{ name: 'Familiar', allow: true }], bindings, binds: [BIND] }) });
+  const pick = () => v.one('.bind-pick') as HTMLSelectElement;
+  assert.deepStrictEqual([...pick().options].map(o => o.textContent), ['Olive, with Other', 'Pip, now Vega', 'Sprout']);
+  assert.strictEqual(pick().value, 'sprout', 'a free one first');
+  pick().value = 'olive'; pick().dispatchEvent(new Event('change'));
+  await v.set({ buddies: [row('Olive', 2), row('Pip'), row('Sprout')], api: API_ON({ apps: [{ name: 'Familiar', allow: true }], bindings, binds: [BIND] }) });
+  assert.strictEqual(pick().value, 'olive');
+  await v.set({ api: { ...API_ON({ bindings, binds: [BIND] }), on: false } });
+  assert.strictEqual(v.all('.ask.bind').length, 0);
+});
+
+test('an allowed app\'s switches and its buddies are under its name in Settings', async () => {
+  const v = await scripted({ buddies: [row('Olive', 1)], api: API_ON({
+    apps: [{ name: 'Familiar', allow: true, events: false }, { name: 'Other', allow: false }],
+    bindings: [{ app: 'Familiar', label: 'Antares', buddy: 'olive', badge: true }]
+  }) });
+  await click(v.button('Settings'));
+  assert.deepStrictEqual(v.words('.api-app-more .setting > span'), ['Lines and waves', 'Hears clicks and changes', 'Asks for buddies', 'Olive as Antares']);
+  assert.strictEqual(checked(v.button('Hears clicks and changes for Familiar', '.panel')), 'false');
+  assert.strictEqual(checked(v.button('Lines and waves for Familiar', '.panel')), 'true');
+  assert.strictEqual(v.all('.api-app[data-app="Other"]').length, 0, 'nothing more for one not allowed');
+  await click(v.button('Hears clicks and changes for Familiar', '.panel'));
+  await click(v.button('Lines and waves for Familiar', '.panel'));
+  await click(v.button('Badge on Olive', '.panel'));
+  await click(v.button('Unbind Olive', '.panel'));
+  assert.deepStrictEqual(v.sent, [
+    { k: 'api-scope', app: 'Familiar', scope: 'events', on: true }, { k: 'api-scope', app: 'Familiar', scope: 'talk', on: false },
+    { k: 'api-badge', buddy: 'olive', on: false }, { k: 'api-unbind', buddy: 'olive' }
+  ]);
+});
+
+test('a label is only ever text', async () => {
+  const v = await scripted({ buddies: [row('Olive', 1)], api: API_ON({ apps: [{ name: 'A', allow: true }], binds: [{ ask: 'b1', app: 'A', label: '<img src=x onerror=alert(1)>' }],
+    bindings: [{ app: 'A', label: '<b>x</b>', buddy: 'olive', badge: true }] }) });
+  assert.strictEqual(v.all('.ask img').length, 0);
+  await click(v.button('Settings'));
+  assert.strictEqual(v.all('.api-apps b').length, 0);
 });
 
 test('an app\'s name is only ever text', async () => {

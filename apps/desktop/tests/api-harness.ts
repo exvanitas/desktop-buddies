@@ -23,7 +23,8 @@ export const monitor = (): Monitor => ({ i: 0, name: 'A', primary: true, scale: 
 export const tick = () => new Promise(r => setTimeout(r));
 
 /* Olive out, Pip at home, unless `prepare` says otherwise. The clock is the test's. */
-export async function setup(o: FakeOptions = {}, prepare?: (e: FakeExe) => Promise<void>, io: Partial<HubIO> = {}) {
+/* `io`: what the hub gets in place of its usual, or a function of the fake exe that says. */
+export async function setup(o: FakeOptions = {}, prepare?: (e: FakeExe) => Promise<void>, io: Partial<HubIO> | ((e: FakeExe) => Partial<HubIO>) = {}) {
   const exe = createFakeExe({ monitors: [monitor()], ...o, args: [...o.args ?? [], '--no-manager'] });
   await (prepare ?? (async e => {
     await e.shell.dataWrite(`library/${SAMPLE_ID}/buddy.json`, JSON.stringify({ app: 'desktop-buddies', version: 2, buddy: { ...read(SAMPLE), base: { src: 'base.png', bb: box }, poses: { wave: { frames: [{ src: 'w.png', bb: box }] } } } }));
@@ -35,7 +36,7 @@ export async function setup(o: FakeOptions = {}, prepare?: (e: FakeExe) => Promi
   let state: HubState | null = null, n = 0;
   const answers = new Map<string, (a: Answer) => void>();
   page.listen(m => { if (m.k === 'state') state = m.state; else if (m.k === 'done') answers.get(m.id)?.(m.answer); });
-  const hub = createHub({ shell: exe.shell, send: m => sent.push(m), seed: async () => SAMPLE, after: (ms, f) => { timers.push({ ms, f }); }, wire: bus.wire(), now: () => clock.t, ...io });
+  const hub = createHub({ shell: exe.shell, send: m => sent.push(m), seed: async () => SAMPLE, after: (ms, f) => { const t = { ms, f }; timers.push(t); return () => { t.f = () => {}; }; }, wire: bus.wire(), now: () => clock.t, ...(typeof io === 'function' ? io(exe) : io) });
   await hub.start();
   const done = async () => { for (let i = 0; i < 6; i++) { await tick(); await hub.settled; } };
   await done();
