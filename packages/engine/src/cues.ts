@@ -3,7 +3,8 @@ import type { Actor } from './actor';
 
 export const CUES: Record<string, (c: Actor, dt: number) => void> = {
   thoughtDots(c) { const s = c.size(); c.fx('text', { text: '…', size: c.fxSize(.2), at: .62, ox: s * .25, follow: () => { const h = c.head(.62); return { x: h.x + s * .25 * c.P.k, y: h.y }; }, max: 150, pop: true }); },
-  snore(c, dt) { const { P } = c; if ((P.t | 0) % 55 === 0 && P.t - dt < (P.t | 0)) c.fx('text', { text: 'z', size: c.fxSize(.15) + c.random() * 6, at: .45, ox: c.size() * .2, vx: .35, vy: -.55, sway: .4, max: 110, pop: true }); },
+  /* out past her head on the side she faces, and drifting that way */
+  snore(c, dt) { const { P } = c; if ((P.t | 0) % 55 === 0 && P.t - dt < (P.t | 0)) c.fx('text', { text: 'z', size: c.fxSize(.15) + c.random() * 6, at: .45, ox: P.dir * c.size() * .2, vx: P.dir * .35, vy: -.55, sway: .4, max: 110, pop: true }); },
   rested(c) { c.P.awake = 0; },
   signatureLine(c) { const own = c.signature(); if (own && own.line) c.say(own.line); },
   startled(c) { c.fx('text', { text: '!', size: c.fxSize(.22), at: .62, vy: -.6, max: 45, pop: true }); c.P.awake = 0; },
@@ -17,11 +18,11 @@ export const CUES: Record<string, (c: Actor, dt: number) => void> = {
     const { P } = c, w = Math.max(30 * P.k, c.bw() * 1.1), h = Math.max(6 * P.k, w * .16);
     c.world.spawn('puddle', P.x, c.floorY() - h / 2 * P.k, { size: w / P.k, h: h / P.k, grow: 220, max: 1e6, k: P.k, follow: () => ({ x: P.x, y: c.floorY() - h / 2 * P.k }), until: () => P.state === 'cry' });
   },
-  /* two streams of tears arcing out of the eyes (eyes guessed at ~40% down the face) */
+  /* two streams of tears arcing out of the eyes (look.ts eyesDown) */
   tears(c, dt) {
     if (c.random() < .55 * dt) {
       const side = c.random() < .5 ? -1 : 1, sz = c.fxSize(.06);
-      c.fx('tear', { size: sz, h: sz * 1.33, at: .12, ox: side * c.geo.cw * .17, vx: side * c.between(1, 2.4), vy: c.between(-2.6, -1.2), g: .22, max: 90, orient: true, floor: c.floorY() - 4 * c.P.k });
+      c.fx('tear', { size: sz, h: sz * 1.33, eyes: side * .17, vx: side * c.between(1, 2.4), vy: c.between(-2.6, -1.2), g: .22, max: 90, orient: true, floor: c.floorY() - 4 * c.P.k });
     }
   },
   angerMark(c) { const { P } = c; c.fx('anger', { size: c.fxSize(.2), max: 170, pop: true, follow: () => { const h = c.head(.55); return { x: h.x + c.size() * .28 * P.k, y: h.y }; }, until: () => P.state === 'angry' }); },

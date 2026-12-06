@@ -37,7 +37,7 @@ export interface WorldState {
   pace: Pace; paused?: boolean;
   /* ticks so far, and the last one a buddy planned a jump on: one plan a tick, across the whole sim */
   tick: number; planned: number;
-  spawn(kind: ParticleKind, x: number, y: number, o?: ParticleOptions): void;
+  spawn(kind: ParticleKind, x: number, y: number, o?: ParticleOptions): Particle;
   /* What the person did to a buddy, by her id: whoever runs the world may want to know. */
   heard?(id: string, what: import('./create-pet').Told): void;
 }

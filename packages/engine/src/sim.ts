@@ -28,7 +28,9 @@ export function createSim(opt: SimOptions) {
     spawn(kind: ParticleKind, x: number, y: number, o?: ParticleOptions) {
       const size = (o && o.size) || 20;
       const tint = kind === 'heart' ? pick(['#ff6f9a', '#ff8fb1', '#ff5c8a', '#ffa3c0']) : kind === 'star' ? pick(['#ffd34d', '#ffe27a', '#ffc130']) : null;
-      world.fx.push(Object.assign({ id: ++fxId, kind, tint, size, x, y, vx: 0, vy: 0, g: 0, life: 0, max: 60, rot: 0, vr: 0, sway: 0, ph: random() * 6, k: 1, drawn: false, opacity: 1, sc: 1 }, o || {}, { size }));
+      const p: Particle = Object.assign({ id: ++fxId, kind, tint, size, x, y, vx: 0, vy: 0, g: 0, life: 0, max: 60, rot: 0, vr: 0, sway: 0, ph: random() * 6, k: 1, drawn: false, opacity: 1, sc: 1 }, o || {}, { size });
+      world.fx.push(p);
+      return p;
     }
   };
   const pets = new Map<string, Pet>();

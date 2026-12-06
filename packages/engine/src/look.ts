@@ -7,7 +7,7 @@ import type { Body } from './body';
 import { LEDGE_POSE, seatOf } from './ledge';
 import { TURN, type Character, type PetState } from './state';
 import { BUBBLE, bubbleSize, type Voice } from './voice';
-import { bodyOf, type BodyParts, type ParticleKind, type ParticleOptions, type PetFrame, type Viewport, type WorldState } from './world';
+import { bodyOf, type BodyParts, type Particle, type ParticleKind, type ParticleOptions, type PetFrame, type Viewport, type WorldState } from './world';
 
 /* a pose worked out through its fallbacks */
 /* `anim`: a format 3 pose's AVIF, which its frames point into by `at` */
@@ -28,6 +28,22 @@ export const LIFT_FROM: Readonly<Record<SurfaceKind, keyof Lift>> = { floor: 'fl
 const FOLLOWS: Readonly<Record<string, readonly PoseKey[]>> = { swing: ['drag', 'dragL', 'dragR'], tumble: ['roll'] };
 /* How long she's drawn moving onto a window's edge to sit on it, and off it again, in frames. */
 export const PERCH_EASE = 10;
+/* Lying art: Rumi's sleep is 0.41 of her standing height and 2.2 times as wide as tall; a seated chibi is
+   0.62 of hers and up (DOWN), and sitting with her legs out front 1.2 times as wide. */
+const LYING = .55, WIDE = 1.6;
+/* What she does lying down, and getting up from it: only these poses' pictures can be lying. A low,
+   wide picture of anything else (sitting with her feet spread) is upright, whatever its shape. The
+   limit: within these the shape decides, so a Dizzy drawn sitting, low and wide, reads as lying. */
+const LIES: ReadonlySet<string> = new Set(['sleep', 'fall_asleep', 'stand_up_from_sleep', 'sprawl', 'stand_up_from_sprawl', 'knocked_out', 'stand_up_from_knocked_out', 'dizzy', 'stand_up_from_dizzy', 'stand_up']);
+/* How far below the top of her art her eyes are, from her standing art `w` wide and `h` tall. The old
+   guess, 38% of her height down, fits round, big-headed art; a taller figure's face is nearer her top.
+   A head is about as wide as her art and the eyes about half of it down (0.55 of her width), so
+   whichever of the two is higher. The limit: a box can't tell tall ears or a tall hat from hair, so on
+   such art tears can start above the eyes. Per-frame head points in the buddy file are the planned
+   answer if a buddy needs them. */
+const eyesDown = (w: number, h: number) => Math.min(.38 * h, .55 * w);
+/* no animation: where effects start from */
+const STILL: Anim = { dx: 0, dy: 0, rot: 0, sx: 1, sy: 1, pivot: 0 };
 function union(a: ContentBox | null, b: ContentBox): ContentBox { if (!a) return b; if (!b) return a; return { x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) }; }
 
 export function createLook(world: WorldState, me: Character, P: PetState, { bubble }: Voice, { here, zone, drawnAt, ledge }: Pick<Body, 'here' | 'zone' | 'drawnAt' | 'ledge'>) {
@@ -40,9 +56,26 @@ export function createLook(world: WorldState, me: Character, P: PetState, { bubb
   /* whether she was last drawn sitting on a window's edge */
   let perched = false;
 
-  /* effect helpers (positions from last render geometry) */
-  const head = (k = .3) => ({ x: geo.cx + geo.ux * geo.ch * k * P.k, y: geo.cy + geo.uy * geo.ch * k * P.k });
-  const fx = (kind: ParticleKind, o: ParticleOptions & { at?: number; ox?: number; oy?: number }) => { const h = head(o.at == null ? .35 : o.at); o.k = P.k; world.spawn(kind, h.x + (o.ox || 0) * P.k, h.y + (o.oy || 0) * P.k, o); };
+  /* Effects start from the picture on show, not the pose's box: a pose's clip can hold other shapes
+     (lying down from standing), and the union of them puts an effect where none of them is. head(k) is
+     `k` of `s` along up (`ux`, `uy`) from `x`, `y`, less `o`. Upright, `x`, `y` is the top of the picture
+     over the turn line, where the pipeline centres her body, and `s` her standing height, the same in
+     every picture: the old share of a box's height above its middle, on her standing art, read from the
+     top, so art that only reaches lower or higher below her face (legs tucked or stretched) doesn't
+     move her face's effects. Lying is only in what she does lying down (LIES), in a picture over WIDE
+     times as wide as tall and under LYING of her standing height: her head is the end she faces, a
+     square the picture's height (`x`, `y` its middle, `s` its side). `w`: her face's width, for how far
+     apart her eyes are; `eye`: head()'s share where they are. */
+  const shown = { x: 0, y: 0, ux: 0, uy: -1, o: 0, s: 0, w: 0, eye: .12 };
+  const head = (k = .3) => { const d = (k * shown.s - shown.o) * P.k; return { x: shown.x + shown.ux * d, y: shown.y + shown.uy * d }; };
+  /* Where an effect starts: `at` as head()'s share, `ox` and `oy` across and down; `eyes`, at her eyes,
+     that share of her face's width across. A cue runs before the tick's picture is drawn, and that can
+     be another picture than the last one drawn, so each effect started since is placed again once it
+     is drawn, before it moves (`fresh`). */
+  type At = { at?: number; ox?: number; oy?: number; eyes?: number };
+  const start = (o: At) => { const e = o.eyes !== undefined, h = head(e ? shown.eye : o.at === undefined ? .35 : o.at); return { x: h.x + (e ? o.eyes! * shown.w : o.ox || 0) * P.k, y: h.y + (o.oy || 0) * P.k }; };
+  const fresh: { p: Particle; o: At }[] = [];
+  const fx = (kind: ParticleKind, o: ParticleOptions & At) => { const s = start(o); o.k = P.k; fresh.push({ p: world.spawn(kind, s.x, s.y, o), o }); };
   const fxSize = (k: number) => Math.max(12, me.size * k);
 
   function resolve(key: PoseKey): Resolved {
@@ -137,6 +170,15 @@ export function createLook(world: WorldState, me: Character, P: PetState, { bubb
     geo.ux = Math.sin(a); geo.uy = -Math.cos(a);
     if (P.state === 'held' || (r.custom && P.surf !== 'floor' && P.surf !== 'air')) { geo.ux = 0; geo.uy = -1; }
     geo.ch = ch; geo.cw = cw;
+    /* The picture on show (see `shown`), placed as `geo` is: her facing and turn, not the animation's. */
+    const st = resolve('stand'), H = tall(st) * me.size, W = (st.bb.x1 - st.bb.x0) * st.scale * me.size;
+    const fb = f.bb, fw = (fb.x1 - fb.x0) * Sz, fh = (fb.y1 - fb.y0) * Sz, lying = LIES.has(pose) && fw > WIDE * fh && fh < LYING * H && P.state !== 'held';
+    const fm = middle(ox, oyS, rot, STILL, lying ? { x: (fb.x0 + fb.x1) / 2 * Sz + me.natural * (fw - fh) / 2 - cxU, y: (fb.y0 + fb.y1) / 2 * Sz - oy } : { x: 0, y: fb.y0 * Sz - oy }, flip);
+    shown.x = fm.x; shown.y = fm.y; shown.ux = geo.ux; shown.uy = geo.uy;
+    if (lying) { shown.o = 0; shown.s = fh; shown.w = fh; shown.eye = .12; }
+    else { shown.o = H / 2; shown.s = H; shown.w = W; shown.eye = .5 - eyesDown(W, H) / Math.max(H, 1); }
+    for (const { p, o } of fresh) { const s = start(o); p.x = s.x; p.y = s.y; }
+    fresh.length = 0;
     const extV = (Math.abs(Math.sin(a)) > .5 ? cw / 2 : ch / 2) * k;
     const top = geo.cy - extV, bottom = geo.cy + extV, z = zone();
     if (!bubble.hidden) {
