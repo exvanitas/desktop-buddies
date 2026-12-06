@@ -281,12 +281,14 @@ function coreOn(cancel: boolean) {
   const buddies = ['olive', 'pip'].map(id => ({ id, name: id, copies: 1, poses: ['think', 'sit'], wave: true }));
   const bindings = createBindings(buddies.map((b, i) => ({ app: 'Familiar', label: `L${i}`, buddy: b.id, badge: true })), true);
   const events = createEvents({ wall: () => clock.t, run: 'r', changed: async () => true });
+  /* What the core said and asked of the world, in order. */
+  const seen: string[] = [];
   const host: CoreHost = {
-    now: () => clock.t, note() {},
+    now: () => clock.t, note: l => { seen.push(`note ${l}`); },
     after: (ms, f) => { const t = { at: clock.t + ms, f, off: false }; timers.push(t); return cancel ? () => { t.off = true; } : undefined; },
     live: () => true, ready: () => true, paused: () => false, hidden: () => false, consent: () => 'allow', name: a => a, ask: () => 'asked',
     scopes: () => ({ talk: true, events: true, bind: true }), buddies: () => buddies,
-    play() {}, hold() {}, drop() {}, say() {}, unsay() {}, where: async () => new Map(), nonce: () => 'b1', asked() {}, saved: async () => true, shown() {}, cleared() {}
+    play() {}, hold: (b, pose) => { seen.push(`hold ${b} ${pose}`); }, drop() {}, say() {}, unsay() {}, where: async () => new Map(), nonce: () => 'b1', asked() {}, saved: async () => true, shown() {}, cleared() {}
   };
   const core = createCore(host, bindings, events);
   let n = 0;
@@ -303,8 +305,36 @@ function coreOn(cancel: boolean) {
     }
     clock.t = end;
   };
-  return { core, ask, run, pending: () => timers.filter(t => !t.off).length, events };
+  return { core, ask, run, pending: () => timers.filter(t => !t.off).length, events, seen, clock };
 }
+
+/* Round 4's Windows run: a lease that ran out ended her hold by a loop of its own, which logged
+   nothing, so the check for what's drawn after the expiry never found its line. Every hold ending
+   goes through one place: logged, then she lets go, then the app hears. */
+test('every way a hold ends, its lease running out included, is logged before she lets go', async () => {
+  const c = coreOn(true);
+  const ended = () => c.seen.filter(l => /a hold ended|hold \w+ null/.test(l));
+  /* its lease runs out, on the timer */
+  assert.strictEqual((await c.ask({ do: 'hold', buddy: 'olive', pose: 'think', lease: 5 }))?.ok, true);
+  c.seen.length = 0;
+  c.run(6_000);
+  assert.deepStrictEqual(ended(), ['note api 2: a hold ended: lease', 'hold olive null']);
+  /* its lease runs out, and a request gets there before the timer */
+  assert.strictEqual((await c.ask({ do: 'hold', buddy: 'pip', pose: 'sit', lease: 5 }))?.ok, true);
+  c.seen.length = 0;
+  c.clock.t += 6_000;
+  await c.ask({ do: 'list' });
+  assert.deepStrictEqual(ended(), ['note api 2: a hold ended: lease', 'hold pip null']);
+  /* the app lets go, and the person picks her up */
+  await c.ask({ do: 'hold', buddy: 'olive', pose: 'think', lease: 30 });
+  c.seen.length = 0;
+  await c.ask({ do: 'release', buddy: 'olive' });
+  await c.ask({ do: 'hold', buddy: 'pip', pose: 'sit', lease: 30 });
+  c.core.heard('pip~0', 'picked-up');
+  assert.deepStrictEqual(ended(), ['note api 2: a hold ended: released', 'hold olive null', 'note api 2: a hold ended: person', 'hold pip null']);
+  /* and the app heard each, with why */
+  assert.deepStrictEqual(c.events.file('Familiar')!.events.filter(e => e.e === 'hold-ended').map(e => `${e.buddy} ${e.why}`), ['olive lease', 'pip lease', 'olive released', 'pip person']);
+});
 
 test('one lease timer however leases come and go: a sooner one replaces it, and a replaced one does nothing', async () => {
   for (const cancel of [true, false]) {

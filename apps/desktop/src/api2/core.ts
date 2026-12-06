@@ -13,7 +13,7 @@
 import type { AppLine } from '@buddies/engine';
 import { sameBinding, type Binding, type Bindings, type Kept } from './bindings';
 import { eventsPath, type EventBody, type Events, type HoldEnd } from './events';
-import { createLeases } from './leases';
+import { createLeases, type Lease } from './leases';
 import { createLimits } from './limits';
 import { readRequest, type Consent, type Read } from '../local-api';
 import { ACTIONS, API_POSES, LIMITS, PLAY_OF, parseRead2, refused, type Action, type Binding2, type Buddy2, type Error2, type Reply2, type Request2, type Where } from './schema';
@@ -161,14 +161,18 @@ export function createCore(host: CoreHost, bindings: Bindings, events: Events, c
   }
   const tellAll = (body: EventBody) => { for (const app of listeners()) tell(app, body); };
 
-  /* A hold ends: she lets go, and the app that held her hears why. */
+  /* Every hold that ends ends here, however it ends: the person, the app letting go, her art, or its
+     lease running out (sweep). It's logged before the world hears, so what's drawn after the line is
+     drawn after the hold ended; then she lets go, and the app that held her hears why. */
+  function finish(l: Lease, why: HoldEnd) {
+    host.note(`api 2: a hold ended: ${why}`);
+    host.hold(l.buddy, null);
+    tell(l.app, { e: 'hold-ended', buddy: l.buddy, why });
+  }
+  /* Her hold ends, if she has one. */
   function endHold(buddy: string, why: HoldEnd) {
     const l = leases.end(buddy);
-    if (!l) return;
-    /* Logged before the world hears, so what's drawn after it is drawn after the hold ended. */
-    host.note(`api 2: a hold ended: ${why}`);
-    host.hold(buddy, null);
-    tell(l.app, { e: 'hold-ended', buddy, why });
+    if (l) finish(l, why);
   }
   /* One timer, for the first lease to end: a sooner one replaces it, called off where the host can,
      and one that's been replaced does nothing when it fires. So there's never more than one live,
@@ -189,7 +193,7 @@ export function createCore(host: CoreHost, bindings: Bindings, events: Events, c
   const armedAt = () => armed?.at ?? null;
   /* Leases whose time is up end, whether the timer got there first or a request did. */
   function sweep() {
-    for (const l of leases.expired()) { host.hold(l.buddy, null); tell(l.app, { e: 'hold-ended', buddy: l.buddy, why: 'lease' }); }
+    for (const l of leases.expired()) finish(l, 'lease');
     arm();
   }
 
