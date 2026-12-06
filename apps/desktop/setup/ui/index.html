@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Desktop Buddies setup</title>
+<link rel="stylesheet" href="./setup.css">
+<script type="module" src="./setup.ts"></script>
+</head>
+<body>
+<main id="win" data-state="loading">
+  <button class="x" id="x" type="button" aria-label="Close" title="Close">&#x2715;</button>
+
+  <section class="pane inst" aria-live="polite">
+    <h1 id="inst-title"></h1>
+    <p class="small" id="inst-sub"></p>
+    <div class="track">
+      <img class="buddy walker" id="walker" alt="">
+      <div class="line" id="line" role="progressbar" aria-label="Installing" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="bar"></i></div>
+    </div>
+  </section>
+
+  <section class="pane done" aria-live="polite">
+    <img class="buddy" id="happy" alt="">
+    <h1 id="done-title"></h1>
+    <p class="small" id="done-sub"></p>
+  </section>
+
+  <section class="pane ask">
+    <h1 id="ask-title"></h1>
+    <p class="small" id="ask-sub"></p>
+    <div class="row">
+      <img class="buddy" id="waver" alt="">
+      <div class="btns"><button type="button" class="btn" id="not-now"></button><button type="button" class="btn go" id="update"></button></div>
+    </div>
+  </section>
+
+  <section class="pane fail" aria-live="assertive">
+    <h1 id="fail-title"></h1>
+    <p class="small" id="fail-sub"></p>
+    <div class="row"><div class="btns"><button type="button" class="btn go" id="close"></button></div></div>
+  </section>
+
+  <p class="credit" id="credit" hidden></p>
+</main>
+</body>
+</html>

@@ -48,9 +48,12 @@ def manifests(version, url, sha256):
         f"{ID}.installer.yaml": {
             **head,
             "InstallerLocale": LOCALE,
-            "InstallerType": "nullsoft",
+            # The setup is its own exe round the NSIS setup, so winget is told its switches: /S runs the
+            # NSIS setup as winget always ran it, with no window at all, and /D= picks the folder.
+            "InstallerType": "exe",
             "Scope": "user",
             "InstallModes": ["interactive", "silent", "silentWithProgress"],
+            "InstallerSwitches": {"Silent": "/S", "SilentWithProgress": "/S", "InstallLocation": "/D=<INSTALLPATH>"},
             "UpgradeBehavior": "install",  # the new setup over the old one, which keeps the data and Start with Windows
             "ProductCode": NAME,
             "AppsAndFeaturesEntries": [{"DisplayName": NAME, "Publisher": PUBLISHER, "ProductCode": NAME}],

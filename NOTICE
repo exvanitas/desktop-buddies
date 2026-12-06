@@ -18,6 +18,8 @@ The site's pictures in site/assets/ are made from those files by site/make-image
 
 The site also shows Rumi's poses, by Eslezer (https://github.com/Eslezer), with permission. Its build takes them from Rumi.buddy, so they aren't in this repository either.
 
+The setup, desktop-buddies-X.Y.Z-setup-x64.exe, shows Rumi's walk, wave and happy poses too, by Eslezer (https://github.com/Eslezer), with permission. The release build takes them from the Rumi.buddy that apps/desktop/setup/rumi.json pins, so they aren't in this repository either. Built without it, the setup shows Pip.
+
 Licence
 
 The MIT licence in LICENSE covers the source code. The Desktop Buddies name, logo, wordmark, banner, tray icons, mascot and official buddies are not licensed under it: see TRADEMARKS.md. The bundled fonts keep their own licence, as below.

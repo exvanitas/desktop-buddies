@@ -129,7 +129,9 @@ class Writer(unittest.TestCase):
         data = read_yaml(self.written()["exvanitas.DesktopBuddies.installer.yaml"])
         # the new setup runs over the old install, with nothing uninstalled first, which keeps the data
         # and Start with Windows
-        self.assertEqual((data["InstallerType"], data["Scope"], data["UpgradeBehavior"]), ("nullsoft", "user", "install"))
+        self.assertEqual((data["InstallerType"], data["Scope"], data["UpgradeBehavior"]), ("exe", "user", "install"))
+        # the setup window's exe: /S is the NSIS setup's own silent install, and /D= its folder
+        self.assertEqual(data["InstallerSwitches"], {"Silent": "/S", "SilentWithProgress": "/S", "InstallLocation": "/D=<INSTALLPATH>"})
         self.assertEqual(data["Installers"], [{"Architecture": "x64", "InstallerSha256": SHA.upper(),
                                                "InstallerUrl": f"https://github.com/exvanitas/desktop-buddies/releases/download/v0.2.0/{SETUP}"}])
         self.assertEqual(data["AppsAndFeaturesEntries"], [{"DisplayName": "Desktop Buddies", "Publisher": "exvanitas", "ProductCode": "Desktop Buddies"}])
@@ -184,6 +186,7 @@ class Schema(unittest.TestCase):
         self.assertIn("has no Installers", broken(lambda m: m.pop("Installers")))
         self.assertIn("doesn't know, Silent", broken(lambda m: m.update(Silent=True)))
         self.assertIn("InstallerType is 'nsis'", broken(lambda m: m.update(InstallerType="nsis")))
+        self.assertIn("InstallerSwitches.Silent is 513 characters", broken(lambda m: m["InstallerSwitches"].update(Silent="x" * 513)))
         self.assertIn("InstallerSha256 doesn't match", broken(lambda m: m["Installers"][0].update(InstallerSha256="xyz")))
         self.assertIn("InstallerUrl doesn't match", broken(lambda m: m["Installers"][0].update(InstallerUrl="ftp://x/y")))
         self.assertIn("ProductCode is 256 characters", broken(lambda m: m.update(ProductCode="x" * 256)))
@@ -208,7 +211,7 @@ class Scalars(unittest.TestCase):
             out = M.scalar(s)
             self.assertTrue(out.startswith('"'), (s, out))
             self.assertEqual(json.loads(out), s)
-        for s in ("Desktop Buddies", "0.2.0", "1.28.0", "https://github.com/exvanitas/desktop-buddies", "en-US", "nullsoft"):
+        for s in ("Desktop Buddies", "0.2.0", "1.28.0", "https://github.com/exvanitas/desktop-buddies", "en-US", "exe"):
             self.assertEqual(M.scalar(s), s)
         try:
             import yaml

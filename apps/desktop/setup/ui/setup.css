@@ -1,0 +1,60 @@
+/* The setup's one window, in the site's look: its colours, DynaPuff for headings and Lexend for the rest.
+   CSS px are Windows px at 100% scaling; WebView2 scales them with the display. */
+@font-face { font-family: DynaPuff; src: url('../../../../packages/peel/fonts/dynapuff.woff2') format('woff2'); font-weight: 400 700; }
+@font-face { font-family: Lexend; src: url('../../../../packages/peel/fonts/lexend.woff2') format('woff2'); font-weight: 100 900; }
+
+:root {
+  --window: #fffaf2; --window-bar: #f8efe0; --window-edge: #cf9f80;
+  --accent: #f05704; --accent-hover: #ff6a1a; --on-accent: #211c3d;
+  --ink: #211c3d; --ink-soft: #5a4237; --focus: #211c3d;
+  --display: DynaPuff, Lexend, system-ui, sans-serif;
+  --body: Lexend, system-ui, 'Segoe UI', sans-serif;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --window: #1f1a33; --window-bar: #2b254a; --window-edge: #4d4170;
+  --accent: #ff6a1a; --accent-hover: #ff8540; --on-accent: #211c3d;
+  --ink: #f8efe0; --ink-soft: #cdbdb0; --focus: #ffb37a;
+  color-scheme: dark;
+}
+
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--window); }
+body { font: 400 14px/1.45 var(--body); color: var(--ink); -webkit-font-smoothing: antialiased; user-select: none; cursor: default; }
+h1 { font: 600 20px/1.15 var(--display); margin: 0 0 4px; }
+.small { font-size: 12.5px; color: var(--ink-soft); margin: 0; }
+
+#win { position: relative; width: 100vw; height: 100vh; }
+.pane { position: absolute; inset: 0; padding: 22px 26px; display: flex; flex-direction: column; opacity: 0; visibility: hidden; transition: opacity .35s ease, visibility 0s linear .35s; }
+#win[data-state="installing"] .inst,
+#win[data-state="done"] .done,
+#win[data-state="asking"] .ask,
+#win[data-state="failed"] .fail { opacity: 1; visibility: visible; transition: opacity .35s ease, visibility 0s; }
+
+.x { position: absolute; z-index: 2; right: 10px; top: 8px; width: 28px; height: 28px; display: grid; place-items: center; border: 0; padding: 0; border-radius: 6px; background: transparent; color: var(--ink-soft); font: 15px/1 var(--body); }
+.x:hover { background: var(--window-bar); color: var(--ink); }
+#win[data-state="installing"] .x { visibility: hidden; }
+
+.buddy { display: block; pointer-events: none; }
+.track { position: relative; height: 140px; margin-top: auto; }
+.walker { position: absolute; bottom: 8px; left: 0; height: 128px; will-change: translate; }
+.walker.flip { scale: -1 1; }
+.line { position: absolute; left: 0; right: 0; bottom: 0; height: 6px; border-radius: 3px; background: var(--window-bar); box-shadow: inset 0 0 0 1px var(--window-edge); overflow: hidden; }
+.line i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 3px; }
+
+.done { align-items: center; justify-content: center; text-align: center; }
+.done .buddy { height: 120px; margin-bottom: 8px; }
+
+.row { display: flex; gap: 16px; align-items: flex-end; margin-top: auto; }
+.ask .buddy { height: 112px; }
+.btns { display: flex; gap: 8px; margin-left: auto; margin-bottom: 4px; }
+.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 36px; padding: 0 18px; border: 0; border-radius: 10px; background: var(--window-bar); box-shadow: inset 0 0 0 1px var(--window-edge); color: var(--ink); font: 600 14px/1 var(--body); white-space: nowrap; cursor: pointer; }
+.btn:hover { box-shadow: inset 0 0 0 1px var(--ink-soft); }
+.btn.go { background: var(--accent); box-shadow: none; color: var(--on-accent); }
+.btn.go:hover { background: var(--accent-hover); }
+.btn:focus-visible, .x:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+.credit { position: absolute; left: 26px; bottom: 4px; margin: 0; font-size: 10.5px; color: var(--ink-soft); opacity: .8; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pane, #win[data-state] .pane { transition: none; }
+}

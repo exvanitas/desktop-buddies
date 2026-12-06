@@ -370,31 +370,71 @@ test('installer-check.ps1: it runs only on the Actions runner, before anything e
   assert.ok(guard < ps.indexOf('if ($SetupOnly) {'), 'before the -SetupOnly gate');
 });
 
-test('installer-check.ps1: silent both ways, and the uninstall is waited for, not taken at its word', () => {
+test('installer-check.ps1: the setup is watched for windows and WebView2 while it runs, and /S has neither', () => {
   const ps = body(read('installer-check.ps1'));
-  assert.match(ps, /Run-Silent \$OldSetup '\/S'/);
-  assert.match(ps, /Run-Silent \$Setup '\/S'/);
-  assert.match(ps, /Run-Silent \$uninstaller '\/S'/);
+  /* every look takes the setup and everything it started, from one read of the process table */
+  assert.match(ps, /\$tree = Tree \$procs \$script:setupProc\.Id\n\s*\$windows \+= @\(\[OnScreen\]::Owners\(\) \| Where-Object \{ \$tree\.Contains\(\[uint32\]\$_\) \}\)\.Count\n\s*\$webviews \+= @\(\$procs \| Where-Object \{ \$_\.Name -eq 'msedgewebview2\.exe' -and \$tree\.Contains\(\[uint32\]\$_\.ProcessId\) \}\)\.Count/);
+  assert.match(ps, /while \(-not \$script:setupProc\.WaitForExit\(100\)\)/);
+  /* silent means looked at, and nothing seen; the window run means seen */
+  for (const phase of ['fresh', 'upgrade']) {
+    assert.match(ps, new RegExp(`Expect '${phase}\\.silent' \\(\\$ran\\.looks -gt 0 -and \\$ran\\.windows -eq 0 -and \\$ran\\.webviews -eq 0\\) \\$ran\\.seen`));
+  }
+  assert.match(ps, /Expect 'window\.shown' \(\$ran\.windows -gt 0 -and \$ran\.webviews -gt 0\) \$ran\.seen/);
+  /* the C# that lists windows is in a here-string, read whole */
+  assert.match(read('installer-check.ps1'), /Add-Type -TypeDefinition @"\r?\nusing System;[\s\S]*public static uint\[\] Owners\(\)[\s\S]*\r?\n"@/);
+});
+
+test('installer-check.ps1: each run of the setup is the outer setup with its switches: --check, /S /D=, /S, and none', () => {
+  const ps = body(read('installer-check.ps1'));
+  assert.match(ps, /\$code = Run-Waited \$Setup "--check `"\$report`"" 'the setup check'/);
+  assert.match(ps, /\$ran = Run-Watched "\/S \/D=\$customDir" 'the fresh install'/);
+  assert.match(ps, /\$ran = Run-Watched '\/S' 'the upgrade'/);
+  assert.match(ps, /\$ran = Run-Watched '' 'the setup window'/);
+  assert.match(ps, /\$psi\.FileName = \$Setup; \$psi\.Arguments = \$flags/, 'Run-Watched runs -Setup');
+  assert.match(ps, /\$code = Run-Waited \$OldSetup '\/S' 'the old install'/);
+  /* the /D= folder has a space in it, and nothing lands in the default one */
+  assert.match(ps, /\$customDir = Join-Path \$env:LOCALAPPDATA \('Desktop Buddies elsewhere ' \+/);
+  assert.match(ps, /Expect 'fresh\.nowhere_else' \(-not \(Test-Path -LiteralPath \$installDir\)\)/);
+  /* and each leaves no Temp folder of its own */
+  for (const phase of ['fresh', 'upgrade', 'window']) assert.match(ps, new RegExp(`Expect '${phase}\\.temp_gone' \\(Wait-For 'its Temp folder to go' \\{ \\(New-Temps \\$temps\\)\\.Count -eq 0 \\}`));
+  assert.match(ps, /-Filter 'desktop-buddies-setup-\*'/);
+});
+
+test('installer-check.ps1: both uninstall lines are run as Windows and winget run them, keep the data, and are waited for', () => {
+  const ps = body(read('installer-check.ps1'));
+  /* Installed apps' line skips the delete-data box; winget's quiet line is /S */
+  assert.match(ps, /\$arp\.UninstallString -eq \('"' \+ \$customUninstaller \+ '" \/P'\) -and \$arp\.QuietUninstallString -eq \('"' \+ \$customUninstaller \+ '" \/S'\)/);
+  assert.match(ps, /\$arp\.UninstallString -eq \('"' \+ \$uninstaller \+ '" \/P'\) -and \$arp\.QuietUninstallString -eq \('"' \+ \$uninstaller \+ '" \/S'\)/);
+  assert.match(ps, /\$code = Run-Line \$arp\.UninstallString 'the uninstall line Installed apps runs'/);
+  assert.match(ps, /\$code = Run-Line \(Get-ItemProperty -LiteralPath \$arpKey\)\.QuietUninstallString 'the quiet uninstall line'/);
+  assert.match(ps, /if \("\$line" -notmatch '\^"\(\[\^"\]\+\)" \(\/\\w\+\)\$'\) \{ throw /);
+  assert.match(ps, /Expect 'fresh\.data_kept' \(\(Snapshot \$userData\) -eq \$kept\)/);
   /* the uninstaller copies itself away and returns at once: its files are what say it's done */
-  assert.match(ps, /function Uninstall-Done \{ return -not \(Test-Path -LiteralPath \$uninstaller\) -and -not \(Test-Path -LiteralPath \$arpKey\) \}/);
-  assert.equal([...ps.matchAll(/Wait-For 'the uninstall' \{ Uninstall-Done \}/g)].length, 1);
+  assert.match(ps, /function Uninstall-Done\(\$from = \$uninstaller\) \{ return -not \(Test-Path -LiteralPath \$from\) -and -not \(Test-Path -LiteralPath \$arpKey\) \}/);
+  assert.equal([...ps.matchAll(/Wait-For 'the uninstall' \{ Uninstall-Done( \$customUninstaller)? \}/g)].length, 3, 'the fresh one, the one by hand, the quiet one');
 });
 
 test("installer-check.ps1: an upgrade is the new setup run over the old install, as winget's UpgradeBehavior install runs it", () => {
   const ps = body(read('installer-check.ps1'));
-  const old = ps.indexOf("Run-Silent $OldSetup '/S'");
+  const old = ps.indexOf("Run-Waited $OldSetup '/S'");
   const seed = ps.indexOf('New-ItemProperty -LiteralPath $runKey -Name $product -Value $runValue -PropertyType String | Out-Null');
-  const fresh = ps.indexOf("Run-Silent $Setup '/S'");
-  assert.ok(old > 0 && old < seed && seed < fresh, `${old} ${seed} ${fresh}`);
-  /* nothing is uninstalled before it, and nothing reads the old uninstall command */
-  assert.ok(!/UninstallString\)|oldUninstall/.test(ps.slice(old, fresh)), 'no uninstall before the upgrade');
-  assert.equal([...ps.slice(0, ps.lastIndexOf('} finally {')).matchAll(/Run-Silent \$uninstaller '\/S'/g)].length, 1, 'the one uninstall, at the end');
+  const upgrade = ps.indexOf("Run-Watched '/S' 'the upgrade'");
+  assert.ok(old > 0 && old < seed && seed < upgrade, `${old} ${seed} ${upgrade}`);
+  /* nothing is uninstalled between them, and nothing reads the old uninstall command */
+  assert.ok(!/UninstallString|oldUninstall|Run-Line/.test(ps.slice(old, upgrade)), 'no uninstall before the upgrade');
+  const end = ps.slice(0, ps.lastIndexOf('} finally {'));
+  assert.equal([...end.matchAll(/Run-Line /g)].length, 2, 'the fresh install\'s uninstall, and the one at the end');
+  assert.ok(end.indexOf("Run-Line (Get-ItemProperty -LiteralPath $arpKey).QuietUninstallString") > ps.indexOf("Run-Watched '' 'the setup window'"), 'the end');
   assert.match(ps, /\$runValue = '"' \+ \$installedExe \+ '"'/);
-  /* from a lower version to this one, so the setup's version compare is the path taken */
-  assert.match(ps, /if \(\[version\]\$OldVersion -ge \[version\]\$Version\) \{ throw /);
+  /* from the last release, at or below this one */
+  assert.match(ps, /if \(\[version\]\$OldVersion -gt \[version\]\$Version\) \{ throw /);
+  /* and the result says which it was */
+  assert.match(ps, /\$upgradeKind = if \(\[version\]\$OldVersion -eq \[version\]\$Version\) \{ "a reinstall over \$OldVersion, the same version" \} else \{ "an upgrade from \$OldVersion to \$Version" \}/);
+  assert.match(ps, /Expect 'install\.exit' \(\$ran\.code -eq 0\) "\$\(\$ran\.said\), \$upgradeKind"/);
   assert.match(ps, /Expect 'old\.arp_version' \(\$oldArp -and \$oldArp\.DisplayVersion -eq \$OldVersion\)/);
   assert.ok(!/OldOnly|old_file_gone|has_its_file/.test(ps), 'no stale-file check');
   assert.match(ps, /Expect 'upgrade\.run_value_kept' \(\(Run-Value\) -eq \$runValue\)/);
+  assert.match(ps, /Expect 'window\.run_value_kept' \(\(Run-Value\) -eq \$runValue\)/);
   assert.match(ps, /function Run-Value \{ return \(Get-ItemProperty -LiteralPath \$runKey -Name \$product -ErrorAction SilentlyContinue\)\.\$product \}/);
 });
 
@@ -414,7 +454,10 @@ test('installer-check.ps1: the cleanup touches only what this run made, and only
   assert.ok(owned > ps.indexOf('if ($SetupOnly) {'), 'never on a -SetupOnly run');
   const fin = ps.slice(ps.lastIndexOf('} finally {'));
   const tidies = fin.split('\n').filter(l => /^\s*Tidy /.test(l));
-  assert.ok(tidies.length >= 6, tidies.join('\n'));
+  assert.ok(tidies.length >= 8, tidies.join('\n'));
+  /* the setup by its PID, and the /D= install by its own uninstaller, then its folder */
+  assert.ok(fin.includes("Tidy 'setup' { if ($owned -and $setupProc -and -not $setupProc.HasExited) { Stop-Process -Id $setupProc.Id -Force;"));
+  assert.ok(fin.includes("Tidy 'custom' { if ($owned -and $customInstalled -and (Test-Path -LiteralPath $customDir)) { if (Test-Path -LiteralPath $customUninstaller) { [void](Run-Waited $customUninstaller '/S'"));
   for (const t of tidies) assert.match(t, /^\s*Tidy '[\w-]+' \{ if \(\$owned -and /, t);
   /* a process is ours by a whole folder, not a name that starts the same */
   assert.match(ps, /function Under\(\$path, \$dir\) \{ return \[bool\]\$path -and \$path\.StartsWith\(\$dir\.TrimEnd\('\\'\) \+ '\\', \[StringComparison\]::OrdinalIgnoreCase\) \}/);
@@ -434,7 +477,22 @@ test('installer-check.ps1: the cleanup touches only what this run made, and only
 
 test('installer-check.ps1: every check it promises is made, and none passes by being skipped', () => {
   const ps = body(read('installer-check.ps1'));
-  for (const name of ['old.exit', 'old.arp_version', 'upgrade.run_value_kept', 'upgrade.data_kept',
+  for (const name of ['check.exit', 'check.page', 'check.art', 'check.payload', 'check.alone', 'check.tab', 'check.absolute', 'window.installed',
+    'quoted.old_exit',
+    'asked.app_open', 'asked.not_now_shown', 'asked.not_now_exit', 'asked.not_now_kept', 'asked.update_shown', 'asked.update_exit', 'asked.update_closed',
+    'asked.update_installed', 'asked.update_opened', 'asked.app_stopped', 'asked.run_value_kept',
+    'inner.found', 'inner.needs_quiet', 'inner.app_open', 'inner.app_stopped', 'inner.busy', 'inner.busy_first', 'busy.silent_exit', 'busy.window_says', 'busy.window_exit',
+    'missing_uninstaller.exit', 'missing_uninstaller.arp', 'registry_denied.exit', 'registry_denied.after', 'same.exit', 'same.run_value_kept', 'same.not_opened',
+    'folder.refused', 'two.installed', 'two.first_gone', 'two.arp_kept', 'two.run_value_kept', 'two.shortcuts_kept', 'two.second_gone', 'two.reinstalled',
+    'quoted.tab_after_name_refused',
+    'by_hand.no_box', 'by_hand.uninstalled', 'by_hand.files_gone', 'by_hand.data_kept', 'quoted.nothing_ran',
+    'fallback.old_exit', 'fallback.exit', 'fallback.no_webview', 'fallback.no_uninstaller', 'fallback.installed', 'fallback.arp', 'fallback.app_opened', 'fallback.temp_gone',
+    'fallback.app_stopped', 'fallback.buddies_kept', 'fallback.run_value_kept',
+    'fresh.exit', 'fresh.silent', 'fresh.temp_gone', 'fresh.in_its_folder', 'fresh.nowhere_else', 'fresh.not_opened', 'fresh.start_menu', 'fresh.desktop', 'fresh.arp',
+    'fresh.uninstall_exit', 'fresh.uninstalled', 'fresh.files_gone', 'fresh.data_kept',
+    'upgrade.silent', 'upgrade.temp_gone',
+    'window.exit', 'window.shown', 'window.app_opened', 'window.temp_gone', 'window.exe_same', 'window.app_stopped', 'window.run_value_kept',
+    'old.exit', 'old.arp_version', 'upgrade.run_value_kept', 'upgrade.data_kept',
     'install.exit', 'install.exe_same', 'install.app_same', 'install.top_files', 'install.start_menu', 'install.arp',
     'run.exit', 'run.no_strays', 'run.log_no_errors', 'run.log_app_folder', 'run.log_hub_up', 'run.log_clean_quit', 'run.buddy_saved', 'run.data_written',
     'second.exit', 'second.no_strays', 'second.log_no_errors', 'second.log_app_folder',
@@ -444,6 +502,147 @@ test('installer-check.ps1: every check it promises is made, and none passes by b
   }
   assert.ok(!/skip/i.test(ps), 'nothing is skipped');
   assert.match(ps, /if \(\$fails\.Count -or \$passes -eq 0\) \{ exit 1 \}/);
+});
+
+test('installer-check.ps1: -Art holds the page to one mascot, and -CheckOnly runs that check alone', () => {
+  const ps = body(read('installer-check.ps1'));
+  assert.match(read('installer-check.ps1'), /\[ValidateSet\('rumi', 'pip', 'either'\)\]\[string\]\$Art = 'either'/);
+  assert.match(ps, /Expect 'check\.art' \(\$page -and \(\$Art -eq 'either' -or \$page\.art -eq \$Art\)\)/);
+  /* --check with anything else is refused, with this setup's own code */
+  assert.match(ps, /\$code = Run-Waited \$Setup "--check `"\$report`" \/S" 'the setup check with \/S'\n\s*Expect 'check\.alone' \(\$code -eq 14\)/);
+  assert.match(fs.readFileSync(new URL('../setup/src/outcome.rs', import.meta.url), 'utf8'), /pub const REFUSED: u32 = 14;/);
+  /* -CheckOnly: the page and nothing else, before anything of the profile is looked at */
+  const only = ps.indexOf('if ($CheckOnly) {\n    Check-Page\n  } else {');
+  assert.ok(only > 0 && only < ps.indexOf("$product = 'Desktop Buddies'") && only < ps.indexOf('$owned = $true'), 'before the profile');
+  assert.ok(ps.indexOf("if ($env:GITHUB_ACTIONS -ne 'true') { throw") < only);
+});
+
+test('installer-check.ps1: the window really installs, and with the app open it asks: Not now keeps it, Update replaces it', () => {
+  const ps = body(read('installer-check.ps1'));
+  /* NSIS gives a file its build's modified time: the change time says it was written by this run */
+  assert.match(read('installer-check.ps1'), /public static DateTime Changed\(string path\)[\s\S]*GetFileInformationByHandleEx\(h, 0, out b,[\s\S]*FromFileTimeUtc\(b\.Change\)/);
+  assert.match(ps, /\$started = \[DateTime\]::UtcNow\n\s*\$ran = Run-Watched '' 'the setup window'/);
+  assert.match(ps, /Expect 'window\.installed' \(\$changed -gt \$started\)/);
+  /* the app open, then the setup, and its buttons pressed through UI Automation */
+  const open = ps.indexOf("$psi.FileName = $installedExe; $psi.UseShellExecute = $false; $psi.Arguments = \"--seconds 120 --no-manager\"");
+  const notNow = ps.indexOf("Find-Control @($p.Id) $null 'Not now' $button 30");
+  const update = ps.indexOf("Find-Control @($p.Id) $null 'Update' $button 30");
+  assert.ok(open > ps.indexOf("Run-Watched '' 'the setup window'") && open < notNow && notNow < update, `${open} ${notNow} ${update}`);
+  assert.match(ps, /Expect 'asked\.not_now_exit' \(\$p\.ExitCode -eq 1\)/);
+  assert.match(ps, /Expect 'asked\.not_now_kept' \(-not \$script:appProc\.HasExited -and \[FileTimes\]::Changed\(\$installedExe\) -eq \$exeChanged\)/);
+  assert.match(ps, /Expect 'asked\.update_closed' \(\$script:appProc\.HasExited\)/);
+  assert.match(ps, /Expect 'asked\.update_installed' \(\[FileTimes\]::Changed\(\$installedExe\) -gt \$started\)/);
+  assert.match(ps, /\$invoke\.Invoke\(\)/);
+});
+
+test('installer-check.ps1: the NSIS setup inside, on its own, gives its own codes: 20, 22, 21, 26, and keeps Start with Windows on /P', () => {
+  const ps = body(read('installer-check.ps1'));
+  const nsi = fs.readFileSync(new URL('../setup/installer.nsi', import.meta.url), 'utf8');
+  const exits = Object.fromEntries([...nsi.matchAll(/!define EXIT_(\w+) (\d+)/g)].map(m => [m[1], Number(m[2])]));
+  /* taken out of -Setup by the header the setup's own payload.rs reads */
+  assert.match(ps, /\$magic = \[Text\.Encoding\]::ASCII\.GetBytes\('DBSETUP1'\)/);
+  assert.match(fs.readFileSync(new URL('../setup/src/payload.rs', import.meta.url), 'utf8'), /pub const MAGIC: \[u8; 8\] = \*b"DBSETUP1";/);
+  assert.match(ps, /\$code = Run-Waited \$inner '' 'the NSIS setup with no switches'\n\s*Expect 'inner\.needs_quiet' \(\$code -eq (\d+) /);
+  assert.equal(Number(/Expect 'inner\.needs_quiet' \(\$code -eq (\d+)/.exec(ps)![1]), exits.NEEDS_QUIET);
+  assert.match(ps, /\$code = Run-Waited \$inner '\/S \/NOCLOSE' 'the NSIS setup with the app open'\n\s*Expect 'inner\.app_open' \(\$code -eq (\d+) -and -not \$script:appProc\.HasExited -and \[FileTimes\]::Changed\(\$installedExe\) -eq \$exeChanged\)/);
+  assert.equal(Number(/Expect 'inner\.app_open' \(\$code -eq (\d+)/.exec(ps)![1]), exits.APP_OPEN);
+  /* two at once: the first seen holding the lock, then the second run */
+  const lock = /\$lockName = 'Local\\([\w.-]+)\.setup'/.exec(ps)![1];
+  const conf = JSON.parse(fs.readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8'));
+  assert.equal(lock, conf.identifier);
+  assert.ok(nsi.includes('w "Local\\${BUNDLEID}.setup"'), 'the template names the same lock');
+  assert.match(ps, /\$held = Wait-For 'the first to take its lock' \{ Lock-Held \} 30\n\s*\$code = Run-Waited \$inner '\/S' 'a second NSIS setup at once'/);
+  for (const [name, code] of [['inner.busy', 'BUSY'], ['busy.silent_exit', 'BUSY'], ['busy.window_exit', 'BUSY'], ['registry_denied.exit', 'REGISTRY'], ['folder.refused', 'FOLDER']] as const) {
+    const m = new RegExp(`Expect '${name.replace('.', '\\.')}' \\([^\\n]*?-eq (\\d+)`).exec(ps);
+    assert.equal(Number(m?.[1]), exits[code], name);
+  }
+  assert.match(ps, /\$mine = \[System\.Threading\.Mutex\]::new\(\$false, \$lockName\)/);
+  /* the window says it in the words the page has for it */
+  assert.match(fs.readFileSync(new URL('../setup/ui/words.ts', import.meta.url), 'utf8'), /case 'busy': return \{ title: 'Another setup is running'/);
+  /* a missing registered uninstaller doesn't hold it up; the deny entry goes on, the setup runs, and it comes off */
+  assert.match(ps, /\$ran = Run-Watched '\/S' 'the setup over a missing uninstaller' 90/);
+  assert.match(ps, /Set-Deny \$true\n\s*\$code = Run-Waited \$Setup '\/S' 'the setup with Installed apps'' entry read-only'\n\s*Set-Deny \$false/);
+  assert.match(ps, /RegistryAccessRule\(\[Security\.Principal\.WindowsIdentity\]::GetCurrent\(\)\.User, \[System\.Security\.AccessControl\.RegistryRights\]::SetValue, \[System\.Security\.AccessControl\.AccessControlType\]::Deny\)/);
+  assert.match(ps, /Tidy 'registry-deny' \{ if \(\$owned -and \$denied\) \{ Set-Deny \$false;/);
+  /* /P over itself: a PASS, not a note */
+  assert.match(ps, /\$ran = Run-Watched '\/P' 'the setup with \/P over itself' 180\n[\s\S]*?Expect 'same\.run_value_kept' \(\(Run-Value\) -eq \$runValue\)/);
+  assert.match(ps, /\} catch \{\n\s*Expect 'inner\.error' \$false \(Error-Line \$_\)\n\s*\} finally \{/);
+  /* someone else's folder, with their own uninstall.exe: refused, its files untouched by hash */
+  assert.match(ps, /\[IO\.File\]::WriteAllText\(\(Join-Path \$foreign 'uninstall\.exe'\), /);
+  assert.match(ps, /\$code = Run-Waited \$Setup "\/S \/D=\$foreign" 'the setup into a folder with someone else''s files'\n\s*Expect 'folder\.refused' \(\$code -eq 29 -and \(Snapshot \$foreign\) -eq \$theirs\)/);
+  /* two folders: the second installed, the first's uninstaller run, and the second's entries kept */
+  const two = ps.indexOf(`$code = Run-Waited $Setup "/S /D=$twoDir" 'the setup into a second folder'`);
+  const first = ps.indexOf(`$code = Run-Waited $uninstaller '/S' 'the first folder''s uninstaller'`);
+  const kept = ps.indexOf("Expect 'two.shortcuts_kept'");
+  assert.ok(two > 0 && two < first && first < kept, `${two} ${first} ${kept}`);
+  assert.match(ps, /Tidy 'second-folder' \{ if \(\$owned -and \$twoInstalled/);
+});
+
+test('installer-check.ps1: by hand, the uninstaller shows no box, and keeps the buddies', () => {
+  const ps = body(read('installer-check.ps1'));
+  assert.match(ps, /\[void\]\(Run-Waited \$uninstaller '' 'the uninstaller as it starts'\)/);
+  /* it reruns itself from %TEMP%: its window is any new process's dialog titled as the uninstaller, not the started PID's */
+  assert.match(ps, /\[Dialogs\]::Tops\('#32770'\) \| Where-Object \{ \$unBefore -notcontains \[Dialogs\]::Pid\(\$_\) -and \[Dialogs\]::Text\(\$_\) -like "\*\$product\*Uninstall\*" \}/);
+  /* the boxes are counted once its page is up */
+  const wait = ps.indexOf("[void](Wait-For 'its Uninstall button'");
+  const boxes = ps.indexOf("$boxes = @([Dialogs]::Kids($unTop) | Where-Object { [Dialogs]::IsBox($_) })");
+  assert.ok(wait > 0 && wait < boxes, `${wait} ${boxes}`);
+  assert.match(ps, /Expect 'by_hand\.no_box' \(\$boxes\.Count -eq 0\)/);
+  assert.ok(!/\[Dialogs\]::Tick\(/.test(ps), 'nothing to tick');
+  assert.match(ps, /if \(-not \[Dialogs\]::Command\(\$unTop, \$next\)\) \{ throw 'Uninstall could not be pressed' \}/);
+  assert.match(read('installer-check.ps1'), /public static bool Command\(IntPtr top, IntPtr button\) \{ return PostMessageW\(top, 0x0111, \(IntPtr\)GetDlgCtrlID\(button\), button\); \}/);
+  assert.match(ps, /\$beforeHand = Snapshot \$userData/);
+  assert.match(ps, /Expect 'by_hand\.data_kept' \(\(Snapshot \$userData\) -eq \$beforeHand -and \$beforeHand\)/);
+});
+
+test('installer-check.ps1: lines the setup doesn\'t take are refused with 14, before anything runs', () => {
+  const ps = body(read('installer-check.ps1'));
+  for (const line of [`line = '/ARGS "C:/Pictures"'`, `line = '/ARGS "example /P"'`, `line = '/UPDATE'`, `line = '/S /UPDATE'`, `line = 'junk /S'`, `line = '/s'`, `line = '/S /P'`,
+    'line = "/S $([char]0xD800)"']) assert.ok(ps.includes(line), line);
+  assert.match(ps, /\$ran = Run-Watched \$case\.line "the setup with the \$\(\$case\.name\) line" 60\n\s*Expect "quoted\.\$\(\$case\.name\)_refused" \(\$ran\.code -eq 14 -and \$ran\.windows -eq 0 -and -not \$ran\.wizard\)/);
+  /* a tab after an unquoted name, given to CreateProcess as it is */
+  assert.match(ps, /\$tabbed = \[Raw\]::Run\(\$Setup, "setup\.exe`t\/S", 60000\)\n\s*Expect 'quoted\.tab_after_name_refused' \(\$tabbed -eq 14\)/);
+  assert.match(ps, /Expect 'quoted\.nothing_ran' \(\[FileTimes\]::Changed\(\$installedExe\) -eq \$oldChanged -and \(New-Temps \$temps\)\.Count -eq 0/);
+  /* a dialog of the setup's process tree with its wizard button enabled for 5 s is a page waiting for a click: stopped by PID and said */
+  assert.match(ps, /if \(\$next -ne \[IntPtr\]::Zero -and \[Dialogs\]::Enabled\(\$next\)\)/);
+  assert.match(ps, /elseif \(\$waiting\.Elapsed\.TotalSeconds -gt 5\) \{ \$wizard = \$dialog; Stop-Tree \$script:setupProc\.Id; break \}/);
+  assert.match(ps, /foreach \(\$id in \(Tree \$procs \$root\)\) \{ Stop-Process -Id \$id -Force/);
+  /* in its own try, between by hand and the fallback, and it leaves nothing installed */
+  const quoted = ps.indexOf("$code = Run-Waited $OldSetup '/S' 'the old install, for the quoted lines'");
+  assert.ok(quoted > ps.indexOf("Expect 'by_hand.error'") && quoted < ps.indexOf("$code = Run-Waited $OldSetup '/S' 'the old install, again'"));
+  assert.match(ps.slice(quoted), /^[\s\S]*?\} catch \{\n\s*Expect 'quoted\.error' \$false \(Error-Line \$_\)\n\s*\} finally \{[\s\S]*?Run-Waited \$uninstaller '\/S' 'the uninstall after the quoted lines'/);
+});
+
+test('installer-check.ps1: by hand and the fallback each say their own failure, and the run goes on', () => {
+  const ps = body(read('installer-check.ps1'));
+  const hand = ps.indexOf("$unBefore = @(Get-Process | ForEach-Object Id)");
+  const fallback = ps.indexOf("$code = Run-Waited $OldSetup '/S' 'the old install, again'");
+  const quiet = ps.indexOf("$beforeUninstall = Snapshot $userData");
+  assert.ok(hand > 0 && hand < fallback && fallback < quiet);
+  const handPart = ps.slice(hand, fallback), fallbackPart = ps.slice(fallback, quiet);
+  assert.match(ps.slice(0, hand), /\n\s*try \{\s*$/);
+  assert.match(ps.slice(0, fallback), /\n\s*try \{\n\s*\$installed = \$true\s*$/);
+  assert.match(handPart, /^[\s\S]*\} catch \{\n\s*Expect 'by_hand\.error' \$false \(Error-Line \$_\)\n\s*\} finally \{/);
+  /* left installed, it's uninstalled so the fallback starts where it would have */
+  assert.match(handPart, /if \(Test-Path -LiteralPath \$uninstaller\) \{ \[void\]\(Run-Waited \$uninstaller '\/S'/);
+  assert.match(fallbackPart, /^[\s\S]*\} catch \{\n\s*Expect 'fallback\.error' \$false \(Error-Line \$_\)/);
+});
+
+test('installer-check.ps1: without WebView2, over the last release, the setup runs the NSIS setup passively and keeps the buddies', () => {
+  const ps = body(read('installer-check.ps1'));
+  const old = ps.indexOf("Run-Waited $OldSetup '/S' 'the old install, again'");
+  const run = ps.indexOf("$ran = Run-Watched '' 'the setup without WebView2' 180 @{ WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = $noWebView }");
+  assert.ok(old > ps.indexOf("Expect 'by_hand.data_kept'") && old < run, `${old} ${run}`);
+  assert.ok(run < ps.indexOf("Run-Line (Get-ItemProperty -LiteralPath $arpKey).QuietUninstallString"), 'before the quiet uninstall');
+  assert.match(ps, /foreach \(\$k in \$envs\.Keys\) \{ \$psi\.EnvironmentVariables\[\$k\] = \$envs\[\$k\] \}/);
+  assert.match(ps, /Expect 'fallback\.no_webview' \(\$ran\.webviews -eq 0 -and \$ran\.windows -gt 0\)/);
+  /* an uninstaller's page left open stops the run, said as such */
+  assert.match(ps, /elseif \(\$since\.Elapsed\.TotalSeconds -gt 20\) \{ throw "\$what left an uninstaller's window open for 20 s/);
+  assert.match(ps, /Expect 'fallback\.buddies_kept' \(\(Buddies \(Snapshot \$userData\)\) -eq \(Buddies \$beforeFallback\) -and \(Buddies \$beforeFallback\)\)/);
+  /* the same version or not: the NSIS setup never runs an uninstaller, so Start with Windows stays */
+  assert.match(ps, /Expect 'fallback\.no_uninstaller' \(-not \$ran\.uninstaller\)/);
+  assert.match(ps, /Expect 'fallback\.run_value_kept' \(\(Run-Value\) -eq \$runValue\)/);
+  assert.ok(!/Note "fallback, the same version/.test(ps), 'a PASS, not a note');
 });
 
 test('installer-check.ps1: the exe is named only by -Exe, so no log line carries its name', () => {
@@ -481,9 +680,22 @@ test("shell.yml: the installer job builds as the release does, on the build job'
   /* the zip first, as the release packs it, then the installer from that zip */
   assert.match(step, /python -I apps\/desktop\/scripts\/preview\.py --release \$v --exe exe\/desktop-buddies\.exe --notices \S+ --out-dir installer\n/);
   assert.match(step, /python -I apps\/desktop\/scripts\/installer\.py --release \$v --zip installer\/desktop-buddies-\$v-windows-x64\.zip --out-dir installer\n/);
-  /* the older build: the same files at a lower version */
-  assert.match(step, /python -I apps\/desktop\/shell-check\/older-installer\.py --zip installer\/desktop-buddies-\$v-windows-x64\.zip --old-version \$old --out-dir installer-old\n/);
-  assert.match(step, /apps\/desktop\/shell-check\/installer-check\.ps1 -Setup installer\/desktop-buddies-\$v-setup-x64\.exe -OldSetup installer-old\/desktop-buddies-\$old-setup-x64\.exe -OldVersion \$old -Exe exe\/desktop-buddies\.exe -App apps\/desktop\/dist\/app -Version \$v -Out results/);
+  /* no Rumi on CI: the setup window has Pip */
+  assert.ok(!/--art/.test(step), 'no art');
+  /* the old setup: the last release's own, by its pinned SHA-256, before the step that uses it */
+  assert.match(job, /\n      OLD_VERSION: \d+\.\d+\.\d+\n      OLD_SETUP_SHA256: [0-9a-f]{64}\n/);
+  assert.match(step, /\$old = \$env:OLD_VERSION\n/);
+  const last = job.indexOf("- name: Last release's setup");
+  assert.ok(last > 0 && last < at, 'downloaded first');
+  const dl = job.slice(last, job.indexOf('\n\n', last));
+  assert.match(dl, /GH_TOKEN: \$\{\{ github\.token \}\}/);
+  assert.match(dl, /gh release download "v\$env:OLD_VERSION" --repo \$env:GITHUB_REPOSITORY --pattern \$name --dir installer-old\n\s*if \(\$LASTEXITCODE\) \{ throw /);
+  assert.match(dl, /if \(\$sha -ne \$env:OLD_SETUP_SHA256\) \{ throw /);
+  /* the setup window: its page from the build job, its tests on Windows */
+  assert.match(build, /- uses: actions\/upload-artifact@v4\n        with:\n          name: setup-page\n          path: apps\/desktop\/dist\/setup\n/);
+  assert.match(job, /- uses: actions\/download-artifact@v4\n        with:\n          name: setup-page\n          path: apps\/desktop\/dist\/setup\n/);
+  assert.match(job, /run: cargo test --locked --manifest-path apps\/desktop\/setup\/Cargo\.toml\n/);
+  assert.match(step, /apps\/desktop\/shell-check\/installer-check\.ps1 -Setup installer\/desktop-buddies-\$v-setup-x64\.exe -OldSetup installer-old\/desktop-buddies-\$old-setup-x64\.exe -OldVersion \$old -Exe exe\/desktop-buddies\.exe -App apps\/desktop\/dist\/app -Version \$v -Art pip -Out results/);
   for (const line of step.split('\n').filter(l => /^\s*python /.test(l))) {
     const next = step.split('\n')[step.split('\n').indexOf(line) + 1] ?? '';
     assert.match(next, /^\s*if \(\$LASTEXITCODE\) \{ throw /, `a failed ${line.trim()} stops the step`);
@@ -498,6 +710,28 @@ test("shell.yml: the installer job builds as the release does, on the build job'
   assert.match(wv, /if \(\$LASTEXITCODE -and \$said -notmatch 'validation succeeded'\) \{ throw/);
   assert.match(wv, /::warning::winget isn't on this runner/);
   assert.match(job, /name: installer-results\n          path: results\n/);
+});
+
+test("release.yml: the finished setup's --check must show Rumi, so a release can't ship Pip", () => {
+  const release = fs.readFileSync(new URL('../../../.github/workflows/release.yml', import.meta.url), 'utf8');
+  const at = release.indexOf('- name: Setup check');
+  assert.ok(at > release.indexOf('- name: Installer'), 'after the setup is built');
+  const step = release.slice(at, release.indexOf('\n\n', at));
+  assert.match(step, /shell: pwsh\n/);
+  assert.match(step, /run: apps\/desktop\/shell-check\/installer-check\.ps1 -CheckOnly -Setup "out\/desktop-buddies-\$env:VERSION-setup-x64\.exe" -Art rumi -Out setup-check$/);
+  assert.ok(at < release.indexOf('          name: release\n'), 'before the release is uploaded');
+});
+
+test("release.yml: the setup takes Rumi from rumi.json's URL, over https, and installer.py checks her bytes", () => {
+  const release = fs.readFileSync(new URL('../../../.github/workflows/release.yml', import.meta.url), 'utf8');
+  const at = release.indexOf('- name: Installer');
+  const step = release.slice(at, release.indexOf('\n\n', at));
+  assert.match(step, /PILLOW: 13\.0\.0\n/);
+  assert.match(step, /"\$tmp\/setup-py\/Scripts\/python" -m pip install --quiet "pillow==\$PILLOW"\n/);
+  assert.match(step, /url=\$\(python -I -c "import json; print\(json\.load\(open\('apps\/desktop\/setup\/rumi\.json'\)\)\['url'\]\)"\)\n/);
+  assert.match(step, /curl -fsSL --proto '=https' --tlsv1\.2 --max-filesize \d+ -o "\$tmp\/rumi\/Rumi\.buddy" "\$url"\n/);
+  /* installer.py with that Python, so setup-art.py has its Pillow, and the pin check is installer.py's */
+  assert.match(step, /"\$tmp\/setup-py\/Scripts\/python" -I apps\/desktop\/scripts\/installer\.py --release "\$VERSION" [^\n]* --art "\$tmp\/rumi\/Rumi\.buddy"\n/);
 });
 
 test('smoke.ps1: five first saves are waited for long enough, and every stall the probe lists is judged from the log', () => {
